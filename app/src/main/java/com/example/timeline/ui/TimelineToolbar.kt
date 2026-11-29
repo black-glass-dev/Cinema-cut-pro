@@ -90,8 +90,7 @@ fun TimelineToolbar(
             IconToggleButton(
                 checked = snapEnabled,
                 onCheckedChange = { onToggleSnap() },
-                modifier = Modifier.size(40.dp),
-                colors = toolbarIconColors()
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     Icons.Default.PushPin,

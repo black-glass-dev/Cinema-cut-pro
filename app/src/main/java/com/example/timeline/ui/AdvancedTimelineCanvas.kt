@@ -513,6 +513,7 @@ fun AdvancedTimelineCanvas(
                     playheadFrameFlow = playheadFrameFlow,
                     pixelsPerFrame = pixelsPerFrame,
                     scrollX = scrollX,
+                    isPlaying = isPlaying,
                     frameToX = TimelineUiGeometry::frameToX,
                     startOffset = trackHeaderWidth
                 )

@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.timeline.core.ProjectMetadata
 import com.example.timeline.core.TimelineProject
+import com.example.ui.motion.CinemaEntrance
 import com.example.ui.theme.CinemaColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -84,6 +85,7 @@ fun HomeScreen(
             .verticalScroll(scrollState)
             .padding(horizontal = 22.dp, vertical = 14.dp)
     ) {
+        CinemaEntrance {
         Row(
             modifier = Modifier.fillMaxWidth().height(42.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -111,8 +113,10 @@ fun HomeScreen(
                 Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = CinemaColors.Ink)
             }
         }
+        }
 
         Spacer(Modifier.height(20.dp))
+        CinemaEntrance(delayMillis = 60) {
         Text("New Project", color = CinemaColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(9.dp))
         Column(
@@ -160,8 +164,10 @@ fun HomeScreen(
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
         }
+        }
 
         Spacer(Modifier.height(20.dp))
+        CinemaEntrance(delayMillis = 130) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text("Recent Projects", modifier = Modifier.weight(1f), color = CinemaColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             IconButton(onClick = { gridMode = !gridMode }, modifier = Modifier.size(36.dp)) {
@@ -171,9 +177,11 @@ fun HomeScreen(
                 Icon(Icons.Filled.ChevronRight, contentDescription = if (showAll) "Show fewer projects" else "See all recent projects", tint = CinemaColors.Ink)
             }
         }
+        }
         Spacer(Modifier.height(4.dp))
 
         if (recentProjects.isEmpty()) {
+            CinemaEntrance(delayMillis = 185) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -184,6 +192,7 @@ fun HomeScreen(
                     TextButton(onClick = onCreateProject) { Text("Create your first project", color = CinemaColors.Red) }
                 }
             }
+            }
         } else {
             val visibleProjects = if (showAll) recentProjects else recentProjects.take(3)
             if (gridMode) {
@@ -193,24 +202,34 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     maxItemsInEachRow = 2
                 ) {
-                    visibleProjects.forEach { (project, metadata) ->
-                        RecentProjectCard(
-                            project = project,
-                            metadata = metadata,
-                            gridMode = true,
-                            onClick = { onOpenProject(project.id) },
-                            modifier = Modifier.fillMaxWidth(0.48f)
-                        )
+                    visibleProjects.forEachIndexed { index, (project, metadata) ->
+                        CinemaEntrance(
+                            modifier = Modifier.fillMaxWidth(0.48f),
+                            delayMillis = 185L + (index * 42L).coerceAtMost(210L)
+                        ) {
+                            RecentProjectCard(
+                                project = project,
+                                metadata = metadata,
+                                gridMode = true,
+                                onClick = { onOpenProject(project.id) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
             } else {
-                visibleProjects.forEach { (project, metadata) ->
-                    RecentProjectCard(
-                        project = project,
-                        metadata = metadata,
-                        onClick = { onOpenProject(project.id) },
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    )
+                visibleProjects.forEachIndexed { index, (project, metadata) ->
+                    CinemaEntrance(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        delayMillis = 185L + (index * 42L).coerceAtMost(210L)
+                    ) {
+                        RecentProjectCard(
+                            project = project,
+                            metadata = metadata,
+                            onClick = { onOpenProject(project.id) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         }
@@ -245,10 +264,11 @@ private fun RecentProjectCard(
         }
     }
     Card(
-        modifier = modifier.fillMaxWidth().height(if (gridMode) 150.dp else 56.dp).clickable(onClick = onClick),
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().height(if (gridMode) 150.dp else 56.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(10.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp, pressedElevation = 4.dp)
     ) {
         if (gridMode) {
             Column(Modifier.fillMaxSize()) {

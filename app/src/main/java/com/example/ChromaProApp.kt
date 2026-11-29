@@ -3,6 +3,14 @@ package com.example
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -40,6 +48,7 @@ import com.example.ui.editor.EditorScreen
 import com.example.ui.editor.EditorViewModel
 import com.example.ui.export.ExportScreen
 import com.example.ui.home.HomeScreen
+import com.example.ui.motion.CinemaMotion
 import com.example.ui.scopes.ScopeViewModel
 import com.example.ui.theme.CinemaColors
 
@@ -154,7 +163,12 @@ fun ChromaProApp() {
 
     Scaffold(
         topBar = {
-            if (route == AppRoute.EDITOR.name) {
+            AnimatedVisibility(
+                visible = route == AppRoute.EDITOR.name,
+                enter = fadeIn(tween(CinemaMotion.PANEL_MS)) +
+                    androidx.compose.animation.slideInVertically(tween(CinemaMotion.PANEL_MS)) { -it / 8 },
+                exit = fadeOut(tween(CinemaMotion.ROUTE_OUT_MS))
+            ) {
                 EditorTopBar(
                     settings = timelineUiState.project.settings,
                     onExportClick = { showExportDialog = true },
@@ -165,7 +179,17 @@ fun ChromaProApp() {
         },
         containerColor = CinemaColors.Page
     ) { padding ->
-        when (route) {
+        AnimatedContent(
+            targetState = route,
+            transitionSpec = {
+                (fadeIn(tween(CinemaMotion.ROUTE_IN_MS)) +
+                    slideInHorizontally(tween(CinemaMotion.ROUTE_IN_MS)) { width -> width / 12 }) togetherWith
+                    (fadeOut(tween(CinemaMotion.ROUTE_OUT_MS)) +
+                        slideOutHorizontally(tween(CinemaMotion.ROUTE_OUT_MS)) { width -> -width / 16 })
+            },
+            label = "cinema-app-route"
+        ) { visibleRoute ->
+        when (visibleRoute) {
             AppRoute.HOME.name -> HomeScreen(
                 recentProjects = recentProjects,
                 onCreateProject = { route = AppRoute.CREATE_PROJECT.name },
@@ -218,6 +242,7 @@ fun ChromaProApp() {
                     modifier = Modifier.fillMaxSize().padding(padding)
                 )
             }
+        }
         }
     }
 

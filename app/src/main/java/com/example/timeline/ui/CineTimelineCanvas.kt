@@ -505,6 +505,7 @@ fun CineTimelineCanvas(
                     playheadFrameFlow = playheadFrameFlow,
                     pixelsPerFrame = pixelsPerFrame,
                     scrollX = scrollX,
+                    isPlaying = isPlaying,
                     frameToX = TimelineUiGeometry::frameToX,
                     startOffset = 0.dp
                 )

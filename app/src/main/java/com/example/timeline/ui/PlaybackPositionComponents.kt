@@ -20,6 +20,7 @@ internal fun TimelinePlayheadIndicator(
     playheadFrameFlow: StateFlow<Long>,
     pixelsPerFrame: Float,
     scrollX: Float,
+    isPlaying: Boolean = false,
     frameToX: (Long, Float) -> Float,
     top: Dp = 0.dp,
     startOffset: Dp = 0.dp
@@ -28,7 +29,10 @@ internal fun TimelinePlayheadIndicator(
     val playheadX = with(LocalDensity.current) {
         (frameToX(playheadFrame, pixelsPerFrame) - scrollX).toDp()
     }
-    TimelinePlayheadView(modifier = Modifier.offset(x = startOffset + playheadX, y = top))
+    TimelinePlayheadView(
+        modifier = Modifier.offset(x = startOffset + playheadX, y = top),
+        isPlaying = isPlaying
+    )
 }
 
 /** Keeps follow-playhead scrolling live without making the canvas composition observe each tick. */

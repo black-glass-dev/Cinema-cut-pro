@@ -56,6 +56,16 @@ class TimelineClipMoveTest {
     }
 
     @Test
+    fun oneFramePrecisionMoveKeepsRequestedFrameAndShiftsUnlockedCollision() {
+        val crowdedProject = project(clip("a", 0), clip("b", 10))
+
+        val commands = TimelineClipMove.commands(crowdedProject, "b", targetStartFrame = 9)
+
+        assertEquals(9L, commands.last { it.clipId == "b" }.targetFrame)
+        assertEquals(19L, commands.last { it.clipId == "a" }.targetFrame)
+    }
+
+    @Test
     fun lockedBlockerStaysFixedAndMoveFallsBackToNearestOpenGap() {
         val lockedProject = project(
             clip("a", 0),

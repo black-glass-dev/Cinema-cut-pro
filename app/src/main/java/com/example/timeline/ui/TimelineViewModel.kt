@@ -1503,7 +1503,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
             return
         }
         if (newStartFrame < 0L) return
-        moveSelectedClip(newStartFrame)
+        moveClipToFrame(cid, newStartFrame)
     }
 
     fun moveSelectedClipUpTrack() {

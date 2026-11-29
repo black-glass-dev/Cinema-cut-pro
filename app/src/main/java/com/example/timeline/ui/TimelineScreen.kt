@@ -1,7 +1,9 @@
 package com.example.timeline.ui
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.example.timeline.core.ActiveProjectManager
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -43,6 +45,19 @@ fun TimelineScreen(
     } == true
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
+    val proTimelineLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (ActiveProjectManager.isDirty) {
+            ActiveProjectManager.activeProject?.let { updatedProject ->
+                viewModel.loadProject(updatedProject)
+                viewModel.setPlayheadFrame(ActiveProjectManager.playheadFrame)
+                editorViewModel.updatePlayheadFrame(ActiveProjectManager.playheadFrame)
+                viewModel.selectClip(ActiveProjectManager.selectedClipId)
+            }
+            ActiveProjectManager.isDirty = false
+        }
+    }
 
     var relinkAssetId by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     val relinkLauncher = rememberLauncherForActivityResult<Array<String>, List<android.net.Uri>>(com.example.timeline.media.MediaPickerContract.OpenMultiple) { uris ->
@@ -98,7 +113,23 @@ fun TimelineScreen(
             onZoomOut = { viewModel.zoomOut() },
             hasSelection = uiState.selectedClipId != null,
             canEditAtPlayhead = canEditSelectedAtPlayhead,
-            canInsertFreezeFrame = canEditSelectedAtPlayhead && selectedAssetHasVideo
+            canInsertFreezeFrame = canEditSelectedAtPlayhead && selectedAssetHasVideo,
+            onOpenProTimeline = {
+                ActiveProjectManager.activeProject = uiState.project
+                ActiveProjectManager.playheadFrame = playheadFrame
+                ActiveProjectManager.selectedClipId = uiState.selectedClipId
+                ActiveProjectManager.isDirty = false
+                proTimelineLauncher.launch(Intent(context, AdvancedTimelineActivity::class.java))
+            },
+            onAddMarker = { viewModel.addMarkerAtPlayhead() },
+            snapEnabled = uiState.snapSettings.isSnappingEnabled,
+            onToggleSnap = {
+                viewModel.updateSnapSettings(uiState.snapSettings.copy(
+                    isSnappingEnabled = !uiState.snapSettings.isSnappingEnabled
+                ))
+            },
+            onNudgeLeft = { viewModel.nudgeSelectedClip(-1) },
+            onNudgeRight = { viewModel.nudgeSelectedClip(1) }
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {

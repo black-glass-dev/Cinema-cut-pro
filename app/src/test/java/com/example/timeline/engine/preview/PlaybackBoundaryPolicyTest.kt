@@ -6,6 +6,7 @@ import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TimelineTrack
 import com.example.timeline.core.TrackType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,6 +42,28 @@ class PlaybackBoundaryPolicyTest {
         val decision = playbackBoundaryDecision(project(finalClip), finalClip)
 
         assertEquals(PlaybackBoundaryDecision.StopAtLastFrame(frame = 59L), decision)
+    }
+
+    @Test
+    fun overlayLayersComposeAboveMainButDoNotExtendPlaybackDuration() {
+        val main = clip("main", 0L).copy(sourceOut = 30L, trackId = "main")
+        val overlay = clip("overlay", 10L).copy(sourceOut = 40L, trackId = "overlay")
+        val project = TimelineProject(
+            id = "project",
+            settings = ProjectSettings(projectId = "project", projectName = "Layer preview"),
+            tracks = listOf(
+                TimelineTrack(id = "main", name = "Main Layer", type = TrackType.VIDEO, isMainLayer = true, clips = listOf(main)),
+                TimelineTrack(id = "overlay", name = "Layer 1", type = TrackType.VIDEO, layerZOrder = 1, clips = listOf(overlay))
+            )
+        )
+
+        assertEquals(main.id, TimelineFrameResolver.getMainLayerVideoClipAtFrame(project, 20L)?.id)
+        assertEquals(
+            listOf(main.id, overlay.id),
+            TimelineFrameResolver.getVisibleVideoLayersAtFrame(project, 20L).map { it.first.id }
+        )
+        assertNull(TimelineFrameResolver.getMainLayerVideoClipAtFrame(project, 35L))
+        assertTrue(TimelineFrameResolver.getVisibleVideoLayersAtFrame(project, 35L).isEmpty())
     }
 
     @Test

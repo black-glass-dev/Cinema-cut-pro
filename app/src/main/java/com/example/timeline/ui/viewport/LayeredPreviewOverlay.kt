@@ -1,0 +1,179 @@
+package com.example.timeline.ui.viewport
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.example.timeline.core.TimelineClip
+import com.example.timeline.core.TimelineProject
+import com.example.timeline.core.mainLayerTrack
+import com.example.timeline.engine.preview.PlayerViewContainer
+import com.example.timeline.engine.preview.PreviewEngine
+import com.example.timeline.engine.preview.PreviewEngineFactory
+import com.example.timeline.engine.preview.PreviewEngineType
+import com.example.timeline.engine.preview.PreviewSourceResolver
+import com.example.timeline.engine.preview.TimelineFrameResolver
+import com.example.timeline.engine.preview.ViewportTransformLayer
+import com.example.timeline.engine.preview.PreviewTransformAdapter
+import com.example.timeline.media.MediaAsset
+import com.example.timeline.media.MediaAssetType
+import com.example.timeline.media.MotionCamRawFormat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Renders active video tracks above the Main Layer as independent transparent viewport layers.
+ * The controller owns Main playback; these players are muted and synchronized to the same project
+ * frame so overlay clips can overlap and compose simultaneously.
+ */
+@Composable
+fun LayeredPreviewOverlay(
+    project: TimelineProject,
+    playheadFrame: Long,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val mainTrackId = project.mainLayerTrack()?.id
+    val layers = remember(project, playheadFrame, mainTrackId) {
+        TimelineFrameResolver.getVisibleVideoLayersAtFrame(project, playheadFrame)
+            .filter { (_, trackIndex) -> project.tracks.getOrNull(trackIndex)?.id != mainTrackId }
+            .mapNotNull { (clip, _) ->
+                project.mediaAssets.firstOrNull { it.assetId == clip.mediaId }
+                    ?.let { asset -> clip to asset }
+            }
+    }
+    Box(modifier = modifier.fillMaxSize()) {
+        layers.forEach { (clip, asset) ->
+            key(clip.id) {
+                if (asset.assetType == MediaAssetType.IMAGE || asset.mimeType.startsWith("image/")) {
+                    StillImageLayer(project, clip, asset, playheadFrame)
+                } else {
+                    VideoLayerPlayer(project, clip, asset, playheadFrame, isPlaying)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoLayerPlayer(
+    project: TimelineProject,
+    clip: TimelineClip,
+    asset: MediaAsset,
+    playheadFrame: Long,
+    isPlaying: Boolean
+) {
+    val context = LocalContext.current
+    val engine: PreviewEngine = remember(context, clip.id, asset.assetId) {
+        PreviewEngineFactory.createEngine(
+            context,
+            if (MotionCamRawFormat.isMcrawAsset(asset)) PreviewEngineType.MOTIONCAM_RAW
+            else PreviewEngineType.MEDIA3_FALLBACK
+        )
+    }
+    val source = remember(asset) {
+        PreviewSourceResolver.resolveSource(asset, preferProxy = false)
+    }
+    val fps = project.settings.getFpsRational()
+    val sourceFrame = TimelineFrameResolver.resolveSourceFrame(playheadFrame, clip) ?: clip.sourceIn
+    val sourcePositionUs = TimelineFrameResolver.convertFrameToMicroseconds(
+        sourceFrame,
+        fps.numerator,
+        fps.denominator
+    ) ?: 0L
+    val sourcePositionMs = sourcePositionUs / 1_000L
+
+    DisposableEffect(engine) {
+        onDispose { engine.release() }
+    }
+    LaunchedEffect(engine, source?.uri, source?.mimeType, clip.id) {
+        val resolved = source ?: return@LaunchedEffect
+        engine.setVolume(0f)
+        engine.setSource(
+            source = resolved,
+            sourcePositionMs = sourcePositionMs,
+            presentationTimeUs = sourcePositionUs,
+            forceSeek = true
+        )
+        if (isPlaying) engine.play() else engine.pause()
+    }
+    LaunchedEffect(engine, playheadFrame, isPlaying, sourcePositionMs) {
+        if (source == null) return@LaunchedEffect
+        if (isPlaying) {
+            if (!engine.isPlaying) engine.play()
+        } else {
+            engine.pause()
+            engine.seekTo(sourcePositionUs)
+        }
+    }
+
+    PlayerViewContainer(
+        previewEngine = engine,
+        clipTransform = clip.transform,
+        clipAdjustments = clip.adjustments,
+        playheadFrame = playheadFrame,
+        forceComposeBasicAdjustments = true,
+        modifier = Modifier.fillMaxSize()
+    )
+}
+
+@Composable
+private fun StillImageLayer(
+    project: TimelineProject,
+    clip: TimelineClip,
+    asset: MediaAsset,
+    playheadFrame: Long
+) {
+    val context = LocalContext.current
+    val uriString = asset.localOriginalUriString?.takeIf(String::isNotBlank) ?: asset.originalUriString
+    val bitmap by produceState<Bitmap?>(initialValue = null, uriString) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = Uri.parse(uriString)
+                fun openStream() = if (uri.scheme == "content") {
+                    context.contentResolver.openInputStream(uri)
+                } else {
+                    val path = uri.path ?: uriString
+                    File(path).inputStream()
+                }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                openStream()?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1920) sample *= 2
+                val options = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+                openStream()?.use { BitmapFactory.decodeStream(it, null, options) }
+            }.getOrNull()
+        }
+    }
+    val renderState = remember(clip.transform, playheadFrame) {
+        PreviewTransformAdapter.adaptTransformForEngine(
+            clip.transform,
+            PreviewEngineType.STILL_FRAME,
+            playheadFrame
+        )
+    }
+    ViewportTransformLayer(renderState = renderState) {
+        bitmap?.let { decoded ->
+            Image(
+                bitmap = decoded.asImageBitmap(),
+                contentDescription = asset.displayName,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}

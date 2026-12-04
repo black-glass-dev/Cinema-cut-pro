@@ -29,6 +29,7 @@ fun CleanVideoCanvas(
     currentAsset: MediaAsset?,
     currentClip: TimelineClip?,
     playheadFrame: Long,
+    isPlaying: Boolean,
     playerState: com.example.timeline.engine.preview.PreviewState,
     playerError: String?,
     firstFrameRendered: Boolean = false,
@@ -184,6 +185,13 @@ fun CleanVideoCanvas(
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black))
             }
         }
+
+        LayeredPreviewOverlay(
+            project = project,
+            playheadFrame = playheadFrame,
+            isPlaying = isPlaying,
+            modifier = Modifier.fillMaxSize()
+        )
 
         if (showSafeArea) {
             SafeAreaOverlay()

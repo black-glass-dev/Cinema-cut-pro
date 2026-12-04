@@ -39,6 +39,9 @@ fun LayerHeaderView(
     onMoveUp: () -> Unit = {},
     onMoveDown: () -> Unit = {},
     onToggleLock: () -> Unit = {},
+    isMainLayer: Boolean = false,
+    onTogglePin: () -> Unit = {},
+    onMoveToMainLayer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -58,7 +61,7 @@ fun LayerHeaderView(
             modifier = Modifier.weight(1f).clickable { showMenu = true }
         ) {
             Text(
-                text = track.name,
+                text = if (isMainLayer) "MAIN / ROOT · ${track.name}" else track.name,
                 color = Color.White,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -73,9 +76,20 @@ fun LayerHeaderView(
             
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                 DropdownMenuItem(text = { Text("Rename") }, onClick = { showMenu = false; onRename(track.name) })
-                DropdownMenuItem(text = { Text("Move Up") }, onClick = { showMenu = false; onMoveUp() })
-                DropdownMenuItem(text = { Text("Move Down") }, onClick = { showMenu = false; onMoveDown() })
-                DropdownMenuItem(text = { Text("Delete") }, onClick = { showMenu = false; onDelete() })
+                if (!isMainLayer && track.type == TrackType.VIDEO && track.clips.isNotEmpty()) {
+                    DropdownMenuItem(
+                        text = { Text("Move clip to Main Layer") },
+                        onClick = { showMenu = false; onMoveToMainLayer() }
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(if (track.isLayerPinned) "Unpin Layer" else "Pin Layer") },
+                    enabled = !isMainLayer,
+                    onClick = { showMenu = false; onTogglePin() }
+                )
+                DropdownMenuItem(text = { Text("Move Up") }, enabled = !isMainLayer, onClick = { showMenu = false; onMoveUp() })
+                DropdownMenuItem(text = { Text("Move Down") }, enabled = !isMainLayer, onClick = { showMenu = false; onMoveDown() })
+                DropdownMenuItem(text = { Text("Delete") }, enabled = !isMainLayer, onClick = { showMenu = false; onDelete() })
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {

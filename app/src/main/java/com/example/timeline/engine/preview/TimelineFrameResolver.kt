@@ -6,17 +6,49 @@ import com.example.timeline.core.TimelineClip
 import com.example.timeline.core.TimelineFrameMath
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TrackType
+import com.example.timeline.core.mainLayerEndFrame
+import com.example.timeline.core.mainLayerTrack
 
 /** Read-only preview lookup and exact integer frame/time conversion helpers. */
 object TimelineFrameResolver {
+    /** Base-sequence clip driving editor playback; overlay rows are rendered independently. */
+    fun getMainLayerVideoClipAtFrame(project: TimelineProject, frame: Long): TimelineClip? {
+        if (frame < 0L || frame >= project.mainLayerEndFrame()) return null
+        val track = project.mainLayerTrack()?.takeIf { it.isVisible } ?: return null
+        return track.clips.firstOrNull {
+            it.isEnabled && it.type != ClipType.ADJUSTMENT && containsFrame(it, frame)
+        }
+    }
+
+    /** All active video clips in stable bottom-to-top order for simultaneous viewport composition. */
+    fun getVisibleVideoLayersAtFrame(project: TimelineProject, frame: Long): List<Pair<TimelineClip, Int>> {
+        if (frame < 0L || frame >= project.mainLayerEndFrame()) return emptyList()
+        val mainId = project.mainLayerTrack()?.id
+        return project.tracks.withIndex()
+            .filter { (_, track) -> track.type == TrackType.VIDEO && track.isVisible }
+            .sortedWith(compareBy<IndexedValue<com.example.timeline.core.TimelineTrack>> {
+                if (it.value.id == mainId) Int.MIN_VALUE else it.value.layerZOrder
+            }.thenBy { it.index })
+            .flatMap { indexed ->
+                indexed.value.clips.filter { clip ->
+                    clip.isEnabled && clip.type != ClipType.ADJUSTMENT && containsFrame(clip, frame)
+                }.map { clip -> clip to indexed.index }
+            }
+    }
+
     /** Finds the topmost visible video clip at the given project frame. */
     fun getTopmostVisibleVideoClip(project: TimelineProject, frame: Long): TimelineClip? =
         getTopmostVisibleVideoClipWithIndex(project, frame)?.first
 
     /** Finds the topmost visible video clip and its track index at the given project frame. */
     fun getTopmostVisibleVideoClipWithIndex(project: TimelineProject, frame: Long): Pair<TimelineClip, Int>? {
+        if (frame < 0L || frame >= project.mainLayerEndFrame()) return null
+        val mainTrackId = project.mainLayerTrack()?.id
         val reversedIndexedTracks = project.tracks.withIndex()
             .filter { (_, track) -> track.type == TrackType.VIDEO && track.isVisible }
+            .sortedWith(compareBy<IndexedValue<com.example.timeline.core.TimelineTrack>> {
+                if (it.value.id == mainTrackId) Int.MIN_VALUE else it.value.layerZOrder
+            }.thenBy { it.index })
             .reversed()
         for ((index, track) in reversedIndexedTracks) {
             val clip = track.clips.firstOrNull { containsFrame(it, frame) && it.isEnabled && it.type != ClipType.ADJUSTMENT }

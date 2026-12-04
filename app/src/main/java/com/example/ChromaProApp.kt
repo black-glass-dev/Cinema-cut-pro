@@ -11,6 +11,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -23,6 +26,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +44,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.timeline.engine.preview.TimelinePreviewController
+import com.example.timeline.core.LayerSystemMode
+import com.example.timeline.core.mainLayerTrack
 import com.example.timeline.ui.NewProjectScreen
 import com.example.timeline.ui.TimelineViewModel
 import com.example.ui.ColorAdjustmentViewModel
@@ -92,15 +99,44 @@ fun ChromaProApp() {
         timelinePreviewController.setPlayThroughGaps(playThroughGaps)
         playbackPreferences.edit().putBoolean("play_through_gaps", playThroughGaps).apply()
     }
-    val importLaunchers = com.example.timeline.ui.rememberMediaImportLaunchers(
-        onUrisPicked = { uris -> timelineViewModel.handlePickedUris(uris) }
-    )
-
     // Cold launches always start at Home instead of restoring the editor as the landing screen.
     var route by remember { mutableStateOf(AppRoute.HOME.name) }
     var showExportDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var homeError by remember { mutableStateOf<String?>(null) }
+    var pendingImportUris by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    var showImportChoiceDialog by remember { mutableStateOf(false) }
+    var selectedImportTarget by remember { mutableStateOf("main") }
+    val layerSystemPreferences = remember(appContext) {
+        appContext.getSharedPreferences("layer_system_preferences", android.content.Context.MODE_PRIVATE)
+    }
+    var defaultLayerSystem by remember(layerSystemPreferences) {
+        mutableStateOf(
+            runCatching {
+                LayerSystemMode.valueOf(layerSystemPreferences.getString("default_mode", "KINEMASTER") ?: "KINEMASTER")
+            }.getOrDefault(LayerSystemMode.KINEMASTER)
+        )
+    }
+    LaunchedEffect(defaultLayerSystem, layerSystemPreferences) {
+        layerSystemPreferences.edit().putString("default_mode", defaultLayerSystem.name).apply()
+    }
+    val effectiveLayerSystem = timelineUiState.project.settings.layerSystemMode ?: defaultLayerSystem
+    val mainLayerHasClips = timelineUiState.project.mainLayerTrack()
+        ?.clips?.any { it.isEnabled } == true
+
+    val importLaunchers = com.example.timeline.ui.rememberMediaImportLaunchers(
+        onUrisPicked = { uris ->
+            if (uris.isNotEmpty()) {
+                if (effectiveLayerSystem == LayerSystemMode.NODE_VIDEO) {
+                    timelineViewModel.handlePickedUris(uris, placementMode = "layer")
+                } else {
+                    pendingImportUris = uris
+                    selectedImportTarget = "main"
+                    showImportChoiceDialog = true
+                }
+            }
+        }
+    )
 
     DisposableEffect(timelinePreviewController, editorViewModel, timelineViewModel) {
         timelinePreviewController.onPlayheadAdvanced = { frame ->
@@ -139,10 +175,11 @@ fun ChromaProApp() {
         route = AppRoute.HOME.name
     }
 
-    BackHandler(enabled = showExportDialog || showSettingsDialog || route != AppRoute.HOME.name) {
+    BackHandler(enabled = showExportDialog || showSettingsDialog || showImportChoiceDialog || route != AppRoute.HOME.name) {
         when {
             showExportDialog -> showExportDialog = false
             showSettingsDialog -> showSettingsDialog = false
+            showImportChoiceDialog -> { showImportChoiceDialog = false; pendingImportUris = emptyList() }
             route == AppRoute.EDITOR.name -> returnHome()
             else -> route = AppRoute.HOME.name
         }
@@ -172,7 +209,12 @@ fun ChromaProApp() {
                 EditorTopBar(
                     settings = timelineUiState.project.settings,
                     onExportClick = { showExportDialog = true },
-                    onImportClick = { importLaunchers.videoLauncher.launch(arrayOf("video/*")) },
+                    onImportClick = {
+                        importLaunchers.anyLauncher.launch(
+                            arrayOf("video/*", "image/*", "audio/*", com.example.timeline.media.MotionCamRawFormat.MIME_TYPE)
+                        )
+                    },
+                    onSettingsClick = { showSettingsDialog = true },
                     onBack = ::returnHome
                 )
             }
@@ -250,26 +292,162 @@ fun ChromaProApp() {
         ExportScreen(project = timelineUiState.project, onDismiss = { showExportDialog = false })
     }
     if (showSettingsDialog) {
+        var durationDraft by remember(timelineUiState.project.id, showSettingsDialog) {
+            mutableStateOf(timelineUiState.project.settings.defaultLayerDurationSeconds.coerceIn(0.25f, 15f))
+        }
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
             title = { Text("Settings") },
             text = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Play through timeline gaps", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "When on, playback shows black in empty timeline spaces and continues to the next clip.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Play through timeline gaps", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "When on, playback shows black in empty timeline spaces and continues to the next clip.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(checked = playThroughGaps, onCheckedChange = { playThroughGaps = it })
                     }
-                    Switch(checked = playThroughGaps, onCheckedChange = { playThroughGaps = it })
+                    androidx.compose.material3.HorizontalDivider()
+                    Text("Default Layer System", style = MaterialTheme.typography.titleSmall)
+                    LayerSystemMode.values().forEach { mode ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { defaultLayerSystem = mode },
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = defaultLayerSystem == mode, onClick = { defaultLayerSystem = mode })
+                            Column {
+                                Text(if (mode == LayerSystemMode.KINEMASTER) "KineMaster mode" else "Node Video mode")
+                                Text(
+                                    if (mode == LayerSystemMode.KINEMASTER) "Choose Main Layer or Layer after importing."
+                                    else "Every selected item becomes a new Layer row, no choice dialog.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    if (route == AppRoute.EDITOR.name) {
+                        androidx.compose.material3.HorizontalDivider()
+                        Text("This Project", style = MaterialTheme.typography.titleSmall)
+                        Text("Layer System", style = MaterialTheme.typography.labelMedium)
+                        val projectMode = timelineUiState.project.settings.layerSystemMode
+                        val projectChoices = listOf(null, LayerSystemMode.KINEMASTER, LayerSystemMode.NODE_VIDEO)
+                        projectChoices.forEach { mode ->
+                            val selected = projectMode == mode
+                            val label = when (mode) {
+                                null -> "Use app default (${if (defaultLayerSystem == LayerSystemMode.KINEMASTER) "KineMaster" else "Node Video"})"
+                                LayerSystemMode.KINEMASTER -> "KineMaster mode"
+                                LayerSystemMode.NODE_VIDEO -> "Node Video mode"
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    timelineViewModel.updateProjectLayerPreferences(mode, durationDraft)
+                                },
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                            ) {
+                                RadioButton(selected = selected, onClick = {
+                                    timelineViewModel.updateProjectLayerPreferences(mode, durationDraft)
+                                })
+                                Text(label, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        Text("Default still-image layer length: ${String.format(java.util.Locale.US, "%.1f", durationDraft)}s")
+                        Slider(
+                            value = durationDraft,
+                            onValueChange = { durationDraft = it },
+                            valueRange = 0.25f..15f
+                        )
+                        if (timelineUiState.selectedClipId != null) {
+                            TextButton(onClick = {
+                                timelineViewModel.moveSelectedClipToMainLayer()
+                            }) { Text("Move selected clip to Main Layer") }
+                        }
+                    }
                 }
             },
-            confirmButton = { TextButton(onClick = { showSettingsDialog = false }) { Text("Done") } }
+            confirmButton = {
+                TextButton(onClick = {
+                    if (route == AppRoute.EDITOR.name) {
+                        timelineViewModel.updateProjectLayerPreferences(
+                            timelineUiState.project.settings.layerSystemMode,
+                            durationDraft
+                        )
+                    }
+                    showSettingsDialog = false
+                }) { Text("Done") }
+            }
+        )
+    }
+    if (showImportChoiceDialog && pendingImportUris.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = {
+                showImportChoiceDialog = false
+                pendingImportUris = emptyList()
+            },
+            title = { Text("Import selected media") },
+            text = {
+                Column {
+                    Text("${pendingImportUris.size} item(s) selected. Import them as:", style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { selectedImportTarget = "main" },
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = selectedImportTarget == "main", onClick = { selectedImportTarget = "main" })
+                        Column {
+                            Text("Import as Main Layer", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                            Text("Adds items in selection order to the main sequence.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable(enabled = mainLayerHasClips) {
+                            if (mainLayerHasClips) selectedImportTarget = "layer"
+                        },
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selectedImportTarget == "layer",
+                            onClick = { if (mainLayerHasClips) selectedImportTarget = "layer" },
+                            enabled = mainLayerHasClips
+                        )
+                        Column {
+                            Text(
+                                "Import as Layer",
+                                color = if (mainLayerHasClips) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                            )
+                            Text(
+                                if (mainLayerHasClips) "Creates one new timeline row per selected item."
+                                else "Add at least one clip as Main Layer first.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    timelineViewModel.handlePickedUris(pendingImportUris, selectedImportTarget)
+                    pendingImportUris = emptyList()
+                    showImportChoiceDialog = false
+                }) { Text("Import") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingImportUris = emptyList()
+                    showImportChoiceDialog = false
+                }) { Text("Cancel") }
+            }
         )
     }
     if (homeError != null) {

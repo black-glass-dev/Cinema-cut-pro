@@ -15,5 +15,11 @@ data class TimelineTrack(
     val isExpanded: Boolean = true,
     val height: Int = 100,
     val clips: List<TimelineClip> = emptyList(),
-    val markers: List<TimelineMarker> = emptyList()
+    val markers: List<TimelineMarker> = emptyList(),
+    /** Stable semantic identity for the fixed base row; old projects infer it from the first video row. */
+    val isMainLayer: Boolean = false,
+    /** Render order for layer tracks; higher values appear in front, independent of visible row order. */
+    val layerZOrder: Int = 0,
+    /** Pinned layers do not follow ripple operations on the main sequence. */
+    val isLayerPinned: Boolean = false
 )

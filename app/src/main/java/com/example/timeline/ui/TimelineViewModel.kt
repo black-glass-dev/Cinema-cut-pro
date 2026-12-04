@@ -288,13 +288,17 @@ class TimelineViewModel(context: Context) : ViewModel() {
             }
     }
 
-    fun handlePickedUris(uris: List<Uri>) {
-        uris.forEach { uri -> 
-            enqueueMediaAnalysis(uri) 
+    /** Imports one picker batch in deterministic selection order, placing each asset by mode. */
+    fun handlePickedUris(uris: List<Uri>, placementMode: String = "active") {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            uris.forEach { uri ->
+                enqueueMediaAnalysis(uri, placementMode).join()
+            }
         }
     }
 
-    fun enqueueMediaAnalysis(uri: Uri) {
+    fun enqueueMediaAnalysis(uri: Uri, placementMode: String = "active"): Job =
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             mediaImportMutex.withLock {
                 try {
@@ -309,8 +313,14 @@ class TimelineViewModel(context: Context) : ViewModel() {
                         val currentProject = _uiState.value.project
                     
                         val isVideo = initialAsset.assetType == com.example.timeline.media.MediaAssetType.VIDEO ||
-                            initialAsset.mimeType.startsWith("video/")
-                        val prefix = if (isVideo) "Video " else "Audio "
+                            initialAsset.mimeType.startsWith("video/") ||
+                            initialAsset.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
+                            initialAsset.mimeType.startsWith("image/")
+                        val prefix = when {
+                            initialAsset.assetType == com.example.timeline.media.MediaAssetType.IMAGE || initialAsset.mimeType.startsWith("image/") -> "Image "
+                            isVideo -> "Video "
+                            else -> "Audio "
+                        }
                         val currentCount = currentProject.mediaAssets.count { it.displayName.startsWith(prefix) }
                         val newName = "$prefix${currentCount + 1}"
                     
@@ -350,7 +360,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
                             updateState(pFinal)
                         
                             if (finalAsset.mediaErrorStatus == MediaErrorStatus.NONE && finalAsset.mediaAvailabilityStatus != com.example.timeline.media.MediaAvailabilityStatus.MISSING_NEEDS_RELINK) {
-                                addClipFromMedia(finalAsset)
+                                addClipFromMediaWithMode(finalAsset, placementMode)
                             }
                         
                             if (finalAsset.proxyStatus == ProxyStatus.REQUIRED) {
@@ -719,20 +729,52 @@ class TimelineViewModel(context: Context) : ViewModel() {
 
     fun addClipFromMediaWithMode(mediaAsset: MediaAsset, mode: String) {
         val state = _uiState.value
+        val isImage = mediaAsset.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
+            mediaAsset.mimeType.startsWith("image/")
+        val isAudioOnly = mediaAsset.assetType == com.example.timeline.media.MediaAssetType.AUDIO ||
+            mediaAsset.mimeType.startsWith("audio/")
+        val effectiveAsset = if (isImage && mediaAsset.metadata.durationUs <= 0L) {
+            val defaultDurationUs = (state.project.settings.defaultLayerDurationSeconds.coerceIn(0.25f, 15f) * 1_000_000L).toLong()
+            mediaAsset.copy(metadata = mediaAsset.metadata.copy(durationUs = defaultDurationUs))
+        } else mediaAsset
         val selectedClip = state.project.tracks.asSequence()
             .flatMap { it.clips.asSequence() }
             .firstOrNull { it.id == state.selectedClipId }
-        val selectedTrackId = selectedClip?.trackId ?: state.project.tracks.firstOrNull()?.id
+        val mainVideoTrack = state.project.mainLayerTrack()
+        val requestedMainLayer = mode == "main" && !isAudioOnly
+        val insertionMode = if (mode == "main") "active" else mode
+        val selectedTrackId = when {
+            requestedMainLayer -> mainVideoTrack?.id
+            else -> selectedClip?.trackId ?: state.project.tracks.firstOrNull()?.id
+        }
+        val mainLayerEnd = mainVideoTrack?.clips?.filter { it.isEnabled }?.maxOfOrNull { it.timelineEnd } ?: 0L
+        val requestedPlayhead = if (requestedMainLayer) mainLayerEnd else _playheadFrame.value
         val plan = com.example.timeline.engine.edit.AddToTimelineController.createClipInsertionPlan(
             project = state.project,
-            mediaAsset = mediaAsset,
-            playheadFrame = _playheadFrame.value,
-            mode = mode,
+            mediaAsset = effectiveAsset,
+            playheadFrame = requestedPlayhead,
+            mode = insertionMode,
             selectedTrackId = selectedTrackId
         ) ?: return
 
         // Position a newly-created empty track for explicit above/below insertion modes.
         var baseProject = plan.baseProject
+        if (requestedMainLayer) {
+            val mainId = plan.clip.trackId
+            baseProject = baseProject.copy(tracks = baseProject.tracks.map { track ->
+                if (track.id == mainId) track.copy(name = "Main Layer", isMainLayer = true, layerZOrder = 0) else track
+            })
+        } else if (mode == "layer") {
+            val newId = plan.clip.trackId
+            val nextZ = (baseProject.tracks.filter { it.type == TrackType.VIDEO }.maxOfOrNull { it.layerZOrder } ?: 0) + 1
+            baseProject = baseProject.copy(tracks = baseProject.tracks.map { track ->
+                if (track.id == newId) track.copy(
+                    name = "Layer ${baseProject.tracks.count { it.type == TrackType.VIDEO }}",
+                    layerZOrder = nextZ,
+                    isMainLayer = false
+                ) else track
+            })
+        }
         if ((mode == "above" || mode == "below") && selectedTrackId != null) {
             val tracks = baseProject.tracks.toMutableList()
             val newTrack = tracks.firstOrNull { it.id == plan.clip.trackId } ?: return
@@ -753,7 +795,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
             clearHistoryForBaseChange = baseChanged
         )
         if (outcome is CoreV2EditOutcome.Applied && outcome.project != baseProject) {
-            _playheadFrame.value = plan.clip.timelineStart
+            _playheadFrame.value = if (requestedMainLayer) plan.clip.timelineEnd else requestedPlayhead
             _uiState.update {
                 it.copy(
                     selectedClipId = plan.clip.id,
@@ -1049,6 +1091,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
         val clipsToDelete = if (linkedSelectionEnabled) controller.getLinkedClips(clipId, state.project, true) else setOf(clipId)
         
         if (clipsToDelete.isEmpty()) return
+        if (ripple && clipsToDelete.any { id -> findClipAndTrack(state.project, id)?.first?.isLayerPinned == true }) return
         val ids = clipsToDelete.sorted()
         val outcome = commitNativeTimelineEdits(
             projectForEdit = state.project,
@@ -1245,6 +1288,8 @@ class TimelineViewModel(context: Context) : ViewModel() {
     /** Commit a long-press move at its requested frame, except when a locked blocker forces fallback. */
     fun moveClipToFrame(clipId: String, targetStartFrame: Long): Long? {
         val project = _uiState.value.project
+        val sourceTrack = findClipAndTrack(project, clipId)?.first ?: return null
+        if (sourceTrack.isLayerPinned) return null
         val commands = TimelineClipMove.commands(project, clipId, targetStartFrame)
         if (commands.isEmpty()) return null
         val outcome = commitNativeTimelineEdits(
@@ -1268,6 +1313,8 @@ class TimelineViewModel(context: Context) : ViewModel() {
     fun moveClipGroup(clipId: String, newStartFrame: Long, clipIds: Set<String>) {
         val project = _uiState.value.project
         val clipAndTrack = findClipAndTrack(project, clipId) ?: return
+        if (clipAndTrack.first.isLayerPinned) return
+        if ((clipIds + clipId).any { id -> findClipAndTrack(project, id)?.first?.isLayerPinned == true }) return
         commitNativeTimelineEdits(
             projectForEdit = project,
             commands = listOf(
@@ -1314,7 +1361,9 @@ class TimelineViewModel(context: Context) : ViewModel() {
         linkedSelectionEnabled: Boolean
     ) {
         val project = _uiState.value.project
-        val primary = findClipAndTrack(project, clipId)?.second ?: return
+        val primaryPair = findClipAndTrack(project, clipId) ?: return
+        if (trimStart && primaryPair.first.isLayerPinned) return
+        val primary = primaryPair.second
         val primaryEdge = if (trimStart) primary.timelineStart else try {
             Math.addExact(primary.timelineStart, primary.duration)
         } catch (_: ArithmeticException) {
@@ -1330,7 +1379,9 @@ class TimelineViewModel(context: Context) : ViewModel() {
         } else setOf(clipId)
         val commands = mutableListOf<CoreV2EditCommand>()
         for (id in clipIds.sorted()) {
-            val clip = findClipAndTrack(project, id)?.second ?: return
+            val pair = findClipAndTrack(project, id) ?: return
+            if (trimStart && pair.first.isLayerPinned) return
+            val clip = pair.second
             val edge = if (trimStart) clip.timelineStart else try {
                 Math.addExact(clip.timelineStart, clip.duration)
             } catch (_: ArithmeticException) {
@@ -1393,6 +1444,17 @@ class TimelineViewModel(context: Context) : ViewModel() {
         // Ensure UI stays fluid without triggering history logic unnecessarily.
     }
 
+    fun setLayerPinned(trackId: String, pinned: Boolean) {
+        val current = _uiState.value.project
+        val track = current.tracks.firstOrNull { it.id == trackId } ?: return
+        if (track.isMainLayer || current.mainLayerTrack()?.id == trackId || track.isLayerPinned == pinned) return
+        val updated = current.copy(tracks = current.tracks.map {
+            if (it.id == trackId) it.copy(isLayerPinned = pinned) else it
+        })
+        historyManager.pushCommand(SnapshotCommand("${if (pinned) "Pin" else "Unpin"} Layer", current, updated, emptyList()))
+        updateState(updated)
+    }
+
     fun renameTrack(trackId: String, newName: String) {
         val state = _uiState.value
         val result = com.example.timeline.core.CoreTimelineEngine.renameTrack(state.project, trackId, newName)
@@ -1405,6 +1467,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
 
     fun deleteTrack(trackId: String) {
         val state = _uiState.value
+        if (state.project.mainLayerTrack()?.id == trackId) return
         val result = com.example.timeline.core.CoreTimelineEngine.removeTrack(state.project, trackId)
         if (result.isSuccess) {
             val cmd = SnapshotCommand("Delete Layer", state.project, result.project, emptyList())
@@ -1415,11 +1478,25 @@ class TimelineViewModel(context: Context) : ViewModel() {
 
     fun moveTrack(trackId: String, newIndex: Int) {
         val state = _uiState.value
+        if (state.project.mainLayerTrack()?.id == trackId) return
         val result = com.example.timeline.core.CoreTimelineEngine.reorderTrack(state.project, trackId, newIndex)
         if (result.isSuccess) {
-            val cmd = SnapshotCommand("Reorder Layer", state.project, result.project, emptyList())
+            val videoTracks = result.project.tracks.filter { it.type == TrackType.VIDEO }
+            val mainTrack = result.project.mainLayerTrack()
+            val orderedLayerIds = videoTracks.filterNot { it.id == mainTrack?.id }.map { it.id }
+            val reordered = result.project.copy(tracks = result.project.tracks.map { track ->
+                when {
+                    track.id == mainTrack?.id -> track.copy(isMainLayer = true, layerZOrder = 0)
+                    track.type == TrackType.VIDEO -> track.copy(
+                        isMainLayer = false,
+                        layerZOrder = orderedLayerIds.indexOf(track.id).coerceAtLeast(0) + 1
+                    )
+                    else -> track
+                }
+            })
+            val cmd = SnapshotCommand("Reorder Layer", state.project, reordered, emptyList())
             historyManager.pushCommand(cmd)
-            updateState(result.project)
+            updateState(reordered)
         }
     }
 
@@ -1427,8 +1504,10 @@ class TimelineViewModel(context: Context) : ViewModel() {
         val state = _uiState.value
         val newTrack = com.example.timeline.core.TimelineTrack(
             id = java.util.UUID.randomUUID().toString(),
-            name = "Track ${state.project.tracks.size + 1}",
+            name = if (type == TrackType.VIDEO) "Layer ${state.project.tracks.count { it.type == TrackType.VIDEO }}"
+                else "Track ${state.project.tracks.size + 1}",
             type = type,
+            layerZOrder = if (type == TrackType.VIDEO) (state.project.tracks.filter { it.type == TrackType.VIDEO }.maxOfOrNull { it.layerZOrder } ?: 0) + 1 else 0,
             clips = emptyList()
         )
         val result = com.example.timeline.core.CoreTimelineEngine.addTrack(state.project, newTrack)
@@ -1437,6 +1516,22 @@ class TimelineViewModel(context: Context) : ViewModel() {
             historyManager.pushCommand(cmd)
             updateState(result.project)
         }
+    }
+
+    fun updateProjectLayerPreferences(mode: com.example.timeline.core.LayerSystemMode?, defaultDurationSeconds: Float) {
+        val current = _uiState.value.project
+        val boundedDuration = defaultDurationSeconds.coerceIn(0.25f, 15f)
+        if (current.settings.layerSystemMode == mode && current.settings.defaultLayerDurationSeconds == boundedDuration) return
+        val updated = current.copy(
+            settings = current.settings.copy(
+                layerSystemMode = mode,
+                defaultLayerDurationSeconds = boundedDuration,
+                modifiedAt = System.currentTimeMillis()
+            )
+        )
+        val command = SnapshotCommand("Update Layer System Settings", current, updated, emptyList())
+        historyManager.pushCommand(command)
+        updateState(updated)
     }
 
     fun createNewProject(settings: com.example.timeline.core.ProjectSettings) {
@@ -1449,7 +1544,15 @@ class TimelineViewModel(context: Context) : ViewModel() {
         val newProject = TimelineProject(
             id = projectId,
             settings = normalizedSettings,
-            tracks = emptyList(),
+            tracks = listOf(
+                TimelineTrack(
+                    id = java.util.UUID.randomUUID().toString(),
+                    name = "Main Layer",
+                    type = TrackType.VIDEO,
+                    isMainLayer = true,
+                    layerZOrder = 0
+                )
+            ),
             mediaAssets = emptyList()
         )
         _uiState.update { 
@@ -1548,6 +1651,39 @@ class TimelineViewModel(context: Context) : ViewModel() {
                 affectedClipIds = listOf(clipId)
             )
         }
+    }
+
+    /** Moves the selected overlay to the sequential Main Layer without deleting its source row. */
+    fun moveSelectedClipToMainLayer() {
+        val clipId = _uiState.value.selectedClipId ?: return
+        moveClipToMainLayer(clipId)
+    }
+
+    fun moveClipToMainLayer(clipId: String) {
+        val project = _uiState.value.project
+        val (sourceTrack, clip) = findClipAndTrack(project, clipId) ?: return
+        val mainTrack = project.mainLayerTrack()
+            ?: TimelineTrack(name = "Main Layer", type = TrackType.VIDEO, isMainLayer = true)
+        if (sourceTrack.id == mainTrack.id) return
+        val baseProject = if (project.tracks.any { it.id == mainTrack.id }) {
+            project.copy(tracks = project.tracks.map { track ->
+                if (track.id == mainTrack.id) track.copy(name = "Main Layer", isMainLayer = true, layerZOrder = 0) else track
+            })
+        } else project.copy(tracks = project.tracks + mainTrack)
+        val mainEnd = mainTrack.clips.filter { it.isEnabled }.maxOfOrNull { it.timelineEnd } ?: 0L
+        val command = CoreV2EditCommand(
+            kind = CoreV2EditKind.MOVE,
+            clipId = clipId,
+            targetTrackId = mainTrack.id,
+            targetFrame = mainEnd
+        )
+        commitNativeTimelineEdits(
+            projectForEdit = baseProject,
+            commands = listOf(command),
+            commandName = "Move Clip to Main Layer",
+            affectedClipIds = listOf(clipId),
+            clearHistoryForBaseChange = project.tracks.none { it.id == mainTrack.id }
+        )
     }
 
     fun trimSelectedClipToPlayhead(start: Boolean) {

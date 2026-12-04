@@ -3,6 +3,7 @@ package com.example.timeline.export.resolver
 import com.example.timeline.core.Rational
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TrackType
+import com.example.timeline.core.mainLayerEndFrame
 import com.example.timeline.engine.preview.TimelineFrameResolver
 import com.example.timeline.export.model.ExportSettings
 
@@ -26,8 +27,17 @@ class TimelineRenderResolver(
         val activeAudioLayers = mutableListOf<RenderClipInstance>()
         val requiredSourceFrames = mutableMapOf<String, Long>()
 
-        // Process tracks bottom to top for predictable z-indexing
-        project.tracks.forEachIndexed { trackIndex, track ->
+        val mainLayerEndFrame = project.mainLayerEndFrame()
+        // Process tracks bottom to top for predictable z-indexing. A clip may be stored past the
+        // Main Layer duration, but is intentionally outside the project's render range.
+        project.tracks.withIndex()
+            .sortedWith(compareBy<IndexedValue<com.example.timeline.core.TimelineTrack>> {
+                if (it.value.isMainLayer) Int.MIN_VALUE else it.value.layerZOrder
+            }.thenBy { it.index })
+            .forEachIndexed { zIndex, indexedTrack ->
+            val trackIndex = zIndex
+            val track = indexedTrack.value
+            if (track.type == TrackType.VIDEO && projectFrame >= mainLayerEndFrame) return@forEachIndexed
             if (track.isMuted && track.type == TrackType.AUDIO) return@forEachIndexed
             if (track.isLocked) {
                 // Actually locked track can still be rendered, but we might skip hidden ones

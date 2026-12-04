@@ -17,6 +17,7 @@ import com.example.timeline.core.CoreV2RippleScope
 import com.example.timeline.core.TimelineCoreV2Adapter
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TrackType
+import com.example.timeline.core.mainLayerTrack
 import kotlin.math.max
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -51,6 +52,8 @@ fun AdvancedTimelineCanvas(
     onTrackEnable: (String, Boolean) -> Unit,
     onTrackMute: (String, Boolean) -> Unit = { _, _ -> },
     onTrackSolo: (String, Boolean) -> Unit = { _, _ -> },
+    onTrackPin: (String, Boolean) -> Unit = { _, _ -> },
+    onMoveClipToMainLayer: (String) -> Unit = {},
     onRenameTrack: (String, String) -> Unit,
     onDeleteTrack: (String) -> Unit,
     onMoveTrack: (String, Int) -> Unit,
@@ -225,6 +228,11 @@ fun AdvancedTimelineCanvas(
                             onToggleVisibility = { onTrackEnable(track.id, track.isVisible) },
                             onToggleMute = { onTrackMute(track.id, track.isMuted) },
                             onToggleSolo = { onTrackSolo(track.id, track.isSolo) },
+                            isMainLayer = uiState.project.mainLayerTrack()?.id == track.id,
+                            onTogglePin = { onTrackPin(track.id, !track.isLayerPinned) },
+                            onMoveToMainLayer = {
+                                track.clips.firstOrNull { it.isEnabled }?.let { onMoveClipToMainLayer(it.id) }
+                            },
                             modifier = Modifier
                                 .height(with(androidx.compose.ui.platform.LocalDensity.current) { (trackHeight + trackPadding).toDp() })
                                 .padding(bottom = with(androidx.compose.ui.platform.LocalDensity.current) { trackPadding.toDp() })

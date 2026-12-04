@@ -18,6 +18,7 @@ import com.example.timeline.core.CoreV2EditOutcome
 import com.example.timeline.core.TimelineCoreV2Adapter
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TrackType
+import com.example.timeline.core.mainLayerTrack
 import kotlin.math.max
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -53,7 +54,9 @@ fun CineTimelineCanvas(
     onDeleteTrack: (String) -> Unit = {},
     onMoveTrack: (String, Int) -> Unit = { _, _ -> },
     onClipMoveDrop: (String, Long) -> Unit = { _, _ -> },
-    onTrackLockChange: (String, Boolean) -> Unit = { _, _ -> }
+    onTrackLockChange: (String, Boolean) -> Unit = { _, _ -> },
+    onTrackPin: (String, Boolean) -> Unit = { _, _ -> },
+    onMoveClipToMainLayer: (String) -> Unit = {}
 ) {
     var scrollX by remember { mutableStateOf(0f) }
     var scrollY by remember { mutableStateOf(0f) }
@@ -226,6 +229,9 @@ fun CineTimelineCanvas(
                                 onMoveUp = { onMoveTrack(track.id, index - 1) },
                                 onMoveDown = { onMoveTrack(track.id, index + 1) },
                                 onToggleLock = { onTrackLockChange(track.id, !track.isLocked) },
+                                isMainLayer = uiState.project.mainLayerTrack()?.id == track.id,
+                                onTogglePin = { onTrackPin(track.id, !track.isLayerPinned) },
+                                onMoveToMainLayer = { onMoveClipToMainLayer(track.clips.firstOrNull { it.isEnabled }?.id.orEmpty()) },
                                 modifier = Modifier
                                     .height(trackHeightDp + trackPaddingDp)
                                     .padding(bottom = trackPaddingDp)

@@ -7,6 +7,7 @@ import com.example.timeline.core.TimelineClip
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TimelineTrack
 import com.example.timeline.core.TrackType
+import com.example.timeline.core.mainLayerEndFrame
 import com.example.timeline.media.FrameRate
 import com.example.timeline.media.MediaAsset
 import com.example.timeline.media.MediaAssetType
@@ -158,6 +159,63 @@ class AddToTimelineControllerTest {
         )
         val insertion = plan(project = project(listOf(videoTrack)), playheadFrame = 120L)
         assertEquals(120L, insertion.clip.timelineStart)
+    }
+
+    @Test
+    fun layerModeCreatesSeparateOverlayAtPlayheadWithoutMovingExistingClips() {
+        val existingTrack = TimelineTrack(
+            id = "main",
+            name = "Main Layer",
+            type = TrackType.VIDEO,
+            isMainLayer = true,
+            clips = listOf(
+                TimelineClip(
+                    id = "main-clip",
+                    trackId = "main",
+                    mediaId = "main-media",
+                    name = "main.mp4",
+                    sourceIn = 0L,
+                    sourceOut = 100L,
+                    timelineStart = 0L
+                )
+            )
+        )
+        val layerPlan = requireNotNull(
+            AddToTimelineController.createClipInsertionPlan(
+                project = project(listOf(existingTrack)),
+                mediaAsset = videoAsset(),
+                playheadFrame = 25L,
+                mode = "layer"
+            )
+        )
+
+        assertEquals(25L, layerPlan.clip.timelineStart)
+        assertTrue(layerPlan.clip.trackId != existingTrack.id)
+        assertEquals(2, layerPlan.baseProject.tracks.size)
+        assertTrue(layerPlan.baseProject.tracks.first().clips.single().timelineStart == 0L)
+    }
+
+    @Test
+    fun mainLayerDefinesProjectDurationEvenWhenOverlayExtendsFurther() {
+        val mainTrack = TimelineTrack(
+            id = "main",
+            name = "Main Layer",
+            type = TrackType.VIDEO,
+            isMainLayer = true,
+            clips = listOf(
+                TimelineClip("main-clip", "main", "main-media", "main.mp4", 0L, 100L, 0L)
+            )
+        )
+        val overlayTrack = TimelineTrack(
+            id = "overlay",
+            name = "Layer 1",
+            type = TrackType.VIDEO,
+            clips = listOf(
+                TimelineClip("overlay-clip", "overlay", "overlay-media", "overlay.mp4", 0L, 200L, 50L)
+            )
+        )
+
+        assertEquals(100L, project(listOf(mainTrack, overlayTrack)).mainLayerEndFrame())
     }
 
     @Test

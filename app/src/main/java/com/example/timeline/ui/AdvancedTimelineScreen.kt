@@ -158,6 +158,8 @@ fun AdvancedTimelineScreen(
                         onTrackEnable = { id, enabled -> trackController.toggleVisibility(id, enabled) },
                         onTrackMute = { id, muted -> trackController.toggleMute(id, muted) },
                         onTrackSolo = { id, solo -> trackController.toggleSolo(id, solo) },
+                        onTrackPin = { id, pinned -> timelineViewModel.setLayerPinned(id, pinned) },
+                        onMoveClipToMainLayer = { id -> timelineViewModel.moveClipToMainLayer(id) },
                         onRenameTrack = { id, name -> timelineViewModel.renameTrack(id, name) },
                         onDeleteTrack = { id -> timelineViewModel.deleteTrack(id) },
                         onMoveTrack = { id, index -> timelineViewModel.moveTrack(id, index) },

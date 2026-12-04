@@ -388,7 +388,7 @@ class TimelinePreviewController(private val context: Context) {
     }
 
     private fun loadClipAtPlayhead(project: TimelineProject, playheadFrame: Long, forceSeek: Boolean) {
-        val topClip = TimelineFrameResolver.getTopmostVisibleVideoClip(project, playheadFrame)
+        val topClip = TimelineFrameResolver.getMainLayerVideoClipAtFrame(project, playheadFrame)
         if (topClip == null) {
             _activeClip.value = null
             _activeAsset.value = null
@@ -587,14 +587,11 @@ class TimelinePreviewController(private val context: Context) {
                 seekToTimelineFrame(currentProject, clip.timelineStart)
             }
         } else if (clip == null && project != null) {
-            val nextClip = project.tracks.asSequence()
-                .filter { it.type == com.example.timeline.core.TrackType.VIDEO && it.isVisible }
-                .flatMap { it.clips.asSequence() }
-                .filter { it.isEnabled && it.duration > 0L && it.timelineStart > lastPlayheadFrame }
-                .minByOrNull { it.timelineStart }
+            val nextClip = project.mainLayerTrack()?.takeIf { it.isVisible }?.clips?.asSequence()
+                ?.filter { it.isEnabled && it.duration > 0L && it.timelineStart > lastPlayheadFrame }
+                ?.minByOrNull { it.timelineStart }
             if (nextClip != null) {
-                val visibleNextClip = TimelineFrameResolver.getTopmostVisibleVideoClip(project, nextClip.timelineStart)
-                    ?: nextClip
+                val visibleNextClip = nextClip
                 if (playThroughGaps) {
                     beginGapPlayback(project, lastPlayheadFrame.coerceAtMost(nextClip.timelineStart), visibleNextClip)
                 } else {
@@ -751,7 +748,7 @@ class TimelinePreviewController(private val context: Context) {
         if (previousProject.id != project.id) return false
         val previousClip = _activeClip.value ?: return false
         val previousSource = activePreviewSource
-        val updatedClip = TimelineFrameResolver.getTopmostVisibleVideoClip(project, lastPlayheadFrame)
+        val updatedClip = TimelineFrameResolver.getMainLayerVideoClipAtFrame(project, lastPlayheadFrame)
             ?: return false
         val updatedAsset = project.mediaAssets.firstOrNull { it.assetId == updatedClip.mediaId }
             ?: return false
@@ -824,7 +821,7 @@ class TimelinePreviewController(private val context: Context) {
              // Reached end of clip, need to seek to next clip...
              if (newProjFrame >= clip.timelineEnd) {
                  activeProject?.let { p ->
-                     val nextClip = TimelineFrameResolver.getTopmostVisibleVideoClip(p, clip.timelineEnd)
+                     val nextClip = TimelineFrameResolver.getMainLayerVideoClipAtFrame(p, clip.timelineEnd)
                      if (nextClip == null) {
                          lastPlayheadFrame = clip.timelineEnd - 1
                          onPlayheadAdvanced?.invoke(lastPlayheadFrame)

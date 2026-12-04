@@ -318,6 +318,7 @@ fun VideoViewportSection(
                 currentAsset = currentAsset,
                 currentClip = currentClip,
                 playheadFrame = playheadFrame,
+                isPlaying = isPlaying,
                 playerState = playerState,
                 playerError = playerError,
                 firstFrameRendered = firstFrameRendered,

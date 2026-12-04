@@ -2,6 +2,7 @@ package com.example.timeline.engine.preview
 
 import com.example.timeline.core.TimelineClip
 import com.example.timeline.core.TimelineProject
+import com.example.timeline.core.mainLayerTrack
 
 internal sealed interface PlaybackBoundaryDecision {
     data class AdvanceToNextClip(val frame: Long, val clip: TimelineClip) : PlaybackBoundaryDecision
@@ -14,18 +15,14 @@ internal fun playbackBoundaryDecision(
     clip: TimelineClip
 ): PlaybackBoundaryDecision {
     val boundaryFrame = clip.timelineEnd
-    val nextClip = TimelineFrameResolver.getTopmostVisibleVideoClip(project, boundaryFrame)
-        ?: project.tracks.asSequence()
-            .filter { it.type == com.example.timeline.core.TrackType.VIDEO && it.isVisible }
-            .flatMap { it.clips.asSequence() }
-            .filter {
+    val mainTrack = project.mainLayerTrack()?.takeIf { it.isVisible }
+    val nextClip = TimelineFrameResolver.getMainLayerVideoClipAtFrame(project, boundaryFrame)
+        ?: mainTrack?.clips?.asSequence()
+            ?.filter {
                 it.isEnabled && it.duration > 0L &&
                     it.type != com.example.timeline.core.ClipType.ADJUSTMENT && it.timelineStart >= boundaryFrame
             }
-            .minByOrNull { it.timelineStart }
-            ?.let { firstUpcoming ->
-                TimelineFrameResolver.getTopmostVisibleVideoClip(project, firstUpcoming.timelineStart) ?: firstUpcoming
-            }
+            ?.minByOrNull { it.timelineStart }
     return when {
         nextClip == null -> PlaybackBoundaryDecision.StopAtLastFrame(
             frame = (boundaryFrame - 1L).coerceAtLeast(clip.timelineStart)

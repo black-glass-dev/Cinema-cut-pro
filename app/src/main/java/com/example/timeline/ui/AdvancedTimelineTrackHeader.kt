@@ -38,6 +38,9 @@ fun AdvancedTimelineTrackHeader(
     onToggleVisibility: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleSolo: () -> Unit,
+    isMainLayer: Boolean = false,
+    onTogglePin: () -> Unit = {},
+    onMoveToMainLayer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -55,7 +58,7 @@ fun AdvancedTimelineTrackHeader(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = track.name,
+                    text = if (isMainLayer) "MAIN / ROOT · ${track.name}" else track.name,
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -91,14 +94,27 @@ fun AdvancedTimelineTrackHeader(
                 }
                 
                 Row {
-                    IconButton(onClick = onMoveUp, modifier = Modifier.size(20.dp)) {
-                        Icon(Icons.Default.KeyboardArrowUp, "Move Up", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                    if (!isMainLayer && track.type == com.example.timeline.core.TrackType.VIDEO && track.clips.any { it.isEnabled }) {
+                        IconButton(onClick = onMoveToMainLayer, modifier = Modifier.size(20.dp)) {
+                            Text("M", fontSize = 9.sp, color = Color(0xFFFF8A80))
+                        }
                     }
-                    IconButton(onClick = onMoveDown, modifier = Modifier.size(20.dp)) {
-                        Icon(Icons.Default.KeyboardArrowDown, "Move Down", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                    IconButton(onClick = onTogglePin, enabled = !isMainLayer, modifier = Modifier.size(20.dp)) {
+                        Icon(
+                            if (track.isLayerPinned) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                            contentDescription = if (track.isLayerPinned) "Unpin Layer" else "Pin Layer",
+                            tint = if (track.isLayerPinned) Color(0xFFFFC857) else Color.Gray,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(20.dp)) {
-                        Icon(Icons.Default.Delete, "Delete", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                    IconButton(onClick = onMoveUp, enabled = !isMainLayer, modifier = Modifier.size(20.dp)) {
+                        Icon(Icons.Default.KeyboardArrowUp, "Move Up", tint = if (isMainLayer) Color.DarkGray else Color.Gray, modifier = Modifier.size(16.dp))
+                    }
+                    IconButton(onClick = onMoveDown, enabled = !isMainLayer, modifier = Modifier.size(20.dp)) {
+                        Icon(Icons.Default.KeyboardArrowDown, "Move Down", tint = if (isMainLayer) Color.DarkGray else Color.Gray, modifier = Modifier.size(16.dp))
+                    }
+                    IconButton(onClick = onDelete, enabled = !isMainLayer, modifier = Modifier.size(20.dp)) {
+                        Icon(Icons.Default.Delete, "Delete", tint = if (isMainLayer) Color.DarkGray else Color.Gray, modifier = Modifier.size(16.dp))
                     }
                 }
             }

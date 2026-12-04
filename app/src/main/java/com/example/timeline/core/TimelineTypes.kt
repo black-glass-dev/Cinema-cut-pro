@@ -83,7 +83,10 @@ data class ProjectSettings(
     val startTimecode: String = "00:00:00:00",
     val exportPreset: com.example.timeline.export.model.ExportSettings? = null,
     val createdAt: Long = System.currentTimeMillis(),
-    val modifiedAt: Long = System.currentTimeMillis()
+    val modifiedAt: Long = System.currentTimeMillis(),
+    /** Null inherits the app-level import mode; existing projects keep their current layout. */
+    val layerSystemMode: LayerSystemMode? = null,
+    val defaultLayerDurationSeconds: Float = 6.0f
 ) {
     val aspectRatioWidth: Int
         get() = when (aspectRatioPreset) {
@@ -127,6 +130,12 @@ data class ProjectSettings(
              frameRate.fps
         }
     }
+}
+
+@Serializable
+enum class LayerSystemMode {
+    KINEMASTER,
+    NODE_VIDEO
 }
 
 @Serializable

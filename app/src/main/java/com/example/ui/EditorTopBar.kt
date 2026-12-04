@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,6 +40,7 @@ fun EditorTopBar(
     settings: ProjectSettings?,
     onExportClick: () -> Unit,
     onImportClick: () -> Unit,
+    onSettingsClick: () -> Unit = {},
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -75,6 +77,9 @@ fun EditorTopBar(
             }
         },
         actions = {
+            IconButton(onClick = onSettingsClick) {
+                Icon(Icons.Filled.Settings, contentDescription = "Editor settings")
+            }
             Button(
                 onClick = onImportClick,
                 colors = ButtonDefaults.buttonColors(

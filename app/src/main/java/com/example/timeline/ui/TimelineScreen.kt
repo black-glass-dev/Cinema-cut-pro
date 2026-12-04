@@ -179,7 +179,9 @@ fun TimelineScreen(
                 onRenameTrack = { id, name -> viewModel.renameTrack(id, name) },
                 onDeleteTrack = { id -> viewModel.deleteTrack(id) },
                 onMoveTrack = { id, index -> viewModel.moveTrack(id, index) },
-                onTrackLockChange = { id, locked -> viewModel.lockTrack(id, locked) }
+                onTrackLockChange = { id, locked -> viewModel.lockTrack(id, locked) },
+                onTrackPin = { id, pinned -> viewModel.setLayerPinned(id, pinned) },
+                onMoveClipToMainLayer = { id -> viewModel.moveClipToMainLayer(id) }
             )
 
             // Developer debug overlay hidden by default

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.timeline.core.transform.ClipTransform
@@ -28,6 +29,7 @@ import com.example.model.adjustments.AdjustmentStack
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 
+@OptIn(UnstableApi::class)
 @Composable
 fun PlayerViewContainer(
     previewEngine: com.example.timeline.engine.preview.PreviewEngine,
@@ -35,6 +37,7 @@ fun PlayerViewContainer(
     clipAdjustments: AdjustmentStack,
     playheadFrame: Long = 0L,
     onSwitchEngine: (PreviewEngineType) -> Unit = {},
+    forceComposeBasicAdjustments: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val renderState = remember(clipTransform, playheadFrame, previewEngine.engineType) {
@@ -49,7 +52,8 @@ fun PlayerViewContainer(
     // Use SideEffect or just a block here to mutate the existing matrix without creating new ones
     // and only updating what is necessary. But to trigger remeasure, we can just use remember(clipAdjustments)
     // If the engine natively handles color grading and adjustments, do NOT double-apply the basic matrix in Compose!
-    val shouldApplyComposeFilter = !previewEngine.capabilities.canApplyBasicAdjustments && !previewEngine.capabilities.canApplyRealtimeColorGrade
+    val shouldApplyComposeFilter = forceComposeBasicAdjustments ||
+        (!previewEngine.capabilities.canApplyBasicAdjustments && !previewEngine.capabilities.canApplyRealtimeColorGrade)
 
     val currentColorFilter = remember(clipAdjustments, shouldApplyComposeFilter) {
         if (!shouldApplyComposeFilter) return@remember null
@@ -179,6 +183,11 @@ fun PlayerViewContainer(
                             viewMap.apply {
                                 this.player = previewEngine.exoPlayer
                                 setKeepContentOnPlayerReset(true)
+                                // Transparent shutter/letterbox lets lower video rows remain visible
+                                // under resized/positioned layer clips.
+                                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                videoSurfaceView?.setBackgroundColor(android.graphics.Color.TRANSPARENT)
                             }
                         },
                         update = { view ->

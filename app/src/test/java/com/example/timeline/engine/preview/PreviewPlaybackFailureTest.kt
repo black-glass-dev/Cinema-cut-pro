@@ -21,6 +21,22 @@ class PreviewPlaybackFailureTest {
     }
 
     @Test
+    fun replayableCacheRedrawFailureIsClassifiedAsPreviewEffectFailure() {
+        val failure = PreviewPlaybackFailure(
+            engineType = PreviewEngineType.MEDIA3_FALLBACK,
+            uriScheme = "file",
+            uriAuthority = null,
+            mimeType = "video/mp4",
+            errorCode = 1000,
+            message = "Unexpected runtime error",
+            causeType = "UnsupportedOperationException",
+            causeMessage = "Replaying when enableReplayableCache is set to false"
+        )
+
+        assertTrue(failure.isVideoEffectFailure)
+    }
+
+    @Test
     fun decoderFailuresAreNotClassifiedAsVideoEffectFailures() {
         val failure = PreviewPlaybackFailure(
             engineType = PreviewEngineType.MEDIA3_FALLBACK,

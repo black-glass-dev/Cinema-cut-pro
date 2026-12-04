@@ -67,7 +67,8 @@ data class PreviewPlaybackFailure(
                 normalized.contains("videoframeprocessing") ||
                     normalized.contains("shader") ||
                     normalized.contains("gpu color grading") ||
-                    normalized.contains("frame processing")
+                    normalized.contains("frame processing") ||
+                    normalized.contains("enablereplayablecache is set to false")
             }
 
     fun toUserMessage(): String {

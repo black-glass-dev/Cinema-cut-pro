@@ -8,7 +8,6 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.VideoFrameProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -55,6 +54,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
 
     private val appContext = context.applicationContext
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext)
+        .setRenderersFactory(ReplayableCacheRenderersFactory(appContext))
         .setHandleAudioBecomingNoisy(true)
         .build()
     private val effectGraph = VideoEffectGraph(appContext)
@@ -362,8 +362,9 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     }
 
     /**
-     * A grade update does not need to seek or disturb the playhead. Media3 exposes REDRAW for
-     * re-running the existing effect graph on its held frame while paused.
+     * A grade update does not need to change the playhead. The custom Media3 renderer enables the
+     * replayable frame cache required by REDRAW, so the held frame can safely pass through the
+     * latest effect uniforms while playback is paused.
      */
     private fun requestPausedGradeRefresh() {
         pausedGradeRefreshPending = true

@@ -65,7 +65,7 @@ class LayerHistoryTest {
             destTrackId = "main",
             newTimelineStart = 100L
         )
-        assertTrue(moved.errorCode ?: "", moved.isSuccess)
+        assertTrue(moved.error ?: "", moved.isSuccess)
         val history = TimelineHistoryManager()
         history.pushCommand(SnapshotCommand("Move Clip to Main Layer", before, moved.project, listOf(overlayClip.id)))
 

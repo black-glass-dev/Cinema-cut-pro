@@ -21,6 +21,39 @@ data class TimelineClipInsertionPlan(
 
 /** Builds an insertion request; only Timeline Core v2 may validate or apply the clip edit. */
 object AddToTimelineController {
+    private val numberedVideoRow = Regex("^(?:Video|Layer)\\s+(\\d+)$", RegexOption.IGNORE_CASE)
+
+    /** Keeps imported video rows uniquely and sequentially named, without counting the Main row. */
+    fun videoTrackNameFor(project: TimelineProject, targetTrackId: String): String {
+        val mainId = project.tracks.firstOrNull { it.type == TrackType.VIDEO && it.isMainLayer }?.id
+        val target = project.tracks.firstOrNull { it.id == targetTrackId && it.type == TrackType.VIDEO }
+        val otherNumbers = project.tracks.asSequence()
+            .filter { it.type == TrackType.VIDEO && it.id != mainId && it.id != targetTrackId }
+            .mapNotNull { track -> numberedVideoRow.matchEntire(track.name)?.groupValues?.get(1)?.toIntOrNull() }
+            .filter { it > 0 }
+            .toSet()
+        val targetNumber = target?.name?.let { numberedVideoRow.matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }
+            ?.takeIf { it > 0 && it !in otherNumbers }
+            ?: firstAvailableRowNumber(otherNumbers)
+        return "Video $targetNumber"
+    }
+
+    private fun nextVideoTrackName(project: TimelineProject): String {
+        val mainId = project.tracks.firstOrNull { it.type == TrackType.VIDEO && it.isMainLayer }?.id
+        val usedNumbers = project.tracks.asSequence()
+            .filter { it.type == TrackType.VIDEO && it.id != mainId }
+            .mapNotNull { track -> numberedVideoRow.matchEntire(track.name)?.groupValues?.get(1)?.toIntOrNull() }
+            .filter { it > 0 }
+            .toSet()
+        return "Video ${firstAvailableRowNumber(usedNumbers)}"
+    }
+
+    private fun firstAvailableRowNumber(usedNumbers: Set<Int>): Int {
+        var candidate = 1
+        while (candidate in usedNumbers && candidate < Int.MAX_VALUE) candidate++
+        return candidate
+    }
+
     fun determineTargetTrack(project: TimelineProject, mediaAsset: MediaAsset): TimelineTrack? {
         val targetType = if (mediaAsset.mimeType.startsWith("audio/")) TrackType.AUDIO else TrackType.VIDEO
         return project.tracks.firstOrNull { it.type == targetType && !it.isLocked }
@@ -87,26 +120,36 @@ object AddToTimelineController {
             hasAudio -> TrackType.AUDIO
             else -> TrackType.VIDEO
         }
-        val targetTrack = if (mode == "active") {
-            val selected = selectedTrackId?.let { id ->
-                baseProject.tracks.firstOrNull { it.id == id && it.type == targetType && !it.isLocked && it.isVisible }
+        val mainTrackId = baseProject.tracks.firstOrNull { it.type == TrackType.VIDEO && it.isMainLayer }?.id
+        val targetTrack = when (mode) {
+            "active" -> {
+                val selected = selectedTrackId?.let { id ->
+                    baseProject.tracks.firstOrNull { it.id == id && it.type == targetType && !it.isLocked && it.isVisible }
+                }
+                val existingEnabledVisibleVideo = baseProject.tracks.any { track ->
+                    track.type == TrackType.VIDEO && track.isVisible && track.clips.any { it.isEnabled }
+                }
+                selected ?: baseProject.tracks.firstOrNull { track ->
+                    track.type == targetType && track.isVisible && !track.isLocked &&
+                        (targetType != TrackType.VIDEO ||
+                            if (existingEnabledVisibleVideo) track.clips.any { it.isEnabled }
+                            else track.clips.isEmpty())
+                }
             }
-            val existingEnabledVisibleVideo = baseProject.tracks.any { track ->
-                track.type == TrackType.VIDEO && track.isVisible && track.clips.any { it.isEnabled }
+            "layer" -> if (targetType == TrackType.VIDEO) {
+                baseProject.tracks.firstOrNull { track ->
+                    track.type == TrackType.VIDEO && track.id != mainTrackId && track.isVisible &&
+                        !track.isLocked && track.clips.isEmpty()
+                }
+            } else {
+                null
             }
-            selected ?: baseProject.tracks.firstOrNull { track ->
-                track.type == targetType && track.isVisible && !track.isLocked &&
-                    (targetType != TrackType.VIDEO ||
-                        if (existingEnabledVisibleVideo) track.clips.any { it.isEnabled }
-                        else track.clips.isEmpty())
-            }
-        } else {
-            null
+            else -> null
         } ?: TimelineTrack(
             id = UUID.randomUUID().toString(),
             name = when (targetType) {
                 TrackType.AUDIO -> "Audio ${baseProject.tracks.count { it.type == TrackType.AUDIO } + 1}"
-                else -> "Video ${baseProject.tracks.count { it.type == TrackType.VIDEO } + 1}"
+                else -> nextVideoTrackName(baseProject)
             },
             type = targetType,
             height = if (targetType == TrackType.AUDIO) 80 else 100
@@ -118,7 +161,7 @@ object AddToTimelineController {
             id = UUID.randomUUID().toString(),
             trackId = targetTrack.id,
             mediaId = mediaAsset.assetId,
-            name = mediaAsset.displayName,
+            name = mediaAsset.metadata.originalFilename?.takeIf(String::isNotBlank) ?: mediaAsset.displayName,
             sourceIn = 0L,
             sourceOut = durationProjectFrames,
             timelineStart = startFrame

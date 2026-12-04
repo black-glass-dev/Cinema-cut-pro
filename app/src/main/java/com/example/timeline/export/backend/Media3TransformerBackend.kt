@@ -35,7 +35,7 @@ import com.example.timeline.core.TimelineFrameMath
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TimelineTrack
 import com.example.timeline.core.TrackType
-import com.example.timeline.core.mainLayerEndFrame
+import com.example.timeline.core.renderDurationEndFrame
 import com.example.timeline.core.mainLayerTrack
 import com.example.timeline.core.transform.ClipTransform
 import com.example.timeline.engine.GradeEvaluationEngine
@@ -782,22 +782,22 @@ class Media3TransformerBackend internal constructor(
         if (settings.includeAudio && settings.normalizeAudio) errors += "Audio normalization is not supported by this export path yet."
 
         val mainTrack = project.mainLayerTrack()
-        val mainLayerEndFrame = project.mainLayerEndFrame()
-        if (mainTrack == null || mainLayerEndFrame <= 0L) {
-            errors += "Add at least one enabled clip to the Main Layer before exporting."
+        val renderEndFrame = project.renderDurationEndFrame()
+        if (renderEndFrame <= 0L) {
+            errors += "Add at least one enabled video clip before exporting."
         }
         val activeVideoTracks = project.tracks.filter { track ->
             track.type == TrackType.VIDEO && track.isVisible && track.clips.any { it.isEnabled }
         }.sortedWith(compareBy<TimelineTrack> { if (it.id == mainTrack?.id) Int.MIN_VALUE else it.layerZOrder })
         val primaryVideoTrack = mainTrack?.takeIf { it in activeVideoTracks } ?: activeVideoTracks.firstOrNull()
         val enabledVideoClips = activeVideoTracks.flatMap { track ->
-            track.clips.filter { it.isEnabled && it.timelineStart < mainLayerEndFrame }
+            track.clips.filter { it.isEnabled && it.timelineStart < renderEndFrame }
         }
         if (enabledVideoClips.isEmpty()) {
             errors += "At least one enabled clip on a visible video track is required."
         }
         val activeClips = activeVideoTracks.flatMap { track ->
-            track.clips.filter { it.isEnabled && it.timelineStart < mainLayerEndFrame }.mapNotNull { clip ->
+            track.clips.filter { it.isEnabled && it.timelineStart < renderEndFrame }.mapNotNull { clip ->
                 project.mediaAssets.firstOrNull { it.assetId == clip.mediaId }
                     ?.let { asset -> ActiveClip(clip, track, asset) }
             }
@@ -807,7 +807,7 @@ class Media3TransformerBackend internal constructor(
         }
 
         activeVideoTracks.forEach { track ->
-            val orderedClips = track.clips.filter { it.isEnabled && it.timelineStart < mainLayerEndFrame }.sortedBy { it.timelineStart }
+            val orderedClips = track.clips.filter { it.isEnabled && it.timelineStart < renderEndFrame }.sortedBy { it.timelineStart }
             var expectedTimelineStart = 0L
             orderedClips.forEach { clip ->
                 if (clip.timelineStart < expectedTimelineStart) {
@@ -1087,7 +1087,7 @@ class Media3TransformerBackend internal constructor(
             track.type == TrackType.VIDEO && track.isVisible && track.clips.any { it.isEnabled }
         }.sortedWith(compareBy<TimelineTrack> { if (it.id == mainTrack?.id) Int.MIN_VALUE else it.layerZOrder })
         if (activeAssets.size > 1) {
-            val timelineEnd = project.mainLayerEndFrame()
+            val timelineEnd = project.renderDurationEndFrame()
             val baseTrack = mainTrack?.takeIf { it in visibleVideoTracks } ?: visibleVideoTracks.firstOrNull()
             val baseClips = baseTrack?.clips?.filter { it.isEnabled }?.sortedBy { it.timelineStart }.orEmpty()
             val hasBaseGap = baseClips.firstOrNull()?.timelineStart?.let { it > 0L } == true ||
@@ -1105,7 +1105,7 @@ class Media3TransformerBackend internal constructor(
         val errors = collectValidationErrors(settings, project)
         require(errors.isEmpty()) { errors.joinToString("\n") }
         val mainTrack = project.mainLayerTrack()
-        val mainLayerEndFrame = project.mainLayerEndFrame()
+        val renderEndFrame = project.renderDurationEndFrame()
         val activeTracks = project.tracks.filter { track ->
             track.type == TrackType.VIDEO && track.isVisible && track.clips.any { it.isEnabled }
         }.sortedWith(compareBy<TimelineTrack> { if (it.id == mainTrack?.id) Int.MIN_VALUE else it.layerZOrder })
@@ -1113,7 +1113,7 @@ class Media3TransformerBackend internal constructor(
         val trackPlans = activeTracks.map { track ->
             val enabledClips = track.clips.filter { it.isEnabled }.sortedBy { it.timelineStart }
             val clipPlans = enabledClips.mapNotNull { originalClip ->
-                val allowedDuration = (mainLayerEndFrame - originalClip.timelineStart).coerceAtLeast(0L)
+                val allowedDuration = (renderEndFrame - originalClip.timelineStart).coerceAtLeast(0L)
                     .coerceAtMost(originalClip.duration)
                 if (allowedDuration <= 0L) return@mapNotNull null
                 val timelineClip = if (allowedDuration == originalClip.duration) originalClip else originalClip.copy(
@@ -1154,7 +1154,7 @@ class Media3TransformerBackend internal constructor(
             ExportVideoTrackPlan(track.id, clipPlans)
         }
         val allClipPlans = trackPlans.flatMap { it.clips }
-        val timelineEndFrame = mainLayerEndFrame
+        val timelineEndFrame = renderEndFrame
         val totalDurationUs = framesToUs(timelineEndFrame, projectFps)
         val outputFrames = framesAtRate(totalDurationUs, settings.frameRate)
         check(outputFrames > 0L) { "Validated export duration must produce at least one output frame." }

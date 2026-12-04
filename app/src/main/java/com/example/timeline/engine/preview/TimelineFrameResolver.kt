@@ -6,23 +6,26 @@ import com.example.timeline.core.TimelineClip
 import com.example.timeline.core.TimelineFrameMath
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TrackType
-import com.example.timeline.core.mainLayerEndFrame
 import com.example.timeline.core.mainLayerTrack
+import com.example.timeline.core.renderDurationEndFrame
 
 /** Read-only preview lookup and exact integer frame/time conversion helpers. */
 object TimelineFrameResolver {
     /** Base-sequence clip driving editor playback; overlay rows are rendered independently. */
     fun getMainLayerVideoClipAtFrame(project: TimelineProject, frame: Long): TimelineClip? {
-        if (frame < 0L || frame >= project.mainLayerEndFrame()) return null
-        val track = project.mainLayerTrack()?.takeIf { it.isVisible } ?: return null
-        return track.clips.firstOrNull {
+        if (frame < 0L || frame >= project.renderDurationEndFrame()) return null
+        val track = project.mainLayerTrack()?.takeIf { it.isVisible }
+        val mainClip = track?.clips?.firstOrNull {
             it.isEnabled && it.type != ClipType.ADJUSTMENT && containsFrame(it, frame)
         }
+        // When the Main Layer is empty or in a gap, drive the preview from the lowest visible
+        // layer. The remaining active layers are composed above it by LayeredPreviewOverlay.
+        return mainClip ?: getVisibleVideoLayersAtFrame(project, frame).firstOrNull()?.first
     }
 
     /** All active video clips in stable bottom-to-top order for simultaneous viewport composition. */
     fun getVisibleVideoLayersAtFrame(project: TimelineProject, frame: Long): List<Pair<TimelineClip, Int>> {
-        if (frame < 0L || frame >= project.mainLayerEndFrame()) return emptyList()
+        if (frame < 0L || frame >= project.renderDurationEndFrame()) return emptyList()
         val mainId = project.mainLayerTrack()?.id
         return project.tracks.withIndex()
             .filter { (_, track) -> track.type == TrackType.VIDEO && track.isVisible }
@@ -36,13 +39,39 @@ object TimelineFrameResolver {
             }
     }
 
+    /** Finds the next playable video clip; an empty Main Layer permits Node Video layer traversal. */
+    fun getNextVisibleVideoClip(project: TimelineProject, frame: Long): TimelineClip? {
+        if (frame < 0L) return null
+        val mainTrack = project.mainLayerTrack()?.takeIf { it.isVisible }
+        val mainHasContent = mainTrack?.clips?.any { it.isEnabled } == true
+        val orderedTracks = if (mainHasContent) {
+            listOfNotNull(mainTrack)
+        } else {
+            project.tracks.withIndex()
+                .filter { (_, track) -> track.type == TrackType.VIDEO && track.isVisible }
+                .sortedWith(compareBy<IndexedValue<com.example.timeline.core.TimelineTrack>> {
+                    if (it.value.id == mainTrack?.id) Int.MIN_VALUE else it.value.layerZOrder
+                }.thenBy { it.index })
+                .map { it.value }
+        }
+        return orderedTracks.withIndex()
+            .flatMap { (trackOrder, track) ->
+                track.clips.asSequence()
+                    .filter { it.isEnabled && it.type != ClipType.ADJUSTMENT && it.duration > 0L && it.timelineStart >= frame }
+                    .map { it to trackOrder }
+                    .toList()
+            }
+            .minWithOrNull(compareBy<Pair<TimelineClip, Int>> { it.first.timelineStart }.thenBy { it.second })
+            ?.first
+    }
+
     /** Finds the topmost visible video clip at the given project frame. */
     fun getTopmostVisibleVideoClip(project: TimelineProject, frame: Long): TimelineClip? =
         getTopmostVisibleVideoClipWithIndex(project, frame)?.first
 
     /** Finds the topmost visible video clip and its track index at the given project frame. */
     fun getTopmostVisibleVideoClipWithIndex(project: TimelineProject, frame: Long): Pair<TimelineClip, Int>? {
-        if (frame < 0L || frame >= project.mainLayerEndFrame()) return null
+        if (frame < 0L || frame >= project.renderDurationEndFrame()) return null
         val mainTrackId = project.mainLayerTrack()?.id
         val reversedIndexedTracks = project.tracks.withIndex()
             .filter { (_, track) -> track.type == TrackType.VIDEO && track.isVisible }

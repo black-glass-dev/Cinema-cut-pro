@@ -19,7 +19,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import com.example.timeline.core.TimelineClip
 import com.example.timeline.core.TimelineProject
-import com.example.timeline.core.mainLayerTrack
 import com.example.timeline.engine.preview.PlayerViewContainer
 import com.example.timeline.engine.preview.PreviewEngine
 import com.example.timeline.engine.preview.PreviewEngineFactory
@@ -47,10 +46,10 @@ fun LayeredPreviewOverlay(
     isPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val mainTrackId = project.mainLayerTrack()?.id
-    val layers = remember(project, playheadFrame, mainTrackId) {
+    val driverClipId = TimelineFrameResolver.getMainLayerVideoClipAtFrame(project, playheadFrame)?.id
+    val layers = remember(project, playheadFrame, driverClipId) {
         TimelineFrameResolver.getVisibleVideoLayersAtFrame(project, playheadFrame)
-            .filter { (_, trackIndex) -> project.tracks.getOrNull(trackIndex)?.id != mainTrackId }
+            .filter { (clip, _) -> clip.id != driverClipId }
             .mapNotNull { (clip, _) ->
                 project.mediaAssets.firstOrNull { it.assetId == clip.mediaId }
                     ?.let { asset -> clip to asset }

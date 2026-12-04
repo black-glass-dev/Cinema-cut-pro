@@ -86,6 +86,16 @@ class AddToTimelineControllerTest {
     }
 
     @Test
+    fun insertedClipUsesOriginalFilenameWhenAssetHasUiNumberingName() {
+        val asset = videoAsset().copy(
+            displayName = "Video 1",
+            metadata = videoAsset().metadata.copy(originalFilename = "holiday-original.mp4")
+        )
+
+        assertEquals("holiday-original.mp4", plan(asset = asset).clip.name)
+    }
+
+    @Test
     fun firstImportedVideoStartsAtFrameZeroEvenWhenPlayheadIsNotAtZero() {
         assertEquals(0L, plan(playheadFrame = 16L).clip.timelineStart)
     }
@@ -193,6 +203,109 @@ class AddToTimelineControllerTest {
         assertTrue(layerPlan.clip.trackId != existingTrack.id)
         assertEquals(2, layerPlan.baseProject.tracks.size)
         assertTrue(layerPlan.baseProject.tracks.first().clips.single().timelineStart == 0L)
+    }
+
+    @Test
+    fun layerModeReusesAnEmptyOverlayRowInsteadOfAllocatingAnotherTrack() {
+        val mainTrack = TimelineTrack(
+            id = "main",
+            name = "Main Layer",
+            type = TrackType.VIDEO,
+            isMainLayer = true,
+            clips = listOf(
+                TimelineClip("main-clip", "main", "main-media", "main.mp4", 0L, 100L, 0L)
+            )
+        )
+        val emptyOverlay = TimelineTrack(
+            id = "empty-overlay",
+            name = "Video 1",
+            type = TrackType.VIDEO,
+            layerZOrder = 1,
+            clips = emptyList()
+        )
+        val insertion = requireNotNull(
+            AddToTimelineController.createClipInsertionPlan(
+                project = project(listOf(mainTrack, emptyOverlay)),
+                mediaAsset = videoAsset(),
+                playheadFrame = 25L,
+                mode = "layer"
+            )
+        )
+
+        assertEquals("empty-overlay", insertion.clip.trackId)
+        assertEquals(2, insertion.baseProject.tracks.size)
+    }
+
+    @Test
+    fun firstOverlayIsNumberedVideoOneRatherThanCountingMainLayer() {
+        val mainTrack = TimelineTrack(
+            id = "main",
+            name = "Main Layer",
+            type = TrackType.VIDEO,
+            isMainLayer = true,
+            clips = listOf(
+                TimelineClip("main-clip", "main", "main-media", "main.mp4", 0L, 100L, 0L)
+            )
+        )
+        val insertion = requireNotNull(
+            AddToTimelineController.createClipInsertionPlan(
+                project = project(listOf(mainTrack)),
+                mediaAsset = videoAsset(),
+                playheadFrame = 25L,
+                mode = "layer"
+            )
+        )
+
+        assertEquals("Video 1", insertion.baseProject.tracks.last().name)
+    }
+
+    @Test
+    fun newLayerUsesTheLowestUnusedVideoNumberWhenThereIsANumberingGap() {
+        val mainTrack = TimelineTrack(
+            id = "main",
+            name = "Main Layer",
+            type = TrackType.VIDEO,
+            isMainLayer = true
+        )
+        val existing = TimelineTrack(
+            id = "video-2",
+            name = "Video 2",
+            type = TrackType.VIDEO,
+            layerZOrder = 2,
+            clips = listOf(TimelineClip("existing-clip", "video-2", "old", "old.mp4", 0L, 100L, 0L))
+        )
+        val insertion = requireNotNull(
+            AddToTimelineController.createClipInsertionPlan(
+                project = project(listOf(mainTrack, existing)),
+                mediaAsset = videoAsset(),
+                playheadFrame = 100L,
+                mode = "layer"
+            )
+        )
+
+        assertEquals("Video 1", insertion.baseProject.tracks.last().name)
+    }
+
+    @Test
+    fun nodeVideoSecondLayerKeepsSequentialNumberingWithoutAnExplicitMainLayer() {
+        val firstLayer = TimelineTrack(
+            id = "video-1",
+            name = "Video 1",
+            type = TrackType.VIDEO,
+            clips = listOf(
+                TimelineClip("first-clip", "video-1", "first-media", "first.mp4", 0L, 100L, 0L)
+            )
+        )
+        val insertion = requireNotNull(
+            AddToTimelineController.createClipInsertionPlan(
+                project = project(listOf(firstLayer)),
+                mediaAsset = videoAsset(),
+                playheadFrame = 100L,
+                mode = "layer"
+            )
+        )
+
+        assertEquals("Video 2", insertion.baseProject.tracks.last().name)
     }
 
     @Test

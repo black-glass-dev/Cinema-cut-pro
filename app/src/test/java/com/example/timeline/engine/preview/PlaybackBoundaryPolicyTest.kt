@@ -67,6 +67,45 @@ class PlaybackBoundaryPolicyTest {
     }
 
     @Test
+    fun emptyMainLayerTraversesNodeVideoRowsAndPlaysThroughTheirGaps() {
+        val first = clip("layer-first", 0L).copy(trackId = "layer-1", sourceOut = 10L)
+        val next = clip("layer-next", 15L).copy(trackId = "layer-2", sourceOut = 10L)
+        val project = TimelineProject(
+            id = "node-project",
+            settings = ProjectSettings(projectId = "node-project", projectName = "Node Video"),
+            tracks = listOf(
+                TimelineTrack(
+                    id = "root",
+                    name = "Main Layer",
+                    type = TrackType.VIDEO,
+                    isMainLayer = true,
+                    clips = emptyList()
+                ),
+                TimelineTrack(
+                    id = "layer-1",
+                    name = "Video 1",
+                    type = TrackType.VIDEO,
+                    layerZOrder = 1,
+                    clips = listOf(first)
+                ),
+                TimelineTrack(
+                    id = "layer-2",
+                    name = "Video 2",
+                    type = TrackType.VIDEO,
+                    layerZOrder = 2,
+                    clips = listOf(next)
+                )
+            )
+        )
+
+        assertEquals(first.id, TimelineFrameResolver.getMainLayerVideoClipAtFrame(project, 5L)?.id)
+        assertEquals(
+            PlaybackBoundaryDecision.PlayThroughGap(gapStartFrame = 10L, nextClip = next),
+            playbackBoundaryDecision(project, first)
+        )
+    }
+
+    @Test
     fun sequentialClipBoundaryAdvancesToTheNextTimelineClip() {
         val first = clip("first", start = 0L)
         val second = clip("second", start = first.timelineEnd)

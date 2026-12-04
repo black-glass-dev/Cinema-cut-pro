@@ -4,7 +4,6 @@ import android.content.Context
 import com.example.timeline.core.TimelineClip
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TimelineFrameMath
-import com.example.timeline.core.mainLayerTrack
 import com.example.timeline.media.MediaAsset
 import com.example.timeline.engine.preview.PreviewEngineSettings
 import com.example.timeline.engine.preview.PreviewEngineType
@@ -588,9 +587,7 @@ class TimelinePreviewController(private val context: Context) {
                 seekToTimelineFrame(currentProject, clip.timelineStart)
             }
         } else if (clip == null && project != null) {
-            val nextClip = project.mainLayerTrack()?.takeIf { it.isVisible }?.clips?.asSequence()
-                ?.filter { it.isEnabled && it.duration > 0L && it.timelineStart > lastPlayheadFrame }
-                ?.minByOrNull { it.timelineStart }
+            val nextClip = TimelineFrameResolver.getNextVisibleVideoClip(project, lastPlayheadFrame)
             if (nextClip != null) {
                 val visibleNextClip = nextClip
                 if (playThroughGaps) {

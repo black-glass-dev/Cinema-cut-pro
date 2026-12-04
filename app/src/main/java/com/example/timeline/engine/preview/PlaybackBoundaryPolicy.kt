@@ -2,7 +2,6 @@ package com.example.timeline.engine.preview
 
 import com.example.timeline.core.TimelineClip
 import com.example.timeline.core.TimelineProject
-import com.example.timeline.core.mainLayerTrack
 
 internal sealed interface PlaybackBoundaryDecision {
     data class AdvanceToNextClip(val frame: Long, val clip: TimelineClip) : PlaybackBoundaryDecision
@@ -15,14 +14,8 @@ internal fun playbackBoundaryDecision(
     clip: TimelineClip
 ): PlaybackBoundaryDecision {
     val boundaryFrame = clip.timelineEnd
-    val mainTrack = project.mainLayerTrack()?.takeIf { it.isVisible }
     val nextClip = TimelineFrameResolver.getMainLayerVideoClipAtFrame(project, boundaryFrame)
-        ?: mainTrack?.clips?.asSequence()
-            ?.filter {
-                it.isEnabled && it.duration > 0L &&
-                    it.type != com.example.timeline.core.ClipType.ADJUSTMENT && it.timelineStart >= boundaryFrame
-            }
-            ?.minByOrNull { it.timelineStart }
+        ?: TimelineFrameResolver.getNextVisibleVideoClip(project, boundaryFrame)
     return when {
         nextClip == null -> PlaybackBoundaryDecision.StopAtLastFrame(
             frame = (boundaryFrame - 1L).coerceAtLeast(clip.timelineStart)

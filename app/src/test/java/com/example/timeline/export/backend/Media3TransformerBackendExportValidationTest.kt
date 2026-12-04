@@ -240,6 +240,32 @@ class Media3TransformerBackendExportValidationTest {
     }
 
     @Test
+    fun overlayOnlyNodeVideoProjectCanExportUsingItsVisibleLayerDuration() {
+        val source = asset("node-layer")
+        val root = TimelineTrack(
+            id = "root",
+            name = "Main Layer",
+            type = TrackType.VIDEO,
+            isMainLayer = true,
+            clips = emptyList()
+        )
+        val layerClip = clip("node-layer-clip", source.assetId, 0L).copy(trackId = "video-1")
+        val layer = TimelineTrack(
+            id = "video-1",
+            name = "Video 1",
+            type = TrackType.VIDEO,
+            layerZOrder = 1,
+            clips = listOf(layerClip)
+        )
+        val nodeProject = project(listOf(source), emptyList()).copy(tracks = listOf(root, layer))
+        val backend = Media3TransformerBackend(applicationContext, CodecProbe())
+
+        val result = backend.validate(settings(includeAudio = false), nodeProject)
+
+        assertTrue(result.unsupportedFeatures.joinToString("\n"), result.isValid)
+    }
+
+    @Test
     fun stillImageClipFromFreezeFrameCanBeExportedInVideoSequence() {
         val freeze = asset("freeze").copy(
             displayName = "Freeze frame.png",

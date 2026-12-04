@@ -763,12 +763,14 @@ class TimelineViewModel(context: Context) : ViewModel() {
             baseProject = baseProject.copy(tracks = baseProject.tracks.map { track ->
                 if (track.id == mainId) track.copy(name = "Main Layer", isMainLayer = true, layerZOrder = 0) else track
             })
-        } else if (mode == "layer") {
+        } else if (mode == "layer" && baseProject.tracks.firstOrNull { it.id == plan.clip.trackId }?.type == TrackType.VIDEO) {
             val newId = plan.clip.trackId
-            val nextZ = (baseProject.tracks.filter { it.type == TrackType.VIDEO }.maxOfOrNull { it.layerZOrder } ?: 0) + 1
+            val rowName = com.example.timeline.engine.edit.AddToTimelineController.videoTrackNameFor(baseProject, newId)
+            val nextZ = (baseProject.tracks.filter { it.type == TrackType.VIDEO && it.id != newId }
+                .maxOfOrNull { it.layerZOrder } ?: 0) + 1
             baseProject = baseProject.copy(tracks = baseProject.tracks.map { track ->
                 if (track.id == newId) track.copy(
-                    name = "Layer ${baseProject.tracks.count { it.type == TrackType.VIDEO }}",
+                    name = rowName,
                     layerZOrder = nextZ,
                     isMainLayer = false
                 ) else track

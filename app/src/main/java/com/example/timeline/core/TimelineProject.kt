@@ -23,6 +23,17 @@ fun TimelineProject.mainLayerTrack(): TimelineTrack? =
         ?: tracks.firstOrNull { it.type == TrackType.VIDEO && it.clips.any { clip -> clip.isEnabled } }
         ?: tracks.firstOrNull { it.type == TrackType.VIDEO }
 
-/** Main Layer determines project duration; overlay tails remain persisted but outside the render range. */
+/** Main Layer determines duration once populated; layer-only Node Video projects remain previewable. */
 fun TimelineProject.mainLayerEndFrame(): Long =
     mainLayerTrack()?.clips?.filter { it.isEnabled }?.maxOfOrNull { it.timelineEnd } ?: 0L
+
+/** Node Video can start with only overlay rows, so use their end until a Main sequence is created. */
+fun TimelineProject.renderDurationEndFrame(): Long {
+    val mainEnd = mainLayerEndFrame()
+    if (mainEnd > 0L) return mainEnd
+    return tracks.asSequence()
+        .filter { it.type == TrackType.VIDEO && it.isVisible }
+        .flatMap { it.clips.asSequence() }
+        .filter { it.isEnabled }
+        .maxOfOrNull { it.timelineEnd } ?: 0L
+}

@@ -345,6 +345,69 @@ class AddToTimelineControllerTest {
     }
 
     @Test
+    fun layerModeKeepsMainLayerEmptyAndCreatesAnIndependentVideoRow() {
+        val mainTrack = TimelineTrack(
+            id = "main",
+            name = "Main Layer",
+            type = TrackType.VIDEO,
+            isMainLayer = true
+        )
+        val insertion = requireNotNull(
+            AddToTimelineController.createClipInsertionPlan(
+                project = project(listOf(mainTrack)),
+                mediaAsset = videoAsset(),
+                playheadFrame = 0L,
+                mode = "layer"
+            )
+        )
+
+        assertEquals(2, insertion.baseProject.tracks.size)
+        assertTrue(insertion.baseProject.tracks.first { it.id == mainTrack.id }.isMainLayer)
+        assertTrue(insertion.baseProject.tracks.first { it.id == mainTrack.id }.clips.isEmpty())
+        val layerTrack = insertion.baseProject.tracks.first { it.id == insertion.clip.trackId }
+        assertEquals("Video 1", layerTrack.name)
+        assertTrue(!layerTrack.isMainLayer)
+        assertEquals(CoreV2EditKind.INSERT, insertion.command.kind)
+        assertEquals(layerTrack.id, insertion.command.targetTrackId)
+    }
+
+    @Test
+    fun successiveLayerImportsGetDistinctRowsAndStartAtRequestedPlayhead() {
+        val mainTrack = TimelineTrack(
+            id = "main",
+            name = "Main Layer",
+            type = TrackType.VIDEO,
+            isMainLayer = true
+        )
+        val first = requireNotNull(
+            AddToTimelineController.createClipInsertionPlan(
+                project = project(listOf(mainTrack)),
+                mediaAsset = videoAsset(),
+                playheadFrame = 0L,
+                mode = "layer"
+            )
+        )
+        val afterFirst = first.baseProject.copy(
+            tracks = first.baseProject.tracks.map { track ->
+                if (track.id == first.clip.trackId) track.copy(clips = listOf(first.clip)) else track
+            }
+        )
+        val second = requireNotNull(
+            AddToTimelineController.createClipInsertionPlan(
+                project = afterFirst,
+                mediaAsset = videoAsset().copy(assetId = "second-video"),
+                playheadFrame = 120L,
+                mode = "layer"
+            )
+        )
+
+        assertEquals("Video 2", second.baseProject.tracks.first { it.id == second.clip.trackId }.name)
+        assertEquals(120L, second.clip.timelineStart)
+        assertTrue(second.baseProject.tracks.first { it.id == mainTrack.id }.clips.isEmpty())
+        assertEquals(1, second.baseProject.tracks.first { it.id == first.clip.trackId }.clips.size)
+    }
+
+    @Test
     fun overflowingTimelinePlacementRejectsWithoutCreatingAClip() {
         val videoTrack = TimelineTrack(
             id = "video-track",

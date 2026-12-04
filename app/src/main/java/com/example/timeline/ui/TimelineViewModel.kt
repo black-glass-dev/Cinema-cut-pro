@@ -289,91 +289,147 @@ class TimelineViewModel(context: Context) : ViewModel() {
     }
 
     /** Imports one picker batch in deterministic selection order, placing each asset by mode. */
-    fun handlePickedUris(uris: List<Uri>, placementMode: String = "active") {
+    fun handlePickedUris(
+        uris: List<Uri>,
+        placementMode: String = "active",
+        onImportFailed: (String) -> Unit = {}
+    ) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             uris.forEach { uri ->
-                enqueueMediaAnalysis(uri, placementMode).join()
+                enqueueMediaAnalysis(uri, placementMode, onImportFailed).join()
             }
         }
     }
 
-    fun enqueueMediaAnalysis(uri: Uri, placementMode: String = "active"): Job =
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            mediaImportMutex.withLock {
-                try {
-                    val hasPermission = com.example.timeline.media.ImportPermissionManager.persistPermission(contextRef, uri)
-                    val projectId = _uiState.value.project.id
-                    var initialAsset = com.example.timeline.media.DocumentMediaReader.createAnalyzingAsset(contextRef, uri, projectId)?.copy(
-                        persistedUriPermission = hasPermission,
-                        previewStatus = PreviewStatus.NOT_TESTED
-                    )
-                
-                    if (initialAsset != null) {
-                        val currentProject = _uiState.value.project
-                    
-                        val isVideo = initialAsset.assetType == com.example.timeline.media.MediaAssetType.VIDEO ||
-                            initialAsset.mimeType.startsWith("video/") ||
-                            initialAsset.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
-                            initialAsset.mimeType.startsWith("image/")
-                        val prefix = when {
-                            initialAsset.assetType == com.example.timeline.media.MediaAssetType.IMAGE || initialAsset.mimeType.startsWith("image/") -> "Image "
-                            isVideo -> "Video "
-                            else -> "Audio "
-                        }
-                        val currentCount = currentProject.mediaAssets.count { it.displayName.startsWith(prefix) }
-                        val newName = "$prefix${currentCount + 1}"
-                    
-                        val updatedMetadata = initialAsset.metadata.copy(originalFilename = initialAsset.displayName)
-                        initialAsset = initialAsset.copy(displayName = newName, metadata = updatedMetadata)
-                    
-                    
-                        // Prevent duplicate import of same URI at same time
-                        if (currentProject.mediaAssets.none { it.originalUriString == uri.toString() && it.mediaErrorStatus == MediaErrorStatus.NONE && it.mediaAvailabilityStatus != com.example.timeline.media.MediaAvailabilityStatus.MISSING_NEEDS_RELINK }) {
-                            val p2 = currentProject.copy(mediaAssets = currentProject.mediaAssets + initialAsset)
-                            updateState(p2, markDirty = false)
-                        
-                            val localPath = copyMediaToLocalStore(
-                                uri,
-                                initialAsset.assetId,
-                                initialAsset.displayName,
-                                projectId,
-                                initialAsset.metadata.originalFilename
-                            )
-                        
-                            initialAsset = initialAsset.copy(
-                                localOriginalUriString = localPath,
-                                mediaAvailabilityStatus = if (localPath != null) com.example.timeline.media.MediaAvailabilityStatus.AVAILABLE_LOCAL_COPY else com.example.timeline.media.MediaAvailabilityStatus.AVAILABLE_ORIGINAL_URI,
-                                previewStatus = PreviewStatus.NOT_TESTED
-                            )
-                            updateState(_uiState.value.project.copy(mediaAssets = _uiState.value.project.mediaAssets.map { if (it.assetId == initialAsset.assetId) initialAsset else it }), markDirty = false)
-
-                            val uriToAnalyze = if (localPath != null) Uri.parse(localPath) else uri
-                            val finalAsset = mediaAnalyzer.analyze(initialAsset, uriToAnalyze)
-                            val stateNow = _uiState.value
-                        
-                            val updatedList = stateNow.project.mediaAssets.map { if (it.assetId == finalAsset.assetId) finalAsset else it }
-                            val pFinal = stateNow.project.copy(mediaAssets = updatedList)
-                        
-                            val cmd = SnapshotCommand("Import Media", currentProject, pFinal, emptyList())
-                            historyManager.pushCommand(cmd)
-                            updateState(pFinal)
-                        
-                            if (finalAsset.mediaErrorStatus == MediaErrorStatus.NONE && finalAsset.mediaAvailabilityStatus != com.example.timeline.media.MediaAvailabilityStatus.MISSING_NEEDS_RELINK) {
-                                addClipFromMediaWithMode(finalAsset, placementMode)
-                            }
-                        
-                            if (finalAsset.proxyStatus == ProxyStatus.REQUIRED) {
-                                generateProxy(finalAsset.assetId)
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (com.example.BuildConfig.DEBUG) e.printStackTrace()
+    /**
+     * Keep project/history mutations on the ViewModel main dispatcher. File copying and probing
+     * already switch to IO; mutating the non-thread-safe history manager from IO raced editor
+     * gestures while a large file was still being analyzed.
+     */
+    fun enqueueMediaAnalysis(
+        uri: Uri,
+        placementMode: String = "active",
+        onImportFailed: (String) -> Unit = {}
+    ): Job = viewModelScope.launch {
+        mediaImportMutex.withLock {
+            try {
+                val projectId = _uiState.value.project.id
+                val (hasPermission, createdAsset) = withContext(Dispatchers.IO) {
+                    val permission = com.example.timeline.media.ImportPermissionManager
+                        .persistPermission(contextRef, uri)
+                    permission to com.example.timeline.media.DocumentMediaReader
+                        .createAnalyzingAsset(contextRef, uri, projectId)
                 }
+                val sourceAsset = createdAsset
+                if (sourceAsset == null) {
+                    onImportFailed("This file could not be opened by the Android document provider.")
+                    return@withLock
+                }
+                var initialAsset = sourceAsset.copy(
+                    persistedUriPermission = hasPermission,
+                    previewStatus = PreviewStatus.NOT_TESTED
+                )
+
+                val currentProject = _uiState.value.project
+                if (currentProject.id != projectId) {
+                    onImportFailed("The active project changed before import could start. Please retry in the intended project.")
+                    return@withLock
+                }
+                val isImage = initialAsset.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
+                    initialAsset.mimeType.startsWith("image/")
+                val isVideo = initialAsset.assetType == com.example.timeline.media.MediaAssetType.VIDEO ||
+                    initialAsset.mimeType.startsWith("video/") || isImage
+                val prefix = when {
+                    isImage -> "Image "
+                    isVideo -> "Video "
+                    else -> "Audio "
+                }
+                val currentCount = currentProject.mediaAssets.count { it.displayName.startsWith(prefix) }
+                initialAsset = initialAsset.copy(
+                    displayName = "$prefix${currentCount + 1}",
+                    metadata = initialAsset.metadata.copy(originalFilename = initialAsset.displayName)
+                )
+
+                val duplicate = currentProject.mediaAssets.any {
+                    it.originalUriString == uri.toString() &&
+                        it.mediaErrorStatus == MediaErrorStatus.NONE &&
+                        it.mediaAvailabilityStatus != com.example.timeline.media.MediaAvailabilityStatus.MISSING_NEEDS_RELINK
+                }
+                if (duplicate) return@withLock
+
+                updateState(
+                    currentProject.copy(mediaAssets = currentProject.mediaAssets + initialAsset),
+                    markDirty = false
+                )
+                val localPath = copyMediaToLocalStore(
+                    uri = uri,
+                    assetId = initialAsset.assetId,
+                    displayName = initialAsset.displayName,
+                    projectId = projectId,
+                    sourceFileName = initialAsset.metadata.originalFilename
+                )
+                if (_uiState.value.project.id != projectId) {
+                    onImportFailed("The active project changed while this media was being copied. Please retry in the intended project.")
+                    return@withLock
+                }
+                initialAsset = initialAsset.copy(
+                    localOriginalUriString = localPath,
+                    mediaAvailabilityStatus = if (localPath != null) {
+                        com.example.timeline.media.MediaAvailabilityStatus.AVAILABLE_LOCAL_COPY
+                    } else {
+                        com.example.timeline.media.MediaAvailabilityStatus.AVAILABLE_ORIGINAL_URI
+                    },
+                    previewStatus = PreviewStatus.NOT_TESTED
+                )
+                updateState(
+                    _uiState.value.project.copy(
+                        mediaAssets = _uiState.value.project.mediaAssets.map {
+                            if (it.assetId == initialAsset.assetId) initialAsset else it
+                        }
+                    ),
+                    markDirty = false
+                )
+
+                val uriToAnalyze = localPath?.let { Uri.parse(it) } ?: uri
+                val finalAsset = mediaAnalyzer.analyze(initialAsset, uriToAnalyze)
+                val stateBeforeFinalize = _uiState.value.project
+                if (stateBeforeFinalize.id != projectId) {
+                    onImportFailed("The active project changed while media analysis was running. Please retry in the intended project.")
+                    return@withLock
+                }
+                val finalizedProject = stateBeforeFinalize.copy(
+                    mediaAssets = stateBeforeFinalize.mediaAssets.map {
+                        if (it.assetId == finalAsset.assetId) finalAsset else it
+                    }
+                )
+                historyManager.pushCommand(
+                    SnapshotCommand("Import Media", stateBeforeFinalize, finalizedProject, emptyList())
+                )
+                updateState(finalizedProject)
+
+                if (
+                    finalAsset.mediaErrorStatus == MediaErrorStatus.NONE &&
+                    finalAsset.mediaAvailabilityStatus != com.example.timeline.media.MediaAvailabilityStatus.MISSING_NEEDS_RELINK
+                ) {
+                    if (!addClipFromMediaWithMode(finalAsset, placementMode)) {
+                        onImportFailed("Media was imported but could not be added to the timeline. Check the project frame rate and media duration, then retry.")
+                    }
+                } else {
+                    onImportFailed("Media was added to the project bin but could not be analyzed for timeline placement. Try a supported video format.")
+                }
+                if (finalAsset.proxyStatus == ProxyStatus.REQUIRED) generateProxy(finalAsset.assetId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (com.example.BuildConfig.DEBUG) {
+                    android.util.Log.e("MediaImport", "Import failed (${error.javaClass.simpleName})", error)
+                }
+                onImportFailed("Could not import this media. Check that the file is accessible and storage is available, then try again.")
             }
         }
-    
+    }
+
     private suspend fun copyMediaToLocalStore(
         uri: Uri,
         assetId: String,
@@ -726,7 +782,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
         addClipFromMediaWithMode(mediaAsset, "active")
     }
 
-    fun addClipFromMediaWithMode(mediaAsset: MediaAsset, mode: String) {
+    fun addClipFromMediaWithMode(mediaAsset: MediaAsset, mode: String): Boolean {
         val state = _uiState.value
         val isImage = mediaAsset.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
             mediaAsset.mimeType.startsWith("image/")
@@ -754,7 +810,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
             playheadFrame = requestedPlayhead,
             mode = insertionMode,
             selectedTrackId = selectedTrackId
-        ) ?: return
+        ) ?: return false
 
         // Position a newly-created empty track for explicit above/below insertion modes.
         var baseProject = plan.baseProject
@@ -803,7 +859,9 @@ class TimelineViewModel(context: Context) : ViewModel() {
                     selectedClipIds = setOf(plan.clip.id)
                 )
             }
+            return true
         }
+        return outcome is CoreV2EditOutcome.Applied
     }
 
     private fun updateState(newProject: TimelineProject, markDirty: Boolean = true) {

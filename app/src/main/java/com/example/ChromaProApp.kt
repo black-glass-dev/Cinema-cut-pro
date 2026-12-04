@@ -129,7 +129,13 @@ fun ChromaProApp() {
         onUrisPicked = { uris ->
             if (uris.isNotEmpty()) {
                 if (effectiveLayerSystem == LayerSystemMode.NODE_VIDEO) {
-                    timelineViewModel.handlePickedUris(uris, placementMode = "layer")
+                    timelineViewModel.handlePickedUris(
+                        uris = uris,
+                        placementMode = "layer",
+                        onImportFailed = { message ->
+                            android.widget.Toast.makeText(appContext, message, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    )
                 } else {
                     pendingImportUris = uris
                     selectedImportTarget = "main"
@@ -450,7 +456,13 @@ fun ChromaProApp() {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    timelineViewModel.handlePickedUris(pendingImportUris, selectedImportTarget)
+                    timelineViewModel.handlePickedUris(
+                        uris = pendingImportUris,
+                        placementMode = selectedImportTarget,
+                        onImportFailed = { message ->
+                            android.widget.Toast.makeText(appContext, message, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    )
                     pendingImportUris = emptyList()
                     showImportChoiceDialog = false
                 }) { Text("Import") }

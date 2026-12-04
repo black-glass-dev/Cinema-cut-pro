@@ -834,7 +834,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
         }
         if ((mode == "above" || mode == "below") && selectedTrackId != null) {
             val tracks = baseProject.tracks.toMutableList()
-            val newTrack = tracks.firstOrNull { it.id == plan.clip.trackId } ?: return
+            val newTrack = tracks.firstOrNull { it.id == plan.clip.trackId } ?: return false
             tracks.remove(newTrack)
             val targetIndex = tracks.indexOfFirst { it.id == selectedTrackId }
             val insertIndex = if (targetIndex == -1) tracks.size

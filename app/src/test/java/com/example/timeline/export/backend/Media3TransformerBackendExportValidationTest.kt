@@ -267,8 +267,8 @@ class Media3TransformerBackendExportValidationTest {
     }
 
     @Test
-    fun validationAcceptsTimelineGapsAndMoreThanSixClipsForBlackGapExport() {
-        val assets = (0 until 12).map { asset("source-$it") }
+    fun validationAcceptsLongClipListsWithTimelineGaps() {
+        val assets = (0 until 32).map { asset("source-$it") }
         val clips = assets.mapIndexed { index, source ->
             clip("clip-$index", source.assetId, index * 110L)
         }
@@ -277,7 +277,26 @@ class Media3TransformerBackendExportValidationTest {
         val result = backend.validate(settings(), project(assets, clips))
 
         assertTrue(result.unsupportedFeatures.joinToString("\n"), result.isValid)
-        assertTrue(result.warnings.any { it.contains("Empty timeline gaps are exported as black") })
+        assertTrue(result.warnings.any { it.contains("gaps on the base video track") })
+    }
+
+    @Test
+    fun multipleVisibleVideoLayersCanBeComposedWithOffsetClips() {
+        val base = asset("base")
+        val overlay = asset("overlay")
+        val baseProject = project(listOf(base, overlay), listOf(clip("base-clip", base.assetId, 0L)))
+        val overlayTrack = TimelineTrack(
+            id = "overlay-track",
+            name = "Overlay",
+            type = TrackType.VIDEO,
+            clips = listOf(clip("overlay-clip", overlay.assetId, 50L))
+        )
+        val layeredProject = baseProject.copy(tracks = baseProject.tracks + overlayTrack)
+        val backend = Media3TransformerBackend(applicationContext, CodecProbe())
+
+        val result = backend.validate(settings(includeAudio = false), layeredProject)
+
+        assertTrue(result.unsupportedFeatures.joinToString("\n"), result.isValid)
     }
 
     @Test

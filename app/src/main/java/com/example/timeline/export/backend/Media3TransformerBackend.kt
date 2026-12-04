@@ -71,10 +71,11 @@ import kotlin.math.roundToLong
 /**
  * A deliberately bounded real export backend.
  *
- * Media3 owns Android demux/decode/encode/mux orchestration. This adapter accepts a single visible,
- * unlayered video track containing one or more contiguous CFR clips whose edits can be represented
- * exactly by trims and a presentation resize. Gaps must be fixed on the timeline before export.
- * Everything else is rejected before export; it is never handed to a placeholder exporter.
+ * Media3 owns Android demux/decode/encode/mux orchestration. This adapter accepts visible video
+ * tracks containing CFR clips whose edits can be represented exactly by trims and a presentation
+ * resize. Each track is encoded as a synchronized Media3 sequence; visible sequences are composited
+ * in track order, and empty regions on upper tracks remain transparent. Unsupported edits are
+ * rejected before export; they are never handed to a placeholder exporter.
  */
 internal fun isWithinMedia3ResolutionLimit(
     width: Int,
@@ -144,8 +145,13 @@ class Media3TransformerBackend internal constructor(
         val endPositionUs: Long
     )
 
+    private data class ExportVideoTrackPlan(
+        val trackId: String,
+        val clips: List<ExportClipPlan>
+    )
+
     private data class ExportPlan(
-        val clips: List<ExportClipPlan>,
+        val tracks: List<ExportVideoTrackPlan>,
         val outputFrameCount: Long,
         val includeAudio: Boolean,
         val hasHdrInput: Boolean
@@ -169,7 +175,7 @@ class Media3TransformerBackend internal constructor(
         supportsHDR = false,
         supportsAlpha = false,
         supportsAudioMix = false,
-        // Supports sequential single-track compositions, but not overlays or multiple active tracks.
+        // Multiple synchronized visible video sequences are composed; upper layers can overlay base video.
         supportsVideoComposition = true,
         supportsProRes = false,
         supportsAV1 = false,
@@ -255,7 +261,7 @@ class Media3TransformerBackend internal constructor(
                 error("The existing output file could not be replaced.")
             }
 
-            val mcrawSources = plan.clips.filter { MotionCamRawFormat.isMcrawAsset(it.asset) }
+            val mcrawSources = plan.tracks.flatMap { it.clips }.filter { MotionCamRawFormat.isMcrawAsset(it.asset) }
             val mcrawIntermediates = mutableMapOf<String, McrawIntermediateClip>()
             val mcrawProgressWeight = if (mcrawSources.isEmpty()) 0 else MCRAW_PREPARE_PROGRESS_PERCENT
             if (mcrawSources.isNotEmpty()) {
@@ -341,12 +347,22 @@ class Media3TransformerBackend internal constructor(
                 }
             }
 
-            val hasTimelineGaps = plan.clips.zipWithNext().any { (first, next) ->
-                next.timelineStartFrame > Math.addExact(first.timelineStartFrame, first.timelineDurationFrames)
+            val projectFps = project.settings.getFpsRational()
+            val timelineEndFrame = plan.tracks.flatMap { it.clips }.maxOfOrNull { clip ->
+                Math.addExact(clip.timelineStartFrame, clip.timelineDurationFrames)
+            } ?: 0L
+            val hasTimelineGaps = plan.tracks.any { trackPlan ->
+                var end = 0L
+                var hasGap = false
+                trackPlan.clips.forEach { clip ->
+                    if (clip.timelineStartFrame > end) hasGap = true
+                    end = maxOf(end, Math.addExact(clip.timelineStartFrame, clip.timelineDurationFrames))
+                }
+                hasGap || end < timelineEndFrame
             }
             val blackGapFile = if (hasTimelineGaps) {
                 val directory = File(appContext.cacheDir, "timeline-gap-export-${UUID.randomUUID()}")
-                require(directory.mkdirs()) { "Could not create temporary black-gap media." }
+                require(directory.mkdirs()) { "Could not create temporary timeline-gap media." }
                 gapTempDirectory = directory
                 File(directory, "black.png").also { file ->
                     val bitmap = android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888)
@@ -362,81 +378,120 @@ class Media3TransformerBackend internal constructor(
                     }
                 }
             } else null
-            val editedItems = buildList {
-                var timelineEndFrame = 0L
-                plan.clips.forEach { clipPlan ->
+            val sequences = plan.tracks.mapIndexed { trackIndex, trackPlan ->
+                val isAudioTrack = plan.includeAudio && trackIndex == 0
+                val sequenceBuilder = EditedMediaItemSequence.Builder(
+                    if (isAudioTrack) {
+                        setOf(androidx.media3.common.C.TRACK_TYPE_AUDIO, androidx.media3.common.C.TRACK_TYPE_VIDEO)
+                    } else {
+                        setOf(androidx.media3.common.C.TRACK_TYPE_VIDEO)
+                    }
+                )
+                var timelineEnd = 0L
+                trackPlan.clips.forEach { clipPlan ->
                     if (isCancelled()) throw CancellationException("Export was cancelled.")
-                    if (clipPlan.timelineStartFrame > timelineEndFrame) {
-                        val gapFrames = Math.subtractExact(clipPlan.timelineStartFrame, timelineEndFrame)
-                        val gapDurationUs = TimelineFrameMath.microsecondsFromFrames(gapFrames, project.settings.getFpsRational())
+                    if (clipPlan.timelineStartFrame > timelineEnd) {
+                        val gapFrames = Math.subtractExact(clipPlan.timelineStartFrame, timelineEnd)
+                        val gapDurationUs = TimelineFrameMath.microsecondsFromFrames(gapFrames, projectFps)
                             ?: error("Timeline gap duration exceeds the supported media range.")
-                        val gapFile = blackGapFile ?: error("Could not create black-gap media for export.")
+                        if (trackIndex == 0) {
+                            val gapFile = blackGapFile ?: error("Could not create temporary black-gap media.")
+                            val gapItem = MediaItem.Builder()
+                                .setUri(Uri.fromFile(gapFile))
+                                .setImageDurationMs((gapDurationUs / 1_000L).coerceAtLeast(1L))
+                                .build()
+                            sequenceBuilder.addItem(
+                                EditedMediaItem.Builder(gapItem)
+                                    .setDurationUs(gapDurationUs.coerceAtLeast(1L))
+                                    .setFrameRate(job.settings.frameRate.floatValue.roundToInt().coerceAtLeast(1))
+                                    .setRemoveAudio(true)
+                                    .setEffects(
+                                        Effects(
+                                            emptyList(),
+                                            listOf(Presentation.createForWidthAndHeight(
+                                                job.settings.resolutionWidth,
+                                                job.settings.resolutionHeight,
+                                                Presentation.LAYOUT_SCALE_TO_FIT
+                                            ))
+                                        )
+                                    )
+                                    .build()
+                            )
+                        } else {
+                            // A Media3 gap emits no overlay frames, allowing lower video layers through.
+                            sequenceBuilder.addGap(gapDurationUs.coerceAtLeast(1L))
+                        }
+                    }
+                    val mcrawIntermediate = mcrawIntermediates[clipPlan.clipId]
+                    val exportSourceUri = mcrawIntermediate?.sourceUri ?: clipPlan.sourceUri
+                    val exportStartUs = mcrawIntermediate?.startPositionUs ?: clipPlan.startPositionUs
+                    val exportEndUs = mcrawIntermediate?.endPositionUs ?: clipPlan.endPositionUs
+                    val sourceItemBuilder = MediaItem.Builder().setUri(exportSourceUri)
+                    if (clipPlan.isImage) {
+                        sourceItemBuilder.setImageDurationMs(
+                            (Math.subtractExact(exportEndUs, exportStartUs) / 1_000L).coerceAtLeast(1L)
+                        )
+                    } else {
+                        sourceItemBuilder.setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder()
+                                .setStartPositionUs(exportStartUs)
+                                .setEndPositionUs(exportEndUs)
+                                .build()
+                        )
+                    }
+                    val sourceItem = sourceItemBuilder.build()
+                    val videoEffects = buildList<Effect> {
+                        clipPlan.adjustmentParams?.let { add(createMedia3ClipAdjustmentEffect(it)) }
+                        add(
+                            Presentation.createForWidthAndHeight(
+                                job.settings.resolutionWidth,
+                                job.settings.resolutionHeight,
+                                Presentation.LAYOUT_SCALE_TO_FIT
+                            )
+                        )
+                    }
+                    val editedItemBuilder = EditedMediaItem.Builder(sourceItem)
+                        .setRemoveAudio(!isAudioTrack || clipPlan.isImage)
+                        .setEffects(Effects(emptyList(), videoEffects))
+                    if (clipPlan.isImage) {
+                        editedItemBuilder
+                            .setDurationUs(Math.subtractExact(exportEndUs, exportStartUs).coerceAtLeast(1L))
+                            .setFrameRate(job.settings.frameRate.floatValue.roundToInt().coerceAtLeast(1))
+                    }
+                    sequenceBuilder.addItem(editedItemBuilder.build())
+                    timelineEnd = Math.addExact(clipPlan.timelineStartFrame, clipPlan.timelineDurationFrames)
+                }
+                if (timelineEnd < timelineEndFrame) {
+                    val gapFrames = Math.subtractExact(timelineEndFrame, timelineEnd)
+                    val gapDurationUs = TimelineFrameMath.microsecondsFromFrames(gapFrames, projectFps)
+                        ?: error("Timeline tail duration exceeds the supported media range.")
+                    if (trackIndex == 0) {
+                        val gapFile = blackGapFile ?: error("Could not create temporary black-gap media.")
                         val gapItem = MediaItem.Builder()
                             .setUri(Uri.fromFile(gapFile))
                             .setImageDurationMs((gapDurationUs / 1_000L).coerceAtLeast(1L))
                             .build()
-                        add(
+                        sequenceBuilder.addItem(
                             EditedMediaItem.Builder(gapItem)
                                 .setDurationUs(gapDurationUs.coerceAtLeast(1L))
                                 .setFrameRate(job.settings.frameRate.floatValue.roundToInt().coerceAtLeast(1))
                                 .setRemoveAudio(true)
-                                .setEffects(
-                                    Effects(
-                                        emptyList(),
-                                        listOf(Presentation.createForWidthAndHeight(
-                                            job.settings.resolutionWidth,
-                                            job.settings.resolutionHeight,
-                                            Presentation.LAYOUT_SCALE_TO_FIT
-                                        ))
+                                .setEffects(Effects(emptyList(), listOf(
+                                    Presentation.createForWidthAndHeight(
+                                        job.settings.resolutionWidth,
+                                        job.settings.resolutionHeight,
+                                        Presentation.LAYOUT_SCALE_TO_FIT
                                     )
-                                )
+                                )))
                                 .build()
                         )
+                    } else {
+                        sequenceBuilder.addGap(gapDurationUs.coerceAtLeast(1L))
                     }
-                if (isCancelled()) throw CancellationException("Export was cancelled.")
-                val mcrawIntermediate = mcrawIntermediates[clipPlan.clipId]
-                val exportSourceUri = mcrawIntermediate?.sourceUri ?: clipPlan.sourceUri
-                val exportStartUs = mcrawIntermediate?.startPositionUs ?: clipPlan.startPositionUs
-                val exportEndUs = mcrawIntermediate?.endPositionUs ?: clipPlan.endPositionUs
-                val sourceItemBuilder = MediaItem.Builder().setUri(exportSourceUri)
-                if (clipPlan.isImage) {
-                    sourceItemBuilder.setImageDurationMs(
-                        (Math.subtractExact(exportEndUs, exportStartUs) / 1_000L).coerceAtLeast(1L)
-                    )
-                } else {
-                    sourceItemBuilder.setClippingConfiguration(
-                        MediaItem.ClippingConfiguration.Builder()
-                            .setStartPositionUs(exportStartUs)
-                            .setEndPositionUs(exportEndUs)
-                            .build()
-                    )
                 }
-                val sourceItem = sourceItemBuilder.build()
-                val videoEffects = buildList<Effect> {
-                    clipPlan.adjustmentParams?.let { add(createMedia3ClipAdjustmentEffect(it)) }
-                    add(
-                        Presentation.createForWidthAndHeight(
-                            job.settings.resolutionWidth,
-                            job.settings.resolutionHeight,
-                            Presentation.LAYOUT_SCALE_TO_FIT
-                        )
-                    )
-                }
-                val editedItemBuilder = EditedMediaItem.Builder(sourceItem)
-                    .setRemoveAudio(!plan.includeAudio || clipPlan.isImage)
-                    .setEffects(Effects(emptyList(), videoEffects))
-                if (clipPlan.isImage) {
-                    editedItemBuilder
-                        .setDurationUs(Math.subtractExact(exportEndUs, exportStartUs).coerceAtLeast(1L))
-                        .setFrameRate(job.settings.frameRate.floatValue.roundToInt().coerceAtLeast(1))
-                }
-                    add(editedItemBuilder.build())
-                    timelineEndFrame = Math.addExact(clipPlan.timelineStartFrame, clipPlan.timelineDurationFrames)
-                }
+                sequenceBuilder.build()
             }
-            val composition = Composition.Builder(
-                EditedMediaItemSequence.Builder(editedItems).build()
-            )
+            val composition = Composition.Builder(sequences)
                 .setHdrMode(hdrModeForExport(plan.hasHdrInput))
                 .build()
 
@@ -727,32 +782,27 @@ class Media3TransformerBackend internal constructor(
         val activeVideoTracks = project.tracks.filter { track ->
             track.type == TrackType.VIDEO && track.isVisible && track.clips.any { it.isEnabled }
         }
-        if (activeVideoTracks.size != 1) {
-            errors += "Exactly one enabled visible video track is supported by this export path."
-        }
-        val activeVideoTrack = activeVideoTracks.singleOrNull()
-        val enabledVideoClips = activeVideoTrack?.clips?.filter { it.isEnabled }.orEmpty()
+        val primaryVideoTrack = activeVideoTracks.firstOrNull()
+        val enabledVideoClips = activeVideoTracks.flatMap { track -> track.clips.filter { it.isEnabled } }
         if (enabledVideoClips.isEmpty()) {
             errors += "At least one enabled clip on a visible video track is required."
         }
-        val activeClips = enabledVideoClips.mapNotNull { clip ->
-            val asset = project.mediaAssets.firstOrNull { it.assetId == clip.mediaId }
-            asset?.let { ActiveClip(clip, activeVideoTrack!!, it) }
+        val activeClips = activeVideoTracks.flatMap { track ->
+            track.clips.filter { it.isEnabled }.mapNotNull { clip ->
+                project.mediaAssets.firstOrNull { it.assetId == clip.mediaId }
+                    ?.let { asset -> ActiveClip(clip, track, asset) }
+            }
         }
         if (activeClips.size != enabledVideoClips.size && enabledVideoClips.isNotEmpty()) {
             errors += "One or more active video clips are missing their imported media asset."
         }
 
-        val orderedClips = activeClips.sortedBy { it.clip.timelineStart }
-        if (orderedClips.isNotEmpty()) {
-            if (orderedClips.first().clip.timelineStart != 0L) {
-                errors += "The supported clip must start at timeline frame zero (the first enabled video clip)."
-            }
+        activeVideoTracks.forEach { track ->
+            val orderedClips = track.clips.filter { it.isEnabled }.sortedBy { it.timelineStart }
             var expectedTimelineStart = 0L
-            orderedClips.forEach { active ->
-                val clip = active.clip
+            orderedClips.forEach { clip ->
                 if (clip.timelineStart < expectedTimelineStart) {
-                    errors += "Overlapping clips, crossfades, and other NLE transitions are not supported; this export path is cut-only."
+                    errors += "Overlapping clips, crossfades, and other NLE transitions on a single track are not supported by this cut-and-layer export path."
                 }
                 expectedTimelineStart = maxOf(expectedTimelineStart, clip.timelineEnd)
             }
@@ -839,7 +889,7 @@ class Media3TransformerBackend internal constructor(
                 ) {
                     errors += "No Android H.264 encoder with flexible YUV input supports the MotionCam intermediate frame size, frame rate, and bitrate on this device."
                 }
-                if (settings.includeAudio && !track.isMuted && asset.metadata.hasAudio) {
+                if (settings.includeAudio && track.id == primaryVideoTrack?.id && !track.isMuted && asset.metadata.hasAudio) {
                     errors += "MotionCam RAW embedded PCM audio is not connected to the H.264/MP4 export path yet; turn off Include audio to export its video."
                 }
             }
@@ -869,7 +919,7 @@ class Media3TransformerBackend internal constructor(
             if (clip.transform != ClipTransform.defaultTransform()) {
                 errors += "Clip transforms, crops, perspective changes, and transform keyframes are not supported by this path yet."
             }
-            if (settings.includeAudio && clip.volume != 1f && !track.isMuted) {
+            if (settings.includeAudio && track.id == primaryVideoTrack?.id && clip.volume != 1f && !track.isMuted) {
                 errors += "Per-clip volume changes are not supported by this export path yet."
             }
             val effectiveAdjustmentParams = effectiveAdjustmentParams(clip)
@@ -940,7 +990,7 @@ class Media3TransformerBackend internal constructor(
             val sourceUriString = asset.localOriginalUriString?.takeIf { it.isNotBlank() } ?: asset.originalUriString
             if (sourceUriString.isBlank()) errors += "An imported video or still image has no readable source URI."
 
-            if (!isImage && settings.includeAudio && !track.isMuted) {
+            if (!isImage && settings.includeAudio && track.id == primaryVideoTrack?.id && !track.isMuted) {
                 if (embeddedAudioPresent == null) {
                     embeddedAudioPresent = asset.metadata.hasAudio
                 } else if (embeddedAudioPresent != asset.metadata.hasAudio) {
@@ -965,16 +1015,17 @@ class Media3TransformerBackend internal constructor(
         if (settings.includeAudio && audioFormats.size > 1) {
             errors += "Embedded audio formats must use the same sample rate and channel count across all clips; turn off Include audio to export a silent video."
         }
+        val primaryVideoClips = activeClips.filter { it.track.id == primaryVideoTrack?.id }
         val includeAudio = shouldIncludeEmbeddedAudio(
             settings = settings,
-            trackMuted = activeVideoTrack?.isMuted ?: true,
-            clipHasAudio = activeClips.filterNot { active ->
+            trackMuted = primaryVideoTrack?.isMuted ?: true,
+            clipHasAudio = primaryVideoClips.filterNot { active ->
                 active.asset.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
                     active.asset.mimeType.startsWith("image/")
             }.map { it.asset.metadata.hasAudio }
         )
-        if (settings.includeAudio && activeVideoTrack?.isMuted == false && activeClips.isNotEmpty() &&
-            activeClips.filterNot { active ->
+        if (settings.includeAudio && primaryVideoTrack?.isMuted == false && primaryVideoClips.isNotEmpty() &&
+            primaryVideoClips.filterNot { active ->
                 active.asset.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
                     active.asset.mimeType.startsWith("image/")
             }.none { it.asset.metadata.hasAudio }
@@ -1022,14 +1073,19 @@ class Media3TransformerBackend internal constructor(
         ) {
             warnings += "Greater-than-8-bit SDR input will be converted to 8-bit H.264 output."
         }
+        val visibleVideoTracks = project.tracks.filter { track ->
+            track.type == TrackType.VIDEO && track.isVisible && track.clips.any { it.isEnabled }
+        }
         if (activeAssets.size > 1) {
-            if (project.tracks.filter { it.type == TrackType.VIDEO && it.isVisible }
-                    .flatMap { track -> track.clips.filter { it.isEnabled } }
-                    .sortedBy { it.timelineStart }
-                    .zipWithNext()
-                    .any { (first, second) -> second.timelineStart > first.timelineEnd }
-            ) {
-                warnings += "Empty timeline gaps are exported as black video."
+            val timelineEnd = visibleVideoTracks.flatMap { track -> track.clips.filter { it.isEnabled } }
+                .maxOfOrNull { it.timelineEnd } ?: 0L
+            val baseTrack = visibleVideoTracks.firstOrNull()
+            val baseClips = baseTrack?.clips?.filter { it.isEnabled }?.sortedBy { it.timelineStart }.orEmpty()
+            val hasBaseGap = baseClips.firstOrNull()?.timelineStart?.let { it > 0L } == true ||
+                baseClips.zipWithNext().any { (first, next) -> next.timelineStart > first.timelineEnd } ||
+                (baseClips.lastOrNull()?.timelineEnd ?: 0L) < timelineEnd
+            if (hasBaseGap) {
+                warnings += "Uncovered gaps on the base video track export as black; upper-layer gaps reveal lower tracks."
             }
             warnings += "Crossfades and other NLE transitions are not implemented by this export path."
         }
@@ -1039,64 +1095,68 @@ class Media3TransformerBackend internal constructor(
     private fun createPlanOrThrow(settings: ExportSettings, project: TimelineProject): ExportPlan {
         val errors = collectValidationErrors(settings, project)
         require(errors.isEmpty()) { errors.joinToString("\n") }
-        val track = project.tracks
-            .filter { it.type == TrackType.VIDEO && it.isVisible && it.clips.any { clip -> clip.isEnabled } }
-            .single()
-        val projectFps = project.settings.getFpsRational()
-        val enabledClips = track.clips.filter { it.isEnabled }.sortedBy { it.timelineStart }
-        val clipPlans = enabledClips.map { timelineClip ->
-            val asset = project.mediaAssets.first { it.assetId == timelineClip.mediaId }
-            val sourceUriString = asset.localOriginalUriString?.takeIf { it.isNotBlank() } ?: asset.originalUriString
-            val parsedUri = Uri.parse(sourceUriString)
-            val sourceUri = if (parsedUri.scheme == null) Uri.fromFile(File(sourceUriString)) else parsedUri
-            val startPositionUs = framesToUs(timelineClip.sourceIn, projectFps)
-            val endPositionUs = framesToUs(timelineClip.sourceOut, projectFps)
-            val sourceFrameRange = if (MotionCamRawFormat.isMcrawAsset(asset)) {
-                val sourceFrameRate = asset.metadata.exactFrameRate ?: asset.metadata.estimatedFrameRate
-                    ?: error("MotionCam source frame rate is unavailable.")
-                mcrawFrameRangeForTimeUs(startPositionUs, endPositionUs, sourceFrameRate)
-                    ?: error("MotionCam clip time range cannot be mapped to source frames.")
-            } else {
-                SourceFrameRange(timelineClip.sourceIn, timelineClip.sourceOut)
-            }
-            val isImage = asset.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
-                asset.mimeType.startsWith("image/")
-            ExportClipPlan(
-                clipId = timelineClip.id,
-                timelineStartFrame = timelineClip.timelineStart,
-                timelineDurationFrames = timelineClip.duration,
-                sourceUri = sourceUri,
-                sourceStartFrame = sourceFrameRange.startFrame,
-                sourceEndFrameExclusive = sourceFrameRange.endFrameExclusive,
-                startPositionUs = if (isImage) 0L else startPositionUs,
-                endPositionUs = if (isImage) framesToUs(timelineClip.duration, projectFps) else endPositionUs,
-                adjustmentParams = effectiveAdjustmentParams(timelineClip).takeIf { params ->
-                    Media3ClipAdjustmentSupport.hasRenderableAdjustments(params)
-                },
-                asset = asset,
-                isImage = isImage
-            )
+        val activeTracks = project.tracks.filter { track ->
+            track.type == TrackType.VIDEO && track.isVisible && track.clips.any { it.isEnabled }
         }
-        val timelineEndFrame = clipPlans.maxOfOrNull { clip ->
+        val projectFps = project.settings.getFpsRational()
+        val trackPlans = activeTracks.map { track ->
+            val enabledClips = track.clips.filter { it.isEnabled }.sortedBy { it.timelineStart }
+            val clipPlans = enabledClips.map { timelineClip ->
+                val asset = project.mediaAssets.first { it.assetId == timelineClip.mediaId }
+                val sourceUriString = asset.localOriginalUriString?.takeIf { it.isNotBlank() } ?: asset.originalUriString
+                val parsedUri = Uri.parse(sourceUriString)
+                val sourceUri = if (parsedUri.scheme == null) Uri.fromFile(File(sourceUriString)) else parsedUri
+                val startPositionUs = framesToUs(timelineClip.sourceIn, projectFps)
+                val endPositionUs = framesToUs(timelineClip.sourceOut, projectFps)
+                val sourceFrameRange = if (MotionCamRawFormat.isMcrawAsset(asset)) {
+                    val sourceFrameRate = asset.metadata.exactFrameRate ?: asset.metadata.estimatedFrameRate
+                        ?: error("MotionCam source frame rate is unavailable.")
+                    mcrawFrameRangeForTimeUs(startPositionUs, endPositionUs, sourceFrameRate)
+                        ?: error("MotionCam clip time range cannot be mapped to source frames.")
+                } else {
+                    SourceFrameRange(timelineClip.sourceIn, timelineClip.sourceOut)
+                }
+                val isImage = asset.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
+                    asset.mimeType.startsWith("image/")
+                ExportClipPlan(
+                    clipId = timelineClip.id,
+                    timelineStartFrame = timelineClip.timelineStart,
+                    timelineDurationFrames = timelineClip.duration,
+                    sourceUri = sourceUri,
+                    sourceStartFrame = sourceFrameRange.startFrame,
+                    sourceEndFrameExclusive = sourceFrameRange.endFrameExclusive,
+                    startPositionUs = if (isImage) 0L else startPositionUs,
+                    endPositionUs = if (isImage) framesToUs(timelineClip.duration, projectFps) else endPositionUs,
+                    adjustmentParams = effectiveAdjustmentParams(timelineClip).takeIf { params ->
+                        Media3ClipAdjustmentSupport.hasRenderableAdjustments(params)
+                    },
+                    asset = asset,
+                    isImage = isImage
+                )
+            }
+            ExportVideoTrackPlan(track.id, clipPlans)
+        }
+        val allClipPlans = trackPlans.flatMap { it.clips }
+        val timelineEndFrame = allClipPlans.maxOfOrNull { clip ->
             Math.addExact(clip.timelineStartFrame, clip.timelineDurationFrames)
         } ?: 0L
         val totalDurationUs = framesToUs(timelineEndFrame, projectFps)
         val outputFrames = framesAtRate(totalDurationUs, settings.frameRate)
         check(outputFrames > 0L) { "Validated export duration must produce at least one output frame." }
+        val primaryTrack = activeTracks.firstOrNull()
+        val primaryClips = primaryTrack?.clips?.filter { it.isEnabled }.orEmpty()
         val includeAudio = shouldIncludeEmbeddedAudio(
             settings = settings,
-            trackMuted = track.isMuted,
-            clipHasAudio = enabledClips.map { clip ->
+            trackMuted = primaryTrack?.isMuted ?: true,
+            clipHasAudio = primaryClips.map { clip ->
                 project.mediaAssets.first { it.assetId == clip.mediaId }.metadata.hasAudio
             }
         )
         return ExportPlan(
-            clips = clipPlans,
+            tracks = trackPlans,
             outputFrameCount = outputFrames,
             includeAudio = includeAudio,
-            hasHdrInput = enabledClips.any { clip ->
-                project.mediaAssets.first { it.assetId == clip.mediaId }.metadata.videoStreams.any { it.isHdr }
-            }
+            hasHdrInput = allClipPlans.any { it.asset.metadata.videoStreams.any { stream -> stream.isHdr } }
         )
     }
 

@@ -115,6 +115,8 @@ private fun VideoLayerPlayer(
         if (source == null) return@LaunchedEffect
         if (isPlaying) {
             if (!engine.isPlaying) engine.play()
+            val driftUs = sourcePositionUs - engine.currentPositionUs
+            if (kotlin.math.abs(driftUs) > 200_000L) engine.seekTo(sourcePositionUs)
         } else {
             engine.pause()
             engine.seekTo(sourcePositionUs)

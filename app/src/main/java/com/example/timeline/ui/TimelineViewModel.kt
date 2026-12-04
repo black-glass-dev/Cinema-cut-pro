@@ -373,7 +373,6 @@ class TimelineViewModel(context: Context) : ViewModel() {
                 }
             }
         }
-    }
     
     private suspend fun copyMediaToLocalStore(
         uri: Uri,

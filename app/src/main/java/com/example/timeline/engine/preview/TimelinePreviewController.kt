@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.timeline.core.TimelineClip
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TimelineFrameMath
+import com.example.timeline.core.mainLayerTrack
 import com.example.timeline.media.MediaAsset
 import com.example.timeline.engine.preview.PreviewEngineSettings
 import com.example.timeline.engine.preview.PreviewEngineType

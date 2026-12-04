@@ -58,18 +58,18 @@ class LayerHistoryTest {
             baseProject().tracks[1].copy(clips = listOf(overlayClip)),
             baseProject().tracks[2]
         ))
-        val moved = CoreTimelineEngine.moveClipToTrack(
-            project = before,
-            clipId = overlayClip.id,
-            sourceTrackId = "layer-a",
-            destTrackId = "main",
-            newTimelineStart = 100L
-        )
-        assertTrue(moved.error ?: "", moved.isSuccess)
+        // The snapshot history contract is exercised without depending on JNI availability in JVM tests.
+        val moved = before.copy(tracks = before.tracks.map { track ->
+            when (track.id) {
+                "main" -> track.copy(clips = track.clips + overlayClip.copy(trackId = "main", timelineStart = 100L))
+                "layer-a" -> track.copy(clips = emptyList())
+                else -> track
+            }
+        })
         val history = TimelineHistoryManager()
-        history.pushCommand(SnapshotCommand("Move Clip to Main Layer", before, moved.project, listOf(overlayClip.id)))
+        history.pushCommand(SnapshotCommand("Move Clip to Main Layer", before, moved, listOf(overlayClip.id)))
 
-        assertEquals(before, history.undo(moved.project).project)
-        assertEquals(moved.project, history.redo(before).project)
+        assertEquals(before, history.undo(moved).project)
+        assertEquals(moved, history.redo(before).project)
     }
 }

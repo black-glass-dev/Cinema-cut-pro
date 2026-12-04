@@ -4,7 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
-import androidx.compose.animation.core.FastOutSlowInEasing
+import com.example.ui.motion.CinemaMotion
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -45,8 +45,8 @@ fun TimelinePlayheadView(
         // A subtle breathing halo anchors the red playhead only during playback.
         if (isPlaying) {
             drawCircle(
-                color = TimelineDesignTokens.Accent.copy(alpha = 0.16f + pulse * 0.1f),
-                radius = 7f + pulse * 3f,
+                color = TimelineDesignTokens.Accent.copy(alpha = 0.10f + pulse * 0.08f),
+                radius = 6f + pulse * 2f,
                 center = Offset(centerX, 12f)
             )
         }
@@ -71,7 +71,7 @@ private fun PlayheadPulse(): Float {
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 920, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1100, easing = CinemaMotion.StandardEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "playhead-glow"

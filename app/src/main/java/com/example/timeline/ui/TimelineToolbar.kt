@@ -1,6 +1,9 @@
 package com.example.timeline.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +21,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Photo
-import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Button
@@ -31,13 +33,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.motion.CinemaMotion
 
 @Composable
 fun TimelineToolbar(
@@ -55,7 +61,6 @@ fun TimelineToolbar(
     hasSelection: Boolean,
     canEditAtPlayhead: Boolean,
     canInsertFreezeFrame: Boolean,
-    onOpenProTimeline: () -> Unit,
     onAddMarker: () -> Unit,
     snapEnabled: Boolean,
     onToggleSnap: () -> Unit,
@@ -75,12 +80,6 @@ fun TimelineToolbar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            TimelineActionButton(
-                icon = Icons.Default.OpenInFull,
-                label = "Pro Timeline",
-                enabled = true,
-                onClick = onOpenProTimeline
-            )
             TimelineActionButton(
                 icon = Icons.Default.Place,
                 label = "Marker",
@@ -192,12 +191,23 @@ private fun TimelineActionButton(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (enabled && isPressed) 0.965f else 1f,
+        animationSpec = CinemaMotion.SoftFloatSpring,
+        label = "timeline-action-press"
+    )
     Button(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(9.dp),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-        modifier = Modifier.height(38.dp),
+        modifier = Modifier.height(38.dp).graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        },
         colors = ButtonDefaults.buttonColors(
             containerColor = TimelineDesignTokens.ToolbarButton,
             contentColor = Color.White,

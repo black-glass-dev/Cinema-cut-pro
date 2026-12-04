@@ -32,10 +32,14 @@ fun EditorBottomPanel(
             targetState = selectedTab,
             modifier = Modifier.fillMaxWidth(),
             transitionSpec = {
-                (fadeIn(tween(CinemaMotion.PANEL_MS)) +
-                    slideInVertically(tween(CinemaMotion.PANEL_MS)) { height -> height / 18 }) togetherWith
-                    (fadeOut(tween(CinemaMotion.ROUTE_OUT_MS)) +
-                        slideOutVertically(tween(CinemaMotion.ROUTE_OUT_MS)) { height -> -height / 24 })
+                (fadeIn(tween(CinemaMotion.PANEL_MS, easing = CinemaMotion.StandardEasing)) +
+                    slideInVertically(
+                        tween(CinemaMotion.PANEL_MS, easing = CinemaMotion.StandardEasing)
+                    ) { height -> height / 44 }) togetherWith
+                    (fadeOut(tween(CinemaMotion.ROUTE_OUT_MS, easing = CinemaMotion.ExitEasing)) +
+                        slideOutVertically(
+                            tween(CinemaMotion.ROUTE_OUT_MS, easing = CinemaMotion.ExitEasing)
+                        ) { height -> -height / 56 })
             },
             label = "editor-tool-panel"
         ) { visibleTab ->

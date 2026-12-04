@@ -184,7 +184,23 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace :app:assembleDebug 2>&1 | tee apk-assemble.log
+          ./gradlew --no-daemon --stacktrace -PtestVersionCode="$GITHUB_RUN_NUMBER" :app:assembleDebug 2>&1 | tee apk-assemble.log
+
+      - name: Verify test APK package, signature, and archive integrity
+        if: ${{ steps.build_apk.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          unzip -tq "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk")"
+          grep -F "package: name='com.aistudio.chromapro.xzvqpw'" <<< "$badging"
+          grep -F "sdkVersion:'24'" <<< "$badging"
+          grep -F "targetSdkVersion:'36'" <<< "$badging"
+          grep -F "native-code: 'arm64-v8a'" <<< "$badging"
+          ls -lh "$apk"
 
       - name: Surface APK assembly failure details
         if: ${{ failure() && steps.build_apk.outcome == 'failure' }}
@@ -276,7 +292,7 @@ jobs:
           gh release create "$TAG_NAME" \
             --target "$GITHUB_SHA" \
             --title "Cinema Cut Pro Android test APK #${GITHUB_RUN_NUMBER}" \
-            --notes "Installable debug-signed test build from commit ${GITHUB_SHA}. This APK is for device testing and is not a Play Store release. SHA-256 checksum is attached." \
+            --notes "Debug-signed arm64-v8a test build from commit ${GITHUB_SHA}. This is not a Play Store release. If Android rejects this as an update over an older test build, back up/export local projects first, then uninstall the older Cinema Cut Pro and retry; uninstalling may erase app-local data. This is a troubleshooting step, not a confirmed diagnosis. SHA-256 checksum is attached." \
             --prerelease \
             "dist/${APK_NAME}#Installable Android test APK" \
             "dist/${APK_NAME}.sha256#SHA-256 checksum"

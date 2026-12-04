@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -59,8 +58,13 @@ fun ViewportControlBar(
                 AnimatedContent(
                     targetState = isPlaying,
                     transitionSpec = {
-                        (fadeIn(tween(CinemaMotion.PANEL_MS)) + scaleIn(spring(dampingRatio = 0.72f), initialScale = 0.78f)) togetherWith
-                            (fadeOut(tween(CinemaMotion.ROUTE_OUT_MS)) + scaleOut(tween(CinemaMotion.ROUTE_OUT_MS), targetScale = 0.84f))
+                        (fadeIn(tween(CinemaMotion.PANEL_MS, easing = CinemaMotion.StandardEasing)) +
+                            scaleIn(CinemaMotion.SoftFloatSpring, initialScale = 0.88f)) togetherWith
+                            (fadeOut(tween(CinemaMotion.ROUTE_OUT_MS, easing = CinemaMotion.ExitEasing)) +
+                                scaleOut(
+                                    tween(CinemaMotion.ROUTE_OUT_MS, easing = CinemaMotion.ExitEasing),
+                                    targetScale = 0.94f
+                                ))
                     },
                     label = "play-pause-icon"
                 ) { playing ->

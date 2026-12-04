@@ -7,8 +7,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -202,9 +203,12 @@ fun ChromaProApp() {
         topBar = {
             AnimatedVisibility(
                 visible = route == AppRoute.EDITOR.name,
-                enter = fadeIn(tween(CinemaMotion.PANEL_MS)) +
-                    androidx.compose.animation.slideInVertically(tween(CinemaMotion.PANEL_MS)) { -it / 8 },
-                exit = fadeOut(tween(CinemaMotion.ROUTE_OUT_MS))
+                enter = fadeIn(tween(CinemaMotion.PANEL_MS, easing = CinemaMotion.StandardEasing)) +
+                    slideInVertically(
+                        animationSpec = tween(CinemaMotion.PANEL_MS, easing = CinemaMotion.StandardEasing),
+                        initialOffsetY = { -it / 18 }
+                    ),
+                exit = fadeOut(tween(CinemaMotion.ROUTE_OUT_MS, easing = CinemaMotion.ExitEasing))
             ) {
                 EditorTopBar(
                     settings = timelineUiState.project.settings,
@@ -224,10 +228,19 @@ fun ChromaProApp() {
         AnimatedContent(
             targetState = route,
             transitionSpec = {
-                (fadeIn(tween(CinemaMotion.ROUTE_IN_MS)) +
-                    slideInHorizontally(tween(CinemaMotion.ROUTE_IN_MS)) { width -> width / 12 }) togetherWith
-                    (fadeOut(tween(CinemaMotion.ROUTE_OUT_MS)) +
-                        slideOutHorizontally(tween(CinemaMotion.ROUTE_OUT_MS)) { width -> -width / 16 })
+                (fadeIn(tween(CinemaMotion.ROUTE_IN_MS, easing = CinemaMotion.StandardEasing)) +
+                    scaleIn(
+                        animationSpec = tween(CinemaMotion.ROUTE_IN_MS, easing = CinemaMotion.StandardEasing),
+                        initialScale = 0.985f
+                    ) + slideInVertically(
+                        animationSpec = tween(CinemaMotion.ROUTE_IN_MS, easing = CinemaMotion.StandardEasing),
+                        initialOffsetY = { it / 36 }
+                    )) togetherWith
+                    (fadeOut(tween(CinemaMotion.ROUTE_OUT_MS, easing = CinemaMotion.ExitEasing)) +
+                        scaleOut(
+                            animationSpec = tween(CinemaMotion.ROUTE_OUT_MS, easing = CinemaMotion.ExitEasing),
+                            targetScale = 0.995f
+                        ))
             },
             label = "cinema-app-route"
         ) { visibleRoute ->

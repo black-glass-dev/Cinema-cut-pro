@@ -13,8 +13,8 @@ Persisted/UI DTOs: TimelineProject / TimelineTrack / TimelineClip (frame-count L
   │   ├─ commits through TimelineCoreV2Adapter
   │   ├─ sends native undo/redo through NativeTimelineHistoryCommand
   │   └─ dispatches clip/group lock toggles as native SetGroupLock edits
-  ├─ CineTimelineCanvas + AdvancedTimelineCanvas
-  │   ├─ TimelineGestureController / AdvancedTimelineGestureController
+  ├─ CineTimelineCanvas
+  │   ├─ TimelineGestureController
   │   ├─ snap via TimelineCoreV2Adapter.snap (no Kotlin fallback)
   │   ├─ preview via TimelineCoreV2Adapter.applyEdits
   │   └─ compose/measure clips selected by TimelineVirtualization
@@ -28,7 +28,7 @@ Persisted/UI DTOs: TimelineProject / TimelineTrack / TimelineClip (frame-count L
               └─ bounded per-clip delta undo/redo journal
 ```
 
-Both Compose canvases form the same command protocol. `TimelineGestureController.previewCommands` creates requests; the canvases ask the adapter for the native preview project and retain that request batch for commit. Specialized Ripple/Roll/Blade controllers call `TimelineViewModel.executeCommand`; its dispatch table maps those command descriptions to v2 commands. Their long-press context menus route clip/group lock changes through native `SetGroupLock` history and disable that action when v2 is unavailable. The native core validates and calculates the outcome; Kotlin owns UI state and DTO conversion only. This call graph is source-inspected, not Android build/runtime verified.
+The standard Compose timeline forms the native command protocol. `TimelineGestureController.previewCommands` creates requests; the canvas asks the adapter for the native preview project and retains that request batch for commit. Specialized Ripple/Roll/Blade controllers call `TimelineViewModel.executeCommand`; its dispatch table maps those command descriptions to v2 commands. Their long-press context menus route clip/group lock changes through native `SetGroupLock` history and disable that action when v2 is unavailable. The native core validates and calculates the outcome; Kotlin owns UI state and DTO conversion only. This call graph is source-inspected, not Android build/runtime verified.
 
 ## Edit/time/history ownership
 
@@ -40,7 +40,7 @@ Both Compose canvases form the same command protocol. `TimelineGestureController
 
 ## UI virtualization and time boundaries
 
-`TimelineVirtualization.visibleClips` performs UI-only culling from scroll/viewport geometry. `CineTimelineCanvas` and `AdvancedTimelineCanvas` use the visible list to create clip children; track headers/backgrounds still traverse tracks. A source test constructs 500 clips across 20 tracks, but no Android test, frame-time, jank, scrub, memory, or device result is available. See [`PERF.md`](PERF.md).
+`TimelineVirtualization.visibleClips` performs UI-only culling from scroll/viewport geometry. `CineTimelineCanvas` uses the visible list to create clip children; track headers/backgrounds still traverse tracks. A source test constructs 500 clips across 20 tracks, but no Android test, frame-time, jank, scrub, memory, or device result is available. See [`PERF.md`](PERF.md).
 
 `TimelineFrameMath` provides exact integer/rational mappings at Media3/export/sample boundaries; output frame counts use ceiling to cover the requested duration. These Kotlin boundary helpers and their call sites are source-present but uncompiled. Floating-point values remain in pixel geometry and display-only settings, not native edit time.
 

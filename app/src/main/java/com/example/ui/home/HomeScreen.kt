@@ -3,6 +3,8 @@ package com.example.ui.home
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import com.example.timeline.core.ProjectMetadata
 import com.example.timeline.core.TimelineProject
 import com.example.ui.motion.CinemaEntrance
+import com.example.ui.motion.CinemaMotion
 import com.example.ui.theme.CinemaColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -195,40 +198,48 @@ fun HomeScreen(
             }
         } else {
             val visibleProjects = if (showAll) recentProjects else recentProjects.take(3)
-            if (gridMode) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    maxItemsInEachRow = 2
-                ) {
-                    visibleProjects.forEachIndexed { index, (project, metadata) ->
-                        CinemaEntrance(
-                            modifier = Modifier.fillMaxWidth(0.48f),
-                            delayMillis = 185L + (index * 42L).coerceAtMost(210L)
-                        ) {
-                            RecentProjectCard(
-                                project = project,
-                                metadata = metadata,
-                                gridMode = true,
-                                onClick = { onOpenProject(project.id) },
-                                modifier = Modifier.fillMaxWidth()
-                            )
+            Crossfade(
+                targetState = gridMode,
+                animationSpec = tween(210, easing = CinemaMotion.StandardEasing),
+                label = "recent-project-layout"
+            ) { showGrid ->
+                if (showGrid) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        maxItemsInEachRow = 2
+                    ) {
+                        visibleProjects.forEachIndexed { index, (project, metadata) ->
+                            CinemaEntrance(
+                                modifier = Modifier.fillMaxWidth(0.48f),
+                                delayMillis = 80L + (index * 36L).coerceAtMost(150L)
+                            ) {
+                                RecentProjectCard(
+                                    project = project,
+                                    metadata = metadata,
+                                    gridMode = true,
+                                    onClick = { onOpenProject(project.id) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
-                }
-            } else {
-                visibleProjects.forEachIndexed { index, (project, metadata) ->
-                    CinemaEntrance(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        delayMillis = 185L + (index * 42L).coerceAtMost(210L)
-                    ) {
-                        RecentProjectCard(
-                            project = project,
-                            metadata = metadata,
-                            onClick = { onOpenProject(project.id) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        visibleProjects.forEachIndexed { index, (project, metadata) ->
+                            CinemaEntrance(
+                                modifier = Modifier.fillMaxWidth(),
+                                delayMillis = 80L + (index * 36L).coerceAtMost(150L)
+                            ) {
+                                RecentProjectCard(
+                                    project = project,
+                                    metadata = metadata,
+                                    onClick = { onOpenProject(project.id) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                     }
                 }
             }

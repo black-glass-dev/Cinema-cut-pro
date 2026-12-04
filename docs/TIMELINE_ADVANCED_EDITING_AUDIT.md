@@ -1,4 +1,6 @@
-# Advanced Timeline Editing: Research and Implementation Audit
+# Advanced Timeline Editing: Historical Research and Implementation Audit
+
+> Historical record only. The Pro/Advanced Timeline activity and its separate gesture/UI files were removed at the user's request; the standard timeline is the only timeline surface in the current app. Older implementation claims below do not describe the current build.
 
 **Audit date:** 2026-10-10 (Arena session date)
 

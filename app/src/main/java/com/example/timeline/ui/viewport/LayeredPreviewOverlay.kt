@@ -124,6 +124,9 @@ private fun VideoLayerPlayer(
     }
     LaunchedEffect(engine, source?.uri, source?.mimeType, clip.id) {
         val resolved = source ?: return@LaunchedEffect
+        // ExoPlayer requests audio focus by default even when volume is zero. Since the overlay
+        // players are silent, their focus request could pause the Main player on Android devices.
+        engine.setAudioFocusEnabled(false)
         engine.setVolume(0f)
         engine.setSource(
             source = resolved,

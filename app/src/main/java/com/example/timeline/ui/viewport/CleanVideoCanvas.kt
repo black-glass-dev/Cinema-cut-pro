@@ -221,7 +221,22 @@ fun CleanVideoCanvas(
                         project.mediaAssets.any { it.assetId == clip.mediaId }
                 }
         }
+        val selectedTransformAsset = selectedTransformClip?.let { clip ->
+            project.mediaAssets.firstOrNull { it.assetId == clip.mediaId }
+        }
         if (selectedTransformClip != null) {
+            val metadata = selectedTransformAsset?.metadata
+            val sourceAspect = if (metadata != null && metadata.width > 0 && metadata.height > 0) {
+                val pixelAspect = metadata.pixelAspectRatio.takeIf { it.isFinite() && it > 0f } ?: 1f
+                val rawAspect = metadata.width * pixelAspect / metadata.height
+                if (metadata.rotationDegrees % 180 != 0) 1f / rawAspect else rawAspect
+            } else aspectRatioFloat
+            val isStill = selectedTransformAsset?.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
+                selectedTransformAsset?.mimeType?.startsWith("image/") == true
+            val shouldFitSourceBounds = isStill || selectedTransformClip.transform.fitMode ==
+                com.example.timeline.core.transform.TransformFitMode.FIT || selectedTransformClip.transform.fitMode ==
+                com.example.timeline.core.transform.TransformFitMode.ORIGINAL_SIZE
+            val handleAspectRatio = if (shouldFitSourceBounds) sourceAspect else aspectRatioFloat
             TransformHandleOverlay(
                 clip = selectedTransformClip,
                 currentFrame = playheadFrame,
@@ -234,7 +249,8 @@ fun CleanVideoCanvas(
                 },
                 modifier = Modifier.fillMaxSize(),
                 projectWidth = project.settings.resolutionWidth,
-                projectHeight = project.settings.resolutionHeight
+                projectHeight = project.settings.resolutionHeight,
+                contentAspectRatio = handleAspectRatio
             )
         }
 

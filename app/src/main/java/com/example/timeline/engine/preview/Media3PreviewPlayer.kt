@@ -55,6 +55,11 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     override val firstFrameRendered: StateFlow<Boolean> = _firstFrameRendered.asStateFlow()
 
     private val appContext = context.applicationContext
+    private val movieAudioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+        .build()
+    @Volatile private var audioFocusEnabled = true
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext)
         .setRenderersFactory(ReplayableCacheRenderersFactory(appContext))
         .setHandleAudioBecomingNoisy(true)
@@ -85,13 +90,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     init {
-        exoPlayer.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                .build(),
-            /* handleAudioFocus= */ true
-        )
+        exoPlayer.setAudioAttributes(movieAudioAttributes, /* handleAudioFocus= */ true)
         exoPlayer.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 _currentPlaybackFailure.value = null
@@ -586,6 +585,12 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     override fun setVolume(volume: Float) {
         if (released.get()) return
         exoPlayer.volume = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 1f
+    }
+
+    override fun setAudioFocusEnabled(enabled: Boolean) {
+        if (released.get() || audioFocusEnabled == enabled) return
+        audioFocusEnabled = enabled
+        exoPlayer.setAudioAttributes(movieAudioAttributes, /* handleAudioFocus= */ enabled)
     }
 
     override fun setResolutionFallback(resolutionMode: String) {

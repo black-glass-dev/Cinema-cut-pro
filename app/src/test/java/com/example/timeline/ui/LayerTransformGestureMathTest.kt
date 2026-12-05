@@ -15,6 +15,31 @@ class LayerTransformGestureMathTest {
     }
 
     @Test
+    fun fitBoundsMatchSquarePortraitAndLandscapeMediaInsideTheProjectFrame() {
+        assertEquals(1080f to 1080f, LayerTransformGestureMath.fitContentSize(1920f, 1080f, 1f))
+        assertEquals(607.5f to 1080f, LayerTransformGestureMath.fitContentSize(1920f, 1080f, 9f / 16f))
+        assertEquals(1920f to 1080f, LayerTransformGestureMath.fitContentSize(1920f, 1080f, 16f / 9f))
+    }
+
+    @Test
+    fun cornerResizeRespondsSmoothlyInBothDirectionsAndPreservesAUsableMinimum() {
+        val startX = 500f
+        val startY = 300f
+        val outward = LayerTransformGestureMath.proportionalScaleFactor(
+            startX, startY, 700f, 500f, 1f, 1f, 500f, 300f
+        )
+        val inward = LayerTransformGestureMath.proportionalScaleFactor(
+            startX, startY, 250f, 150f, 1f, 1f, 500f, 300f
+        )
+        val minimum = LayerTransformGestureMath.proportionalScaleFactor(
+            startX, startY, -100_000f, -100_000f, 1f, 1f, 500f, 300f
+        )
+        assertEquals(1.5f, outward, 0.0001f)
+        assertEquals(0.5f, inward, 0.0001f)
+        assertEquals(0.03f, minimum, 0.0001f)
+    }
+
+    @Test
     fun cornerDragOutwardEnlargesAndDraggingInwardShrinksProportionally() {
         val outward = LayerTransformGestureMath.scaleFactor(
             deltaXProject = 500f,

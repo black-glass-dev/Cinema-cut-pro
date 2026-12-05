@@ -13,7 +13,35 @@ internal object LayerTransformGestureMath {
     fun projectDelta(viewportDeltaPx: Float, fitScale: Float): Float =
         viewportDeltaPx / fitScale.coerceAtLeast(0.0001f)
 
-    /** Exponential keeps pinch-like corner dragging responsive at both small and large scales. */
+    /** Returns the centered source rectangle when media is fitted inside the project canvas. */
+    fun fitContentSize(frameWidth: Float, frameHeight: Float, contentAspectRatio: Float): Pair<Float, Float> {
+        val width = frameWidth.coerceAtLeast(1f)
+        val height = frameHeight.coerceAtLeast(1f)
+        val frameRatio = width / height
+        val ratio = contentAspectRatio.takeIf { it.isFinite() && it > 0f } ?: frameRatio
+        return if (ratio >= frameRatio) width to (width / ratio) else (height * ratio) to height
+    }
+
+    /**
+     * Returns an intuitive proportional resize factor from a corner drag. Project coordinates
+     * have already been inverse-transformed, so positive outward movement grows the content.
+     */
+    fun proportionalScaleFactor(
+        startX: Float,
+        startY: Float,
+        currentX: Float,
+        currentY: Float,
+        cornerX: Float,
+        cornerY: Float,
+        halfWidth: Float,
+        halfHeight: Float
+    ): Float {
+        val outwardDelta = (currentX - startX) * cornerX + (currentY - startY) * cornerY
+        val referenceDistance = (halfWidth + halfHeight).coerceAtLeast(1f)
+        return (1f + outwardDelta / referenceDistance).coerceIn(0.03f, 100f)
+    }
+
+    /** Legacy exponential helper retained for callers that use a normalized drag model. */
     fun scaleFactor(
         deltaXProject: Float,
         deltaYProject: Float,

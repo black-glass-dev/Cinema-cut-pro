@@ -40,7 +40,8 @@ fun TransformHandleOverlay(
     modifier: Modifier = Modifier,
     activeOverlayMode: String = "BoundingBox", // Can be "BoundingBox", "Crop", "Perspective", etc.
     projectWidth: Int = 1920,
-    projectHeight: Int = 1080
+    projectHeight: Int = 1080,
+    contentAspectRatio: Float = projectWidth.toFloat() / projectHeight.coerceAtLeast(1)
 ) {
     if (clip == null) return
     
@@ -53,7 +54,12 @@ fun TransformHandleOverlay(
 
     val baseWidth = projectWidth.toFloat().coerceAtLeast(1f)
     val baseHeight = projectHeight.toFloat().coerceAtLeast(1f)
-    
+    val (contentWidth, contentHeight) = LayerTransformGestureMath.fitContentSize(
+        baseWidth, baseHeight, contentAspectRatio
+    )
+    // The resize outline follows the source rectangle, not the whole canvas. A square image in
+    // a widescreen project therefore gets square, reachable corner handles.
+
     var dragMode by remember { mutableStateOf(DragMode.NONE) }
     var dragStartTransform by remember { mutableStateOf(clip.transform) }
     var initialTransform by remember { mutableStateOf(clip.transform) }
@@ -61,6 +67,7 @@ fun TransformHandleOverlay(
     var dragStartOffset by remember { mutableStateOf(Offset.Zero) }
     var dragStartProject by remember { mutableStateOf(timelineViewModel.uiState.value.project) }
     var scaleDirection by remember { mutableStateOf(Offset(1f, 1f)) }
+    var scaleStartLocal by remember { mutableStateOf(Offset.Zero) }
     var rotationStartAngle by remember { mutableFloatStateOf(0f) }
 
     fun viewportScale(size: Size): Float = LayerTransformGestureMath.fitScale(
@@ -123,16 +130,16 @@ fun TransformHandleOverlay(
                         dragStartOffset = projPos
                         
                         val scale = minOf(size.width / baseWidth, size.height / baseHeight)
-                        val hw = baseWidth / 2f
-                        val hh = baseHeight / 2f
-                        
+                        val hw = contentWidth / 2f
+                        val hh = contentHeight / 2f
+
                         // Simple Hit Test for Crop
                         if (activeOverlayMode == "Crop") {
                             val cp = startEvaluatedTransform.cropParams
-                            val left = -hw + cp.cropLeft * baseWidth
-                            val right = hw - cp.cropRight * baseWidth
-                            val top = -hh + cp.cropTop * baseHeight
-                            val bottom = hh - cp.cropBottom * baseHeight
+                            val left = -hw + cp.cropLeft * contentWidth
+                            val right = hw - cp.cropRight * contentWidth
+                            val top = -hh + cp.cropTop * contentHeight
+                            val bottom = hh - cp.cropBottom * contentHeight
 
                             val tX = localPos.x
                             val tY = localPos.y
@@ -161,18 +168,22 @@ fun TransformHandleOverlay(
                                 )
                                 dragMode = DragMode.ROTATE
                             } else {
-                                val cornerX = when {
-                                    kotlin.math.abs(localPos.x + hw) <= hitRadius -> -1f
-                                    kotlin.math.abs(localPos.x - hw) <= hitRadius -> 1f
-                                    else -> 0f
+                                val corners = listOf(
+                                    Offset(-hw, -hh), Offset(hw, -hh),
+                                    Offset(-hw, hh), Offset(hw, hh)
+                                )
+                                val nearestCorner = corners.minByOrNull { corner ->
+                                    (localPos - corner).getDistance()
                                 }
-                                val cornerY = when {
-                                    kotlin.math.abs(localPos.y + hh) <= hitRadius -> -1f
-                                    kotlin.math.abs(localPos.y - hh) <= hitRadius -> 1f
-                                    else -> 0f
-                                }
-                                if (cornerX != 0f && cornerY != 0f) {
-                                    scaleDirection = Offset(cornerX, cornerY)
+                                if (nearestCorner != null && (localPos - nearestCorner).getDistance() <= hitRadius) {
+                                    // Pick the nearest handle, even when a small layer's generous
+                                    // touch targets overlap. Starting from the image's true corners
+                                    // avoids treating an image-edge drag as a move.
+                                    scaleDirection = Offset(
+                                        if (nearestCorner.x < 0f) -1f else 1f,
+                                        if (nearestCorner.y < 0f) -1f else 1f
+                                    )
+                                    scaleStartLocal = localPos
                                     dragMode = DragMode.SCALE
                                 } else {
                                     dragMode = DragMode.POSITION
@@ -203,19 +214,25 @@ fun TransformHandleOverlay(
                             }
                             DragMode.SCALE -> {
                                 val params = dragStartTransform.transformParams
-                                // Exponential scaling gives useful range in a short drag while
-                                // keeping the image's aspect ratio; wide finite bounds avoid GL and
-                                // matrix overflow without imposing a practical layer-size ceiling.
-                                val scaleFactor = LayerTransformGestureMath.scaleFactor(
-                                    deltaX,
-                                    deltaY,
-                                    scaleDirection.x,
-                                    scaleDirection.y,
-                                    baseWidth,
-                                    baseHeight
+                                val localPointer = mapToCanvas(change.position, size.toSize(), dragEvaluatedTransform)
+                                val scaleFactor = LayerTransformGestureMath.proportionalScaleFactor(
+                                    startX = scaleStartLocal.x,
+                                    startY = scaleStartLocal.y,
+                                    currentX = localPointer.x,
+                                    currentY = localPointer.y,
+                                    cornerX = scaleDirection.x,
+                                    cornerY = scaleDirection.y,
+                                    halfWidth = contentWidth / 2f,
+                                    halfHeight = contentHeight / 2f
                                 )
-                                val nextScaleX = (params.scaleX * scaleFactor).coerceIn(0.00001f, 100_000f)
-                                val nextScaleY = (params.scaleY * scaleFactor).coerceIn(0.00001f, 100_000f)
+                                // Apply one uniform multiplier so corners resize proportionally.
+                                // A visible lower bound prevents accidental near-zero shrink from
+                                // making the item impossible to grab and enlarge again.
+                                val currentScaleX = params.scaleX.coerceIn(0.03f, 100f)
+                                val currentScaleY = params.scaleY.coerceIn(0.03f, 100f)
+                                val nextScaleX = (currentScaleX * scaleFactor).coerceIn(0.03f, 100f)
+                                val appliedFactor = nextScaleX / currentScaleX
+                                val nextScaleY = (currentScaleY * appliedFactor).coerceIn(0.03f, 100f)
                                 liveTransform = dragStartTransform.copy(
                                     transformParams = params.copy(scaleX = nextScaleX, scaleY = nextScaleY)
                                 )
@@ -238,7 +255,7 @@ fun TransformHandleOverlay(
                             }
                             DragMode.CROP_L -> {
                                 val localDeltaX = mapToCanvas(change.position, size.toSize(), dragEvaluatedTransform).x - mapToCanvas(change.previousPosition, size.toSize(), dragEvaluatedTransform).x
-                                val cropChange = localDeltaX / baseWidth
+                                val cropChange = localDeltaX / contentWidth
                                 val newCropL = (dragStartTransform.cropParams.cropLeft + cropChange).coerceIn(0f, 1f - dragStartTransform.cropParams.cropRight)
                                 dragStartTransform = dragStartTransform.copy(cropParams = dragStartTransform.cropParams.copy(cropLeft = newCropL))
                                 liveTransform = dragStartTransform
@@ -246,7 +263,7 @@ fun TransformHandleOverlay(
                             }
                             DragMode.CROP_R -> {
                                 val localDeltaX = mapToCanvas(change.position, size.toSize(), dragEvaluatedTransform).x - mapToCanvas(change.previousPosition, size.toSize(), dragEvaluatedTransform).x
-                                val cropChange = -localDeltaX / baseWidth
+                                val cropChange = -localDeltaX / contentWidth
                                 val newCropR = (dragStartTransform.cropParams.cropRight + cropChange).coerceIn(0f, 1f - dragStartTransform.cropParams.cropLeft)
                                 dragStartTransform = dragStartTransform.copy(cropParams = dragStartTransform.cropParams.copy(cropRight = newCropR))
                                 liveTransform = dragStartTransform
@@ -254,7 +271,7 @@ fun TransformHandleOverlay(
                             }
                             DragMode.CROP_T -> {
                                 val localDeltaY = mapToCanvas(change.position, size.toSize(), dragEvaluatedTransform).y - mapToCanvas(change.previousPosition, size.toSize(), dragEvaluatedTransform).y
-                                val cropChange = localDeltaY / baseHeight
+                                val cropChange = localDeltaY / contentHeight
                                 val newCropT = (dragStartTransform.cropParams.cropTop + cropChange).coerceIn(0f, 1f - dragStartTransform.cropParams.cropBottom)
                                 dragStartTransform = dragStartTransform.copy(cropParams = dragStartTransform.cropParams.copy(cropTop = newCropT))
                                 liveTransform = dragStartTransform
@@ -262,7 +279,7 @@ fun TransformHandleOverlay(
                             }
                             DragMode.CROP_B -> {
                                 val localDeltaY = mapToCanvas(change.position, size.toSize(), dragEvaluatedTransform).y - mapToCanvas(change.previousPosition, size.toSize(), dragEvaluatedTransform).y
-                                val cropChange = -localDeltaY / baseHeight
+                                val cropChange = -localDeltaY / contentHeight
                                 val newCropB = (dragStartTransform.cropParams.cropBottom + cropChange).coerceIn(0f, 1f - dragStartTransform.cropParams.cropTop)
                                 dragStartTransform = dragStartTransform.copy(cropParams = dragStartTransform.cropParams.copy(cropBottom = newCropB))
                                 liveTransform = dragStartTransform
@@ -305,11 +322,11 @@ fun TransformHandleOverlay(
             transform(matrix)
         }) {
             when (activeOverlayMode) {
-                "Crop" -> drawCropOverlay(baseWidth * scale, baseHeight * scale, evaluatedTransform.cropParams)
-                "Perspective" -> drawPerspectiveOverlay(baseWidth * scale, baseHeight * scale, evaluatedTransform.perspectiveParams)
+                "Crop" -> drawCropOverlay(contentWidth * scale, contentHeight * scale, evaluatedTransform.cropParams)
+                "Perspective" -> drawPerspectiveOverlay(contentWidth * scale, contentHeight * scale, evaluatedTransform.perspectiveParams)
                 else -> {
-                    val boxWidth = baseWidth * scale
-                    val boxHeight = baseHeight * scale
+                    val boxWidth = contentWidth * scale
+                    val boxHeight = contentHeight * scale
                     drawBoundingBoxOverlay(boxWidth, boxHeight)
                     val handleY = -boxHeight / 2f - 30f * density
                     drawLine(

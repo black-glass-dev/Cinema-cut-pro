@@ -177,6 +177,8 @@ interface PreviewEngine {
     fun setPlaybackSpeed(speed: Float)
     /** Volume is normalized to 0.0–1.0; unsupported engines may retain the no-op default. */
     fun setVolume(volume: Float) = Unit
+    /** Silent overlay players must not request focus from the Main preview player. */
+    fun setAudioFocusEnabled(enabled: Boolean) = Unit
     fun setResolutionFallback(resolutionMode: String)
     fun release()
 

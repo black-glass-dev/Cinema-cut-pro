@@ -203,17 +203,7 @@ fun CineTimelineCanvas(
                             .fillMaxWidth()
                             .height(rulerHeightDp)
                             .background(TimelineDesignTokens.Ruler)
-                            .padding(start = 10.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Text(
-                            text = "TRACKS",
-                            color = Color(0xFF82828A),
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.sp
-                        )
-                    }
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -223,7 +213,6 @@ fun CineTimelineCanvas(
                         uiState.project.tracks.forEachIndexed { index, track ->
                             LayerHeaderView(
                                 track = track,
-                                trackIndex = uiState.project.tracks.take(index + 1).count { it.type == track.type },
                                 onRename = { trackToRename = track; renameText = track.name },
                                 onDelete = { onDeleteTrack(track.id) },
                                 onMoveUp = { onMoveTrack(track.id, index - 1) },

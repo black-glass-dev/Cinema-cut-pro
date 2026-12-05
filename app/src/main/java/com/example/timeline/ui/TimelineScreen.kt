@@ -57,48 +57,6 @@ fun TimelineScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(com.example.ui.theme.CinemaColors.Page)) {
-        TimelineToolbar(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            canUndo = uiState.canUndo,
-            canRedo = uiState.canRedo,
-            onUndo = { viewModel.undo() },
-            onRedo = { viewModel.redo() },
-            onTrimLeft = { viewModel.trimSelectedClipToPlayhead(start = true) },
-            onTrimRight = { viewModel.trimSelectedClipToPlayhead(start = false) },
-            onSplit = { viewModel.splitAtPlayhead() },
-            onSplitAndInsertFreezeFrame = {
-                coroutineScope.launch {
-                    viewModel.pausePlay()
-                    val clipId = uiState.selectedClipId ?: return@launch
-                    val selectedTrack = uiState.project.tracks.firstOrNull { track -> track.clips.any { it.id == clipId } }
-                    val selectedClip = selectedTrack?.clips?.firstOrNull { it.id == clipId }
-                    if (selectedTrack == null || selectedClip == null) return@launch
-                    if (selectedTrack.isLocked || selectedClip.isLocked || selectedClip.isGroupLocked) {
-                        Toast.makeText(context, "Unlock this track or clip before inserting a freeze frame.", Toast.LENGTH_LONG).show()
-                        return@launch
-                    }
-                    val bitmap = timelinePreviewController.extractCurrentFrameBitmap(clipId, playheadFrame)
-                    if (bitmap == null) {
-                        Toast.makeText(context, "Could not read this frame from the source or ready proxy. Check the media and playhead position.", Toast.LENGTH_LONG).show()
-                    } else {
-                        try {
-                            if (!viewModel.splitAndInsertFreezeFrame(bitmap)) {
-                                Toast.makeText(context, "Freeze frame could not be saved. Check the playhead, track lock, and free storage.", Toast.LENGTH_LONG).show()
-                            }
-                        } finally {
-                            bitmap.recycle()
-                        }
-                    }
-                }
-            },
-            onDelete = { viewModel.deleteSelectedClip(ripple = false) },
-            onZoomIn = { viewModel.zoomIn() },
-            onZoomOut = { viewModel.zoomOut() },
-            hasSelection = uiState.selectedClipId != null,
-            canEditAtPlayhead = canEditSelectedAtPlayhead,
-            canInsertFreezeFrame = canEditSelectedAtPlayhead && selectedAssetHasVideo
-        )
-
         Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
             CineTimelineCanvas(
                 uiState = uiState,
@@ -172,6 +130,50 @@ fun TimelineScreen(
                 )
             }
             */
+        }
+
+        if (uiState.selectedClipId != null) {
+            TimelineToolbar(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                canUndo = uiState.canUndo,
+                canRedo = uiState.canRedo,
+                onUndo = { viewModel.undo() },
+                onRedo = { viewModel.redo() },
+                onTrimLeft = { viewModel.trimSelectedClipToPlayhead(start = true) },
+                onTrimRight = { viewModel.trimSelectedClipToPlayhead(start = false) },
+                onSplit = { viewModel.splitAtPlayhead() },
+                onSplitAndInsertFreezeFrame = {
+                    coroutineScope.launch {
+                        viewModel.pausePlay()
+                        val clipId = uiState.selectedClipId ?: return@launch
+                        val selectedTrack = uiState.project.tracks.firstOrNull { track -> track.clips.any { it.id == clipId } }
+                        val selectedClip = selectedTrack?.clips?.firstOrNull { it.id == clipId }
+                        if (selectedTrack == null || selectedClip == null) return@launch
+                        if (selectedTrack.isLocked || selectedClip.isLocked || selectedClip.isGroupLocked) {
+                            Toast.makeText(context, "Unlock this track or clip before inserting a freeze frame.", Toast.LENGTH_LONG).show()
+                            return@launch
+                        }
+                        val bitmap = timelinePreviewController.extractCurrentFrameBitmap(clipId, playheadFrame)
+                        if (bitmap == null) {
+                            Toast.makeText(context, "Could not read this frame from the source or ready proxy. Check the media and playhead position.", Toast.LENGTH_LONG).show()
+                        } else {
+                            try {
+                                if (!viewModel.splitAndInsertFreezeFrame(bitmap)) {
+                                    Toast.makeText(context, "Freeze frame could not be saved. Check the playhead, track lock, and free storage.", Toast.LENGTH_LONG).show()
+                                }
+                            } finally {
+                                bitmap.recycle()
+                            }
+                        }
+                    }
+                },
+                onDelete = { viewModel.deleteSelectedClip(ripple = false) },
+                onZoomIn = { viewModel.zoomIn() },
+                onZoomOut = { viewModel.zoomOut() },
+                hasSelection = true,
+                canEditAtPlayhead = canEditSelectedAtPlayhead,
+                canInsertFreezeFrame = canEditSelectedAtPlayhead && selectedAssetHasVideo
+            )
         }
     }
 }

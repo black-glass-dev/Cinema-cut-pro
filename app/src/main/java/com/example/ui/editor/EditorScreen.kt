@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -48,6 +49,9 @@ fun EditorScreen(
     val isPlaying by timelineViewModel.isPlaying.collectAsState()
     val isSampling by colorAdjustmentViewModel.isEyedropperActive.collectAsState()
     var selectedTab by remember { mutableStateOf("Timeline") }
+    LaunchedEffect(timelineUiState.selectedClipId) {
+        if (timelineUiState.selectedClipId != null) selectedTab = "Timeline"
+    }
     var viewportWeight by rememberSaveable { mutableFloatStateOf(0.4f) }
     var editorHeightPx by remember { mutableFloatStateOf(1f) }
 
@@ -102,10 +106,12 @@ fun EditorScreen(
                 .weight(1f - viewportWeight)
         )
 
-        EditorToolTabs(
-            selectedTab = selectedTab,
-            onTabSelected = { selectedTab = it }
-        )
+        if (timelineUiState.selectedClipId == null) {
+            EditorToolTabs(
+                selectedTab = selectedTab,
+                onTabSelected = { selectedTab = it }
+            )
+        }
     }
 }
 

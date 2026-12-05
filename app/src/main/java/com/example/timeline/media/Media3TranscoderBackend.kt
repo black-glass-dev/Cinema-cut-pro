@@ -47,7 +47,7 @@ class Media3TranscoderBackend(private val context: Context) : TranscoderBackend 
 
         val mediaItem = MediaItem.fromUri(sourceUri)
         
-        val maxSide = 1280
+        val maxSide = settings.maxDimension.coerceIn(240, 3840)
         val width = settings.sourceWidth
         val height = settings.sourceHeight
         val scaleEffects = mutableListOf<androidx.media3.common.Effect>()

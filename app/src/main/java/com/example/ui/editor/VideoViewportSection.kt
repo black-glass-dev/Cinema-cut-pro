@@ -76,11 +76,33 @@ fun VideoViewportSection(
         timelinePreviewController.onProjectChanged(project)
     }
 
-    LaunchedEffect(previewSettings.autoGenerateProxy, project.mediaAssets) {
-        if (previewSettings.autoGenerateProxy) {
-            project.mediaAssets
-                .filter { it.proxyStatus == com.example.timeline.media.ProxyStatus.RECOMMENDED }
-                .forEach { asset -> timelineViewModel.generateRecommendedProxy(asset.assetId) }
+    LaunchedEffect(
+        previewSettings.autoGenerateProxy,
+        previewSettings.previewMode,
+        previewSettings.previewResolution,
+        project.tracks,
+        project.mediaAssets
+    ) {
+        val maxDimension = previewSettings.previewResolution.proxyMaxDimension ?: return@LaunchedEffect
+        if (!previewSettings.autoGenerateProxy ||
+            previewSettings.previewMode == com.example.timeline.engine.preview.PreviewMode.COLOR_ACCURATE
+        ) return@LaunchedEffect
+        val usedVideoAssetIds = project.tracks.asSequence()
+            .filter { it.type == com.example.timeline.core.TrackType.VIDEO && it.isVisible }
+            .flatMap { it.clips.asSequence() }
+            .filter { it.isEnabled }
+            .map { it.mediaId }
+            .toSet()
+        project.mediaAssets.filter { asset ->
+            asset.assetId in usedVideoAssetIds && asset.metadata.hasVideo &&
+                asset.proxyStatus != com.example.timeline.media.ProxyStatus.GENERATING &&
+                asset.proxyStatus != com.example.timeline.media.ProxyStatus.FAILED &&
+                maxOf(asset.metadata.width, asset.metadata.height) > maxDimension &&
+                (asset.proxyStatus != com.example.timeline.media.ProxyStatus.READY ||
+                    maxOf(asset.proxyInfo?.width ?: 0, asset.proxyInfo?.height ?: 0) !=
+                    minOf(maxDimension, maxOf(asset.metadata.width, asset.metadata.height)))
+        }.forEach { asset ->
+            timelineViewModel.generateProxy(asset.assetId, maxDimension)
         }
     }
 
@@ -111,16 +133,18 @@ fun VideoViewportSection(
             proxyPlaybackFailure = asset.proxyPlaybackFailure,
             metrics = media3Metrics
         )
-        val requestKey = "${project.id}:${asset.assetId}"
+        val maxDimension = previewSettings.previewResolution.proxyMaxDimension ?: return@LaunchedEffect
+        val requestKey = "${project.id}:${asset.assetId}:$maxDimension"
         if (shouldGenerate && automaticProxyRequests.add(requestKey)) {
-            timelineViewModel.generateProxy(asset.assetId)
+            timelineViewModel.generateProxy(asset.assetId, maxDimension)
         }
     }
 
-    LaunchedEffect(previewSettings.previewMode) {
-        timelinePreviewController.setPreferProxyPlayback(
-            preferProxy = previewSettings.previewMode != com.example.timeline.engine.preview.PreviewMode.COLOR_ACCURATE
-        )
+    val preferProxyPlayback = previewSettings.previewMode !=
+        com.example.timeline.engine.preview.PreviewMode.COLOR_ACCURATE &&
+        previewSettings.previewResolution != com.example.timeline.engine.preview.PreviewResolution.ORIGINAL
+    LaunchedEffect(previewSettings.previewMode, previewSettings.previewResolution, colorGradingPreviewActive) {
+        timelinePreviewController.setPreferProxyPlayback(preferProxyPlayback && !colorGradingPreviewActive)
     }
 
     LaunchedEffect(isPlaying, project, timelinePreviewController, editorViewModel) {
@@ -346,6 +370,8 @@ fun VideoViewportSection(
                 timelineViewModel = timelineViewModel,
                 showSafeArea = false,
                 showGuideOverlay = false,
+                preferProxyPlayback = preferProxyPlayback && !colorGradingPreviewActive,
+                proxyMaxDimension = previewSettings.previewResolution.proxyMaxDimension,
                 modifier = Modifier.size(canvasWidth, canvasHeight)
             )
         }
@@ -364,7 +390,9 @@ fun VideoViewportSection(
             playerError = playerError,
             engineType = engineType,
             isProxySource = activeSourceIsProxy,
-            onRequestProxy = { timelineViewModel.generateProxy(it) },
+            onRequestProxy = { assetId ->
+                previewSettings.previewResolution.proxyMaxDimension?.let { timelineViewModel.generateProxy(assetId, it) }
+            },
             onRequestRelink = onRelinkRequest,
             onRetryPlayback = {
                 timelinePreviewController.loadProject(project)

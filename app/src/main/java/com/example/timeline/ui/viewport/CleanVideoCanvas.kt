@@ -38,9 +38,12 @@ fun CleanVideoCanvas(
     timelineViewModel: TimelineViewModel,
     showSafeArea: Boolean,
     showGuideOverlay: Boolean,
+    preferProxyPlayback: Boolean = true,
+    proxyMaxDimension: Int? = 1280,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
+    val timelineState by timelineViewModel.uiState.collectAsState()
     val failureFlow = remember(controller.previewEngine) {
         controller.previewEngine.currentPlaybackFailure
             ?: kotlinx.coroutines.flow.MutableStateFlow<com.example.timeline.engine.preview.PreviewPlaybackFailure?>(null)
@@ -194,8 +197,41 @@ fun CleanVideoCanvas(
             project = project,
             playheadFrame = playheadFrame,
             isPlaying = isPlaying,
+            preferProxyPlayback = preferProxyPlayback,
+            proxyMaxDimension = proxyMaxDimension,
             modifier = Modifier.fillMaxSize()
         )
+
+        val selectedClipId = timelineState.selectedClipId
+        val selectedImageOverlay = selectedClipId?.let { id ->
+            project.tracks.asSequence()
+                .filter { !it.isMainLayer }
+                .flatMap { track -> track.clips.asSequence() }
+                .firstOrNull { it.id == id }
+                ?.takeIf { clip ->
+                    clip.timelineStart <= playheadFrame && playheadFrame < clip.timelineEnd &&
+                        project.mediaAssets.firstOrNull { it.assetId == clip.mediaId }?.let { asset ->
+                            asset.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
+                                asset.mimeType.startsWith("image/")
+                        } == true
+                }
+        }
+        if (selectedImageOverlay != null) {
+            TransformHandleOverlay(
+                clip = selectedImageOverlay,
+                currentFrame = playheadFrame,
+                timelineViewModel = timelineViewModel,
+                onUpdateClipTransform = { clip, _, originalProject ->
+                    timelineViewModel.commitClipTransformPreview(clip.id, originalProject)
+                },
+                onLiveTransformUpdate = { transform ->
+                    timelineViewModel.updateClipTransformPreview(selectedImageOverlay.id, transform)
+                },
+                modifier = Modifier.fillMaxSize(),
+                projectWidth = project.settings.resolutionWidth,
+                projectHeight = project.settings.resolutionHeight
+            )
+        }
 
         if (showSafeArea) {
             SafeAreaOverlay()

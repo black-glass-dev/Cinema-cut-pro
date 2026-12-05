@@ -17,8 +17,8 @@ internal object TimelineDesignTokens {
 
     val TrackHeaderWidth = 36.dp
     val RulerHeight = 32.dp
-    val MainTrackHeight = 64.dp
-    val LayerTrackHeight = 40.dp
+    val MainTrackHeight = 72.dp
+    val LayerTrackHeight = 34.dp
     val TrackHeight = MainTrackHeight
-    val TrackGap = 6.dp
+    val TrackGap = 4.dp
 }

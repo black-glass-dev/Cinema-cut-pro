@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.diagnostics.CrashDiagnostics
 import com.example.timeline.engine.preview.TimelinePreviewController
+import com.example.timeline.engine.preview.PreviewResolution
 import com.example.timeline.core.LayerSystemMode
 import com.example.timeline.core.mainLayerTrack
 import com.example.timeline.ui.NewProjectScreen
@@ -123,9 +124,16 @@ fun ChromaProApp() {
     )
     val scopeViewModel: ScopeViewModel = viewModel()
     val editorViewModel: EditorViewModel = viewModel()
+    val previewSettings by editorViewModel.previewSettings.collectAsState()
     val timelinePreviewController = remember(appContext) { TimelinePreviewController(appContext) }
     val playbackPreferences = remember(appContext) {
         appContext.getSharedPreferences("playback_preferences", android.content.Context.MODE_PRIVATE)
+    }
+    LaunchedEffect(editorViewModel, playbackPreferences) {
+        val savedResolution = playbackPreferences.getString("preview_resolution", PreviewResolution.P720.name)
+        val resolution = runCatching { PreviewResolution.valueOf(savedResolution ?: PreviewResolution.P720.name) }
+            .getOrDefault(PreviewResolution.P720)
+        editorViewModel.updatePreviewResolution(resolution)
     }
     var playThroughGaps by remember(playbackPreferences) {
         mutableStateOf(playbackPreferences.getBoolean("play_through_gaps", true))
@@ -370,6 +378,34 @@ fun ChromaProApp() {
                             )
                         }
                         Switch(checked = playThroughGaps, onCheckedChange = { playThroughGaps = it })
+                    }
+                    if (route == AppRoute.EDITOR.name) {
+                        androidx.compose.material3.HorizontalDivider()
+                        Text("Preview resolution", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Lower settings generate smaller proxies for active video layers when auto-proxy is enabled; playback can use originals until generation finishes. " +
+                                "Color Accurate mode and Original resolution use originals. Export always uses original media.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        PreviewResolution.values().forEach { resolution ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    editorViewModel.updatePreviewResolution(resolution)
+                                    playbackPreferences.edit().putString("preview_resolution", resolution.name).apply()
+                                },
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = previewSettings.previewResolution == resolution,
+                                    onClick = {
+                                        editorViewModel.updatePreviewResolution(resolution)
+                                        playbackPreferences.edit().putString("preview_resolution", resolution.name).apply()
+                                    }
+                                )
+                                Text(resolution.displayName, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
                     }
                     if (route == AppRoute.EDITOR.name) {
                         androidx.compose.material3.HorizontalDivider()

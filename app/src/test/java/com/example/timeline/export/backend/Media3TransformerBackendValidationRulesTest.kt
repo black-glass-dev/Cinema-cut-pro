@@ -9,7 +9,7 @@ import org.junit.Test
 
 class Media3TransformerBackendValidationRulesTest {
     @Test
-    fun centeredScaleAndOpacityTransformsAreExportableButUnsupportedGeometryIsRejected() {
+    fun staticScaleOpacityAndInFramePositionAreExportableButUnsupportedGeometryIsRejected() {
         assertTrue(isMedia3CompositorTransformSupported(ClipTransform.defaultTransform()))
         assertTrue(
             isMedia3CompositorTransformSupported(
@@ -22,11 +22,33 @@ class Media3TransformerBackendValidationRulesTest {
                 )
             )
         )
-        assertFalse(
+        assertTrue(
             isMedia3CompositorTransformSupported(
                 ClipTransform.defaultTransform().copy(
                     transformParams = ClipTransform.defaultTransform().transformParams.copy(positionX = 12f)
                 )
+            )
+        )
+        assertFalse(
+            isMedia3CompositorTransformSupported(
+                ClipTransform.defaultTransform().copy(
+                    transformParams = ClipTransform.defaultTransform().transformParams.copy(positionX = 1_000f)
+                )
+            )
+        )
+    }
+
+    @Test
+    fun extremePositiveImageScalesRemainExportable() {
+        val base = ClipTransform.defaultTransform()
+        assertTrue(
+            isMedia3CompositorTransformSupported(
+                base.copy(transformParams = base.transformParams.copy(scaleX = 0.00001f, scaleY = 0.00001f))
+            )
+        )
+        assertTrue(
+            isMedia3CompositorTransformSupported(
+                base.copy(transformParams = base.transformParams.copy(scaleX = 100_000f, scaleY = 100_000f))
             )
         )
     }

@@ -13,7 +13,7 @@ class ImportWorkManager(private val context: Context) {
     private val workManager = WorkManager.getInstance(context)
 
     /** Builds the request separately so its id can be saved with the project before enqueueing. */
-    fun createProxyRequest(asset: MediaAsset): OneTimeWorkRequest {
+    fun createProxyRequest(asset: MediaAsset, maxDimension: Int = 1280): OneTimeWorkRequest {
         val cacheDir = File(context.filesDir, "proxy_cache")
         if (!cacheDir.isDirectory && !cacheDir.mkdirs()) {
             throw IllegalStateException("Proxy output directory could not be created.")
@@ -27,6 +27,7 @@ class ImportWorkManager(private val context: Context) {
             .putString(ProxyGenerationWorker.KEY_OUTPUT_URI, Uri.fromFile(outputFile).toString())
             .putInt(ProxyGenerationWorker.KEY_SOURCE_WIDTH, asset.metadata.width)
             .putInt(ProxyGenerationWorker.KEY_SOURCE_HEIGHT, asset.metadata.height)
+            .putInt(ProxyGenerationWorker.KEY_MAX_DIMENSION, maxDimension.coerceIn(240, 3840))
             .putBoolean(ProxyGenerationWorker.KEY_HAS_AUDIO, asset.metadata.hasAudio)
             .putBoolean(ProxyGenerationWorker.KEY_SOURCE_HDR, asset.metadata.videoStreams.any { it.isHdr })
             .build()

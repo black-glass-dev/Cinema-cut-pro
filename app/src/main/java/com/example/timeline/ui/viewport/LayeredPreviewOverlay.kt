@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
@@ -44,6 +45,8 @@ fun LayeredPreviewOverlay(
     project: TimelineProject,
     playheadFrame: Long,
     isPlaying: Boolean,
+    preferProxyPlayback: Boolean = true,
+    proxyMaxDimension: Int? = 1280,
     modifier: Modifier = Modifier
 ) {
     val driverClipId = TimelineFrameResolver.getMainLayerVideoClipAtFrame(project, playheadFrame)?.id
@@ -61,7 +64,9 @@ fun LayeredPreviewOverlay(
                 if (asset.assetType == MediaAssetType.IMAGE || asset.mimeType.startsWith("image/")) {
                     StillImageLayer(project, clip, asset, playheadFrame)
                 } else {
-                    VideoLayerPlayer(project, clip, asset, playheadFrame, isPlaying)
+                    VideoLayerPlayer(
+                        project, clip, asset, playheadFrame, isPlaying, preferProxyPlayback, proxyMaxDimension
+                    )
                 }
             }
         }
@@ -74,7 +79,9 @@ private fun VideoLayerPlayer(
     clip: TimelineClip,
     asset: MediaAsset,
     playheadFrame: Long,
-    isPlaying: Boolean
+    isPlaying: Boolean,
+    preferProxyPlayback: Boolean,
+    proxyMaxDimension: Int?
 ) {
     val context = LocalContext.current
     val engine: PreviewEngine = remember(context, clip.id, asset.assetId) {
@@ -84,9 +91,19 @@ private fun VideoLayerPlayer(
             else PreviewEngineType.MEDIA3_FALLBACK
         )
     }
-    val source = remember(asset) {
-        PreviewSourceResolver.resolveSource(asset, preferProxy = false)
+    var forceOriginalSource by remember(asset.assetId, proxyMaxDimension) {
+        androidx.compose.runtime.mutableStateOf(false)
     }
+    val source = remember(asset, forceOriginalSource, preferProxyPlayback, proxyMaxDimension) {
+        // Match Main's preview resolution for every overlay. Lower-resolution proxies reduce
+        // concurrent decoder load; export still resolves every clip to its original source.
+        PreviewSourceResolver.resolveSource(
+            asset = asset,
+            preferProxy = preferProxyPlayback && !forceOriginalSource,
+            forceOriginal = forceOriginalSource || !preferProxyPlayback
+        )
+    }
+    val playbackError by engine.currentError.collectAsState()
     val fps = project.settings.getFpsRational()
     val sourceFrame = TimelineFrameResolver.resolveSourceFrame(playheadFrame, clip) ?: clip.sourceIn
     val sourcePositionUs = TimelineFrameResolver.convertFrameToMicroseconds(
@@ -98,6 +115,11 @@ private fun VideoLayerPlayer(
 
     DisposableEffect(engine) {
         onDispose { engine.release() }
+    }
+    LaunchedEffect(asset.assetId, playbackError, source?.isProxy) {
+        if (source?.isProxy == true && playbackError != null) {
+            forceOriginalSource = true
+        }
     }
     LaunchedEffect(engine, source?.uri, source?.mimeType, clip.id) {
         val resolved = source ?: return@LaunchedEffect

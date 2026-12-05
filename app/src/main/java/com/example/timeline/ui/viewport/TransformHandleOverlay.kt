@@ -19,7 +19,7 @@ import com.example.timeline.core.transform.ClipTransform
 import com.example.timeline.ui.TimelineViewModel
 
 enum class DragMode {
-    NONE, POSITION, SCALE_TL, SCALE_TR, SCALE_BL, SCALE_BR, ROTATE, ANCHOR, CROP_L, CROP_R, CROP_T, CROP_B
+    NONE, POSITION, SCALE, SCALE_TL, SCALE_TR, SCALE_BL, SCALE_BR, ROTATE, ANCHOR, CROP_L, CROP_R, CROP_T, CROP_B
 }
 
 @Composable
@@ -27,24 +27,28 @@ fun TransformHandleOverlay(
     clip: TimelineClip?,
     currentFrame: Long,
     timelineViewModel: TimelineViewModel,
-    onUpdateClipTransform: (TimelineClip, ClipTransform) -> Unit,
+    onUpdateClipTransform: (TimelineClip, ClipTransform, TimelineProject) -> Unit,
     onLiveTransformUpdate: (ClipTransform) -> Unit = {},
     modifier: Modifier = Modifier,
-    activeOverlayMode: String = "BoundingBox" // Can be "BoundingBox", "Crop", "Perspective", etc.
+    activeOverlayMode: String = "BoundingBox", // Can be "BoundingBox", "Crop", "Perspective", etc.
+    projectWidth: Int = 1920,
+    projectHeight: Int = 1080
 ) {
     if (clip == null) return
     
     val transform = clip.transform
     val evaluatedTransform = transform.evaluateTransformAtFrame(currentFrame)
     
-    // Default project resolutions
-    val baseWidth = 1920f
-    val baseHeight = 1080f
+    val baseWidth = projectWidth.toFloat().coerceAtLeast(1f)
+    val baseHeight = projectHeight.toFloat().coerceAtLeast(1f)
     
     var dragMode by remember { mutableStateOf(DragMode.NONE) }
     var dragStartTransform by remember { mutableStateOf(clip.transform) }
+    var initialTransform by remember { mutableStateOf(clip.transform) }
+    var liveTransform by remember { mutableStateOf(clip.transform) }
     var dragStartOffset by remember { mutableStateOf(Offset.Zero) }
     var dragStartProject by remember { mutableStateOf(timelineViewModel.uiState.value.project) }
+    var scaleDirection by remember { mutableStateOf(Offset(1f, 1f)) }
 
     fun mapToCanvas(offset: Offset, size: Size, evalTrans: ClipTransform): Offset {
         val scale = minOf(size.width / baseWidth, size.height / baseHeight)
@@ -88,6 +92,8 @@ fun TransformHandleOverlay(
                 detectDragGestures(
                     onDragStart = { offset ->
                         dragStartTransform = clip.transform
+                        initialTransform = clip.transform
+                        liveTransform = clip.transform
                         dragStartProject = timelineViewModel.uiState.value.project
                         val projPos = mapRawViewportToProjectCenter(offset, size.toSize())
                         val localPos = mapToCanvas(offset, size.toSize(), evaluatedTransform)
@@ -105,9 +111,9 @@ fun TransformHandleOverlay(
                             val right = hw - cp.cropRight * baseWidth
                             val top = -hh + cp.cropTop * baseHeight
                             val bottom = hh - cp.cropBottom * baseHeight
-                            
-                            val tX = localPos.x / scale
-                            val tY = localPos.y / scale
+
+                            val tX = localPos.x
+                            val tY = localPos.y
 
                             if (kotlin.math.abs(tX - left) < (40f / scale)) dragMode = DragMode.CROP_L
                             else if (kotlin.math.abs(tX - right) < (40f / scale)) dragMode = DragMode.CROP_R
@@ -115,10 +121,22 @@ fun TransformHandleOverlay(
                             else if (kotlin.math.abs(tY - bottom) < (40f / scale)) dragMode = DragMode.CROP_B
                             else dragMode = DragMode.POSITION
                         } else {
-                            dragMode = if (localPos.x > -hw && localPos.x < hw && localPos.y > -hh && localPos.y < hh) {
-                                DragMode.POSITION
+                            val hitRadius = 64f / scale
+                            val cornerX = when {
+                                kotlin.math.abs(localPos.x + hw) <= hitRadius -> -1f
+                                kotlin.math.abs(localPos.x - hw) <= hitRadius -> 1f
+                                else -> 0f
+                            }
+                            val cornerY = when {
+                                kotlin.math.abs(localPos.y + hh) <= hitRadius -> -1f
+                                kotlin.math.abs(localPos.y - hh) <= hitRadius -> 1f
+                                else -> 0f
+                            }
+                            if (cornerX != 0f && cornerY != 0f) {
+                                scaleDirection = Offset(cornerX, cornerY)
+                                dragMode = DragMode.SCALE
                             } else {
-                                DragMode.POSITION // Default fallback for preview
+                                dragMode = DragMode.POSITION
                             }
                         }
                     },
@@ -134,50 +152,74 @@ fun TransformHandleOverlay(
                             DragMode.POSITION -> {
                                 val newX = dragStartTransform.transformParams.positionX + deltaX
                                 val newY = dragStartTransform.transformParams.positionY + deltaY
-                                onLiveTransformUpdate(
-                                    dragStartTransform.copy(
-                                        transformParams = dragStartTransform.transformParams.copy(
-                                            positionX = newX,
-                                            positionY = newY
-                                        )
+                                liveTransform = dragStartTransform.copy(
+                                    transformParams = dragStartTransform.transformParams.copy(
+                                        positionX = newX,
+                                        positionY = newY
                                     )
                                 )
+                                onLiveTransformUpdate(liveTransform)
+                            }
+                            DragMode.SCALE -> {
+                                val params = dragStartTransform.transformParams
+                                // Exponential scaling gives useful range in a short drag while
+                                // keeping the image's aspect ratio; wide finite bounds avoid GL and
+                                // matrix overflow without imposing a practical layer-size ceiling.
+                                val relativeDrag = (
+                                    deltaX * scaleDirection.x / baseWidth +
+                                        deltaY * scaleDirection.y / baseHeight
+                                    ) * 4f
+                                val scaleFactor = kotlin.math.exp(relativeDrag).coerceIn(0.00001f, 100_000f)
+                                val nextScaleX = (params.scaleX * scaleFactor).coerceIn(0.00001f, 100_000f)
+                                val nextScaleY = (params.scaleY * scaleFactor).coerceIn(0.00001f, 100_000f)
+                                liveTransform = dragStartTransform.copy(
+                                    transformParams = params.copy(scaleX = nextScaleX, scaleY = nextScaleY)
+                                )
+                                onLiveTransformUpdate(liveTransform)
                             }
                             DragMode.CROP_L -> {
-                                val localDeltaX = mapToCanvas(change.position, size.toSize(), evaluatedTransform).x / scale - mapToCanvas(change.previousPosition, size.toSize(), evaluatedTransform).x / scale
+                                val localDeltaX = mapToCanvas(change.position, size.toSize(), evaluatedTransform).x - mapToCanvas(change.previousPosition, size.toSize(), evaluatedTransform).x
                                 val cropChange = localDeltaX / baseWidth
                                 val newCropL = (dragStartTransform.cropParams.cropLeft + cropChange).coerceIn(0f, 1f - dragStartTransform.cropParams.cropRight)
                                 dragStartTransform = dragStartTransform.copy(cropParams = dragStartTransform.cropParams.copy(cropLeft = newCropL))
-                                onLiveTransformUpdate(dragStartTransform)
+                                liveTransform = dragStartTransform
+                                onLiveTransformUpdate(liveTransform)
                             }
                             DragMode.CROP_R -> {
-                                val localDeltaX = mapToCanvas(change.position, size.toSize(), evaluatedTransform).x / scale - mapToCanvas(change.previousPosition, size.toSize(), evaluatedTransform).x / scale
+                                val localDeltaX = mapToCanvas(change.position, size.toSize(), evaluatedTransform).x - mapToCanvas(change.previousPosition, size.toSize(), evaluatedTransform).x
                                 val cropChange = -localDeltaX / baseWidth
                                 val newCropR = (dragStartTransform.cropParams.cropRight + cropChange).coerceIn(0f, 1f - dragStartTransform.cropParams.cropLeft)
                                 dragStartTransform = dragStartTransform.copy(cropParams = dragStartTransform.cropParams.copy(cropRight = newCropR))
-                                onLiveTransformUpdate(dragStartTransform)
+                                liveTransform = dragStartTransform
+                                onLiveTransformUpdate(liveTransform)
                             }
                             DragMode.CROP_T -> {
-                                val localDeltaY = mapToCanvas(change.position, size.toSize(), evaluatedTransform).y / scale - mapToCanvas(change.previousPosition, size.toSize(), evaluatedTransform).y / scale
+                                val localDeltaY = mapToCanvas(change.position, size.toSize(), evaluatedTransform).y - mapToCanvas(change.previousPosition, size.toSize(), evaluatedTransform).y
                                 val cropChange = localDeltaY / baseHeight
                                 val newCropT = (dragStartTransform.cropParams.cropTop + cropChange).coerceIn(0f, 1f - dragStartTransform.cropParams.cropBottom)
                                 dragStartTransform = dragStartTransform.copy(cropParams = dragStartTransform.cropParams.copy(cropTop = newCropT))
-                                onLiveTransformUpdate(dragStartTransform)
+                                liveTransform = dragStartTransform
+                                onLiveTransformUpdate(liveTransform)
                             }
                             DragMode.CROP_B -> {
-                                val localDeltaY = mapToCanvas(change.position, size.toSize(), evaluatedTransform).y / scale - mapToCanvas(change.previousPosition, size.toSize(), evaluatedTransform).y / scale
+                                val localDeltaY = mapToCanvas(change.position, size.toSize(), evaluatedTransform).y - mapToCanvas(change.previousPosition, size.toSize(), evaluatedTransform).y
                                 val cropChange = -localDeltaY / baseHeight
                                 val newCropB = (dragStartTransform.cropParams.cropBottom + cropChange).coerceIn(0f, 1f - dragStartTransform.cropParams.cropTop)
                                 dragStartTransform = dragStartTransform.copy(cropParams = dragStartTransform.cropParams.copy(cropBottom = newCropB))
-                                onLiveTransformUpdate(dragStartTransform)
+                                liveTransform = dragStartTransform
+                                onLiveTransformUpdate(liveTransform)
                             }
                             else -> {}
                         }
                     },
                     onDragEnd = {
                         dragMode = DragMode.NONE
-                        onUpdateClipTransform(clip, dragStartTransform)
-                        onLiveTransformUpdate(dragStartTransform)
+                        onLiveTransformUpdate(liveTransform)
+                        onUpdateClipTransform(clip, liveTransform, dragStartProject)
+                    },
+                    onDragCancel = {
+                        dragMode = DragMode.NONE
+                        onLiveTransformUpdate(initialTransform)
                     }
                 )
             }

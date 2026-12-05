@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.update
 import com.example.timeline.engine.preview.PreviewEngineType
 import com.example.timeline.engine.preview.PreviewQualityMode
 import com.example.timeline.engine.preview.PreviewMode
+import com.example.timeline.engine.preview.PreviewResolution
 
 class EditorViewModel : ViewModel() {
     private val _previewSettings = MutableStateFlow(PreviewEngineSettings())
@@ -38,6 +39,10 @@ class EditorViewModel : ViewModel() {
 
     fun updatePreviewMode(mode: PreviewMode) {
         _previewSettings.update { it.copy(previewMode = mode) }
+    }
+
+    fun updatePreviewResolution(resolution: PreviewResolution) {
+        _previewSettings.update { it.copy(previewResolution = resolution) }
     }
 
     fun toggleDebugOverlay() {

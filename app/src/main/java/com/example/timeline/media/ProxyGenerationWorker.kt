@@ -59,12 +59,14 @@ class ProxyGenerationWorker(
         
         val sourceWidth = inputData.getInt(KEY_SOURCE_WIDTH, 1920)
         val sourceHeight = inputData.getInt(KEY_SOURCE_HEIGHT, 1080)
+        val maxDimension = inputData.getInt(KEY_MAX_DIMENSION, 1280).coerceIn(240, 3840)
         val hasAudio = inputData.getBoolean(KEY_HAS_AUDIO, true)
         val sourceIsHdr = inputData.getBoolean(KEY_SOURCE_HDR, false)
         
         val settings = ProxySettings(
             sourceWidth = sourceWidth,
             sourceHeight = sourceHeight,
+            maxDimension = maxDimension,
             videoMimeType = "video/avc",
             audioMimeType = if (hasAudio) androidx.media3.common.MimeTypes.AUDIO_AAC else null,
             sourceIsHdr = sourceIsHdr,
@@ -166,6 +168,7 @@ class ProxyGenerationWorker(
         const val KEY_OUTPUT_URI = "output_uri"
         const val KEY_SOURCE_WIDTH = "source_width"
         const val KEY_SOURCE_HEIGHT = "source_height"
+        const val KEY_MAX_DIMENSION = "max_dimension"
         const val KEY_HAS_AUDIO = "has_audio"
         const val KEY_SOURCE_HDR = "source_hdr"
         const val KEY_PROGRESS = "progress"

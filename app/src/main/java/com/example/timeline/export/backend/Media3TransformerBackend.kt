@@ -16,6 +16,7 @@ import androidx.media3.common.OverlaySettings
 import androidx.media3.common.VideoCompositorSettings
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.transformer.AudioEncoderSettings
@@ -67,7 +68,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -102,14 +102,21 @@ internal fun shouldIncludeEmbeddedAudio(
     clipHasAudio: List<Boolean>
 ): Boolean = settings.includeAudio && !trackMuted && clipHasAudio.isNotEmpty() && clipHasAudio.all { it }
 
-internal fun isMedia3CompositorTransformSupported(transform: ClipTransform): Boolean {
+internal fun isMedia3CompositorTransformSupported(
+    transform: ClipTransform,
+    frameWidth: Int = 1920,
+    frameHeight: Int = 1080
+): Boolean {
     if (!transform.scaleX.isFinite() || !transform.scaleY.isFinite() ||
         transform.scaleX <= 0f || transform.scaleY <= 0f ||
-        !transform.opacity.isFinite() || transform.opacity !in 0f..1f
+        !transform.opacity.isFinite() || transform.opacity !in 0f..1f ||
+        frameWidth <= 0 || frameHeight <= 0
     ) return false
     val params = transform.transformParams
     return !transform.hasKeyframes() &&
-        params.positionX == 0f && params.positionY == 0f &&
+        params.positionX.isFinite() && params.positionY.isFinite() &&
+        kotlin.math.abs(params.positionX) <= frameWidth / 2f &&
+        kotlin.math.abs(params.positionY) <= frameHeight / 2f &&
         params.rotationDegrees == 0f &&
         !params.flipHorizontal && !params.flipVertical &&
         params.anchorX == 0.5f && params.anchorY == 0.5f &&
@@ -468,6 +475,11 @@ class Media3TransformerBackend internal constructor(
                     }
                     val sourceItem = sourceItemBuilder.build()
                     val videoEffects = buildList<Effect> {
+                        if (!clipPlan.isImage) {
+                            // Normalize faster CFR sources to the selected project output rate by
+                            // dropping frames before composition, instead of rejecting the export.
+                            add(FrameDropEffect.createDefaultFrameDropEffect(job.settings.frameRate.floatValue))
+                        }
                         clipPlan.adjustmentParams?.let { add(createMedia3ClipAdjustmentEffect(it)) }
                         add(
                             Presentation.createForWidthAndHeight(
@@ -538,6 +550,11 @@ class Media3TransformerBackend internal constructor(
                     }
                     val transform = activeClip?.transform ?: ClipTransform.defaultTransform()
                     return StaticOverlaySettings.Builder()
+                        .setBackgroundFrameAnchor(
+                            (transform.positionX * 2f / job.settings.resolutionWidth).coerceIn(-1f, 1f),
+                            (-transform.positionY * 2f / job.settings.resolutionHeight).coerceIn(-1f, 1f)
+                        )
+                        .setOverlayFrameAnchor(0f, 0f)
                         .setScale(transform.scaleX, transform.scaleY)
                         .setAlphaScale(transform.opacity)
                         .build()
@@ -976,8 +993,13 @@ class Media3TransformerBackend internal constructor(
                     errors += "A greater-than-8-bit source has no verified SDR transfer metadata; export is blocked to avoid incorrect color conversion."
                 }
             }
-            if (!isMedia3CompositorTransformSupported(clip.transform)) {
-                errors += "This export path currently supports centered clip scale and opacity only; position, rotation, crop, perspective, blend, and transform keyframes are not supported yet."
+            if (!isMedia3CompositorTransformSupported(
+                    clip.transform,
+                    frameWidth = settings.resolutionWidth,
+                    frameHeight = settings.resolutionHeight
+                )
+            ) {
+                errors += "This export path supports static clip position, scale, and opacity within the frame; rotation, crop, perspective, blend, and transform keyframes are not supported yet."
             }
             if (settings.includeAudio && track.id == primaryVideoTrack?.id && clip.volume != 1f && !track.isMuted) {
                 errors += "Per-clip volume changes are not supported by this export path yet."
@@ -1043,10 +1065,9 @@ class Media3TransformerBackend internal constructor(
                 }
             }
 
-            val expectedSourceFrameRate = asset.metadata.exactFrameRate ?: asset.metadata.estimatedFrameRate
-            if (!isImage && (expectedSourceFrameRate == null || !frameRatesMatch(expectedSourceFrameRate, settings.frameRate))) {
-                errors += "Media3 preserves each source frame rate; set export FPS to match every constant-frame-rate source."
-            }
+            // Video frame rates are normalized to the selected output FPS in each edited item
+            // using Media3's FrameDropEffect; unlike a global all-sources-must-match guard, this
+            // also permits projects containing sources with different native frame rates.
             val sourceUriString = asset.localOriginalUriString?.takeIf { it.isNotBlank() } ?: asset.originalUriString
             if (sourceUriString.isBlank()) errors += "An imported video or still image has no readable source URI."
 
@@ -1235,20 +1256,6 @@ class Media3TransformerBackend internal constructor(
      */
     private fun effectiveAdjustmentParams(clip: TimelineClip): VideoAdjustmentParams =
         GradeEvaluationEngine.evaluateClipGrade(clip, frame = clip.sourceIn.coerceAtLeast(0L))
-
-    private fun frameRatesMatch(sourceRate: FrameRate, exportRate: com.example.timeline.export.model.ExportFrameRate): Boolean {
-        if (sourceRate.numerator <= 0 || sourceRate.denominator <= 0 ||
-            exportRate.numerator <= 0 || exportRate.denominator <= 0
-        ) return false
-        val sourceScaled = BigInteger.valueOf(sourceRate.numerator.toLong())
-            .multiply(BigInteger.valueOf(exportRate.denominator.toLong()))
-        val exportScaled = BigInteger.valueOf(exportRate.numerator.toLong())
-            .multiply(BigInteger.valueOf(sourceRate.denominator.toLong()))
-        val denominator = BigInteger.valueOf(sourceRate.denominator.toLong())
-            .multiply(BigInteger.valueOf(exportRate.denominator.toLong()))
-        // Accept at most 0.01 fps difference, compared exactly as rational values.
-        return sourceScaled.subtract(exportScaled).abs().multiply(BigInteger.valueOf(100L)) <= denominator
-    }
 
     private fun framesToUs(frames: Long, frameRate: Rational): Long {
         require(frames >= 0L && frameRate.numerator > 0 && frameRate.denominator > 0)

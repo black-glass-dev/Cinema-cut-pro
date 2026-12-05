@@ -513,27 +513,10 @@ class TimelineViewModel(context: Context) : ViewModel() {
         }
     }
 
-    private fun proxyDimensions(sourceWidth: Int, sourceHeight: Int): Pair<Int, Int> {
-        if (sourceWidth <= 0 || sourceHeight <= 0) return sourceWidth to sourceHeight
-        val maxSide = 1280
-        if (sourceWidth <= maxSide && sourceHeight <= maxSide) return sourceWidth to sourceHeight
-
-        return if (sourceWidth >= sourceHeight) {
-            val scaledHeight = (sourceHeight.toFloat() / sourceWidth * maxSide).toInt().let { height ->
-                if (height % 2 == 0) height else height - 1
-            }.coerceAtLeast(2)
-            maxSide to scaledHeight
-        } else {
-            val scaledWidth = (sourceWidth.toFloat() / sourceHeight * maxSide).toInt().let { width ->
-                if (width % 2 == 0) width else width - 1
-            }.coerceAtLeast(2)
-            scaledWidth to maxSide
-        }
-    }
-
-    fun generateProxyForAsset(asset: MediaAsset) {
+    fun generateProxyForAsset(asset: MediaAsset, maxDimension: Int = 1280) {
+        val boundedMaxDimension = maxDimension.coerceIn(240, 3840)
         val request = try {
-            importWorkManager.createProxyRequest(asset)
+            importWorkManager.createProxyRequest(asset, boundedMaxDimension)
         } catch (error: Exception) {
             markProxyGenerationFailed(asset.assetId, null, error.message ?: "Could not prepare proxy generation.")
             return
@@ -562,10 +545,10 @@ class TimelineViewModel(context: Context) : ViewModel() {
             )
             return
         }
-        observeProxyJob(asset, workId)
+        observeProxyJob(asset, workId, boundedMaxDimension)
     }
 
-    private fun observeProxyJob(asset: MediaAsset, workId: UUID) {
+    private fun observeProxyJob(asset: MediaAsset, workId: UUID, maxDimension: Int = 1280) {
         proxyObservationJobs.remove(asset.assetId)?.cancel()
         activeProxyJobs[asset.assetId] = workId
         _proxyProgress.value = _proxyProgress.value.toMutableMap().apply {
@@ -620,7 +603,11 @@ class TimelineViewModel(context: Context) : ViewModel() {
                                     proxyPlaybackFailure = null,
                                     errorMessage = "Proxy worker reported success, but its output file is missing or empty."
                                 ) else {
-                                    val (proxyWidth, proxyHeight) = proxyDimensions(current.metadata.width, current.metadata.height)
+                                    val (proxyWidth, proxyHeight) = com.example.timeline.media.proxyDimensionsFor(
+                                        current.metadata.width,
+                                        current.metadata.height,
+                                        workInfo.inputData.getInt(ProxyGenerationWorker.KEY_MAX_DIMENSION, maxDimension)
+                                    )
                                     current.copy(
                                         proxyStatus = ProxyStatus.READY,
                                         proxyWorkId = null,
@@ -783,19 +770,26 @@ class TimelineViewModel(context: Context) : ViewModel() {
         }
     }
 
-    /** Auto-proxy requests are one-shot so cancelling a recommendation does not restart it. */
-    fun generateRecommendedProxy(assetId: String) {
+    /** Auto-proxy requests are one-shot per asset and requested proxy resolution. */
+    fun generateRecommendedProxy(assetId: String, maxDimension: Int = 1280) {
         val projectId = _uiState.value.project.id
-        if (automaticProxyRequests.add("$projectId:$assetId")) generateProxy(assetId)
+        val target = maxDimension.coerceIn(240, 3840)
+        if (automaticProxyRequests.add("$projectId:$assetId:$target")) generateProxy(assetId, target)
     }
 
-    fun generateProxy(assetId: String) {
-        val asset = _uiState.value.project.mediaAssets.find { it.assetId == assetId } ?: return
-        if (asset.proxyStatus == ProxyStatus.GENERATING ||
-            (asset.proxyStatus == ProxyStatus.READY && asset.proxyPlaybackFailure == null)
-        ) return
-        val pFinal = _uiState.value.project.copy(
-            mediaAssets = _uiState.value.project.mediaAssets.map {
+    fun generateProxy(assetId: String, maxDimension: Int = 1280) {
+        val project = _uiState.value.project
+        val asset = project.mediaAssets.find { it.assetId == assetId } ?: return
+        if (asset.proxyStatus == ProxyStatus.GENERATING) return
+        val targetMax = maxDimension.coerceIn(240, 3840)
+        val expectedLongEdge = minOf(targetMax, maxOf(asset.metadata.width, asset.metadata.height))
+        val currentLongEdge = asset.proxyInfo?.let { maxOf(it.width, it.height) }
+        val proxyAtRequestedResolution = asset.proxyStatus == ProxyStatus.READY &&
+            asset.proxyPlaybackFailure.isNullOrBlank() && currentLongEdge == expectedLongEdge
+        if (proxyAtRequestedResolution) return
+
+        val pFinal = project.copy(
+            mediaAssets = project.mediaAssets.map {
                 if (it.assetId == assetId) it.copy(
                     proxyStatus = ProxyStatus.GENERATING,
                     proxyWorkId = null,
@@ -804,7 +798,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
             }
         )
         updateState(pFinal)
-        generateProxyForAsset(asset)
+        generateProxyForAsset(asset, targetMax)
     }
 
     fun cancelProxy(assetId: String) {
@@ -1008,9 +1002,31 @@ class TimelineViewModel(context: Context) : ViewModel() {
                 })
             }
         )
+        if (newProject == state.project) return
         val cmd = SnapshotCommand("Transform Clip", state.project, newProject, listOf(clipId))
         historyManager.pushCommand(cmd)
         updateState(newProject)
+    }
+
+    /** Updates a drag preview without adding one undo entry for every pointer event. */
+    fun updateClipTransformPreview(clipId: String, transform: com.example.timeline.core.transform.ClipTransform) {
+        val project = _uiState.value.project
+        val updated = project.copy(
+            tracks = project.tracks.map { track ->
+                track.copy(clips = track.clips.map { clip ->
+                    if (clip.id == clipId) clip.copy(transform = transform) else clip
+                })
+            }
+        )
+        if (updated != project) updateStateWithoutHistory(updated)
+    }
+
+    /** Commits the entire pointer gesture as a single undoable project change. */
+    fun commitClipTransformPreview(clipId: String, projectBefore: com.example.timeline.core.TimelineProject) {
+        val projectAfter = _uiState.value.project
+        if (projectAfter == projectBefore) return
+        historyManager.pushCommand(SnapshotCommand("Transform Clip", projectBefore, projectAfter, listOf(clipId)))
+        updateState(projectAfter)
     }
 
     fun updateClipAdjustments(clipId: String, adjustments: com.example.model.adjustments.AdjustmentStack) {

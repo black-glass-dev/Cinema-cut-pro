@@ -225,6 +225,28 @@ class Media3TransformerBackendExportValidationTest {
     }
 
     @Test
+    fun mixedConstantFrameRatesCanBeNormalizedToTheSelectedExportRate() {
+        val first = asset("source-30fps")
+        val secondBase = asset("source-24fps")
+        val second = secondBase.copy(
+            metadata = secondBase.metadata.copy(
+                videoStreams = secondBase.metadata.videoStreams.map { it.copy(frameRate = FrameRate(24, 1)) },
+                estimatedFrameRate = FrameRate(24, 1),
+                exactFrameRate = FrameRate(24, 1)
+            )
+        )
+        val project = project(
+            listOf(first, second),
+            listOf(clip("clip-30fps", first.assetId, 0L), clip("clip-24fps", second.assetId, 100L))
+        )
+        val backend = Media3TransformerBackend(applicationContext, CodecProbe())
+
+        val result = backend.validate(settings(), project)
+
+        assertTrue(result.unsupportedFeatures.joinToString("\n"), result.isValid)
+    }
+
+    @Test
     fun twoImportedMp4ClipsOnOneSequentialTrackPassExportValidation() {
         val first = asset("first")
         val second = asset("second")
@@ -318,6 +340,32 @@ class Media3TransformerBackendExportValidationTest {
             clips = listOf(clip("overlay-clip", overlay.assetId, 50L))
         )
         val layeredProject = baseProject.copy(tracks = baseProject.tracks + overlayTrack)
+        val backend = Media3TransformerBackend(applicationContext, CodecProbe())
+
+        val result = backend.validate(settings(includeAudio = false), layeredProject)
+
+        assertTrue(result.unsupportedFeatures.joinToString("\n"), result.isValid)
+    }
+
+    @Test
+    fun exportValidationHasNoSmallFixedLimitOnVisibleVideoLayers() {
+        val base = asset("base")
+        val overlays = (0 until 32).map { index ->
+            val source = asset("layer-$index")
+            val trackId = "overlay-$index"
+            source to TimelineTrack(
+                id = trackId,
+                name = "Layer ${index + 1}",
+                type = TrackType.VIDEO,
+                layerZOrder = index + 1,
+                clips = listOf(clip("overlay-clip-$index", source.assetId, 0L).copy(trackId = trackId))
+            )
+        }
+        val baseProject = project(
+            listOf(base) + overlays.map { it.first },
+            listOf(clip("base-clip", base.assetId, 0L))
+        )
+        val layeredProject = baseProject.copy(tracks = baseProject.tracks + overlays.map { it.second })
         val backend = Media3TransformerBackend(applicationContext, CodecProbe())
 
         val result = backend.validate(settings(includeAudio = false), layeredProject)

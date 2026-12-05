@@ -82,7 +82,8 @@ fun ProfessionalColorGradingScreen(
     }
 
     LaunchedEffect(activeClip.id) {
-        if (uiState.selectedClipId == null) timelineViewModel.selectClip(activeClip.id)
+        // Color grading can target the clip under the playhead without selecting it. Selecting it
+        // here hides the unselected-clip tab bar and forces EditorScreen back to Timeline.
         if (playheadFrame < activeClip.timelineStart || playheadFrame >= activeClip.timelineEnd) {
             timelineViewModel.setPlayheadFrame(activeClip.timelineStart)
             editorViewModel.updatePlayheadFrame(activeClip.timelineStart)

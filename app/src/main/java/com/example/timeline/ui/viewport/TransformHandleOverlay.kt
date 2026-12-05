@@ -129,9 +129,18 @@ fun TransformHandleOverlay(
                         
                         dragStartOffset = projPos
                         
-                        val scale = minOf(size.width / baseWidth, size.height / baseHeight)
+                        val scale = viewportScale(size.toSize())
                         val hw = contentWidth / 2f
                         val hh = contentHeight / 2f
+                        fun screenDistance(first: Offset, second: Offset): Float {
+                            val params = startEvaluatedTransform.transformParams
+                            // Rotation and flips preserve length; apply the clip scale and the
+                            // canvas fit scale to express hit slop in physical screen pixels.
+                            return LayerTransformGestureMath.screenDistanceForHitTest(
+                                first.x - second.x, first.y - second.y,
+                                params.scaleX, params.scaleY, scale
+                            )
+                        }
 
                         // Simple Hit Test for Crop
                         if (activeOverlayMode == "Crop") {
@@ -144,21 +153,20 @@ fun TransformHandleOverlay(
                             val tX = localPos.x
                             val tY = localPos.y
 
-                            if (kotlin.math.abs(tX - left) < (40f / scale)) dragMode = DragMode.CROP_L
-                            else if (kotlin.math.abs(tX - right) < (40f / scale)) dragMode = DragMode.CROP_R
-                            else if (kotlin.math.abs(tY - top) < (40f / scale)) dragMode = DragMode.CROP_T
-                            else if (kotlin.math.abs(tY - bottom) < (40f / scale)) dragMode = DragMode.CROP_B
+                            if (screenDistance(localPos, Offset(left, tY)) < 40f * density) dragMode = DragMode.CROP_L
+                            else if (screenDistance(localPos, Offset(right, tY)) < 40f * density) dragMode = DragMode.CROP_R
+                            else if (screenDistance(localPos, Offset(tX, top)) < 40f * density) dragMode = DragMode.CROP_T
+                            else if (screenDistance(localPos, Offset(tX, bottom)) < 40f * density) dragMode = DragMode.CROP_B
                             else dragMode = DragMode.POSITION
                         } else {
                             // Use a screen-sized hit target around visible handles. The previous
                             // hit test transformed the pointer in project pixels but compared it
                             // against dimensions from the wrong coordinate space, so corner drags
                             // often became moves and could never enlarge a layer.
-                            val hitRadius = 36f * density / scale
-                            val rotateHandleY = -hh - 30f * density / scale
-                            if (kotlin.math.abs(localPos.x) <= hitRadius &&
-                                kotlin.math.abs(localPos.y - rotateHandleY) <= hitRadius
-                            ) {
+                            val hitRadiusPx = 36f * density
+                            val transformScaleY = kotlin.math.abs(startEvaluatedTransform.scaleY).coerceAtLeast(0.00001f)
+                            val rotateHandleY = -hh - 30f * density / (scale * transformScaleY)
+                            if (screenDistance(localPos, Offset(0f, rotateHandleY)) <= hitRadiusPx) {
                                 val anchorX = (startEvaluatedTransform.anchorPointX - 0.5f) * baseWidth
                                 val anchorY = (startEvaluatedTransform.anchorPointY - 0.5f) * baseHeight
                                 val pointer = mapRawViewportToProjectCenter(offset, size.toSize())
@@ -173,9 +181,9 @@ fun TransformHandleOverlay(
                                     Offset(-hw, hh), Offset(hw, hh)
                                 )
                                 val nearestCorner = corners.minByOrNull { corner ->
-                                    (localPos - corner).getDistance()
+                                    screenDistance(localPos, corner)
                                 }
-                                if (nearestCorner != null && (localPos - nearestCorner).getDistance() <= hitRadius) {
+                                if (nearestCorner != null && screenDistance(localPos, nearestCorner) <= hitRadiusPx) {
                                     // Pick the nearest handle, even when a small layer's generous
                                     // touch targets overlap. Starting from the image's true corners
                                     // avoids treating an image-edge drag as a move.

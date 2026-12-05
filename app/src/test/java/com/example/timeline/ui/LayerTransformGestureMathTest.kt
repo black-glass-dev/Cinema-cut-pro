@@ -22,6 +22,20 @@ class LayerTransformGestureMathTest {
     }
 
     @Test
+    fun handleHitTargetsTrackTheVisibleScaleOfSmallAndLargeLayers() {
+        assertEquals(
+            20f,
+            LayerTransformGestureMath.screenDistanceForHitTest(1_000f, 0f, 0.1f, 0.1f, 0.2f),
+            0.001f
+        )
+        assertEquals(
+            200f,
+            LayerTransformGestureMath.screenDistanceForHitTest(1_000f, 0f, 1f, 1f, 0.2f),
+            0.001f
+        )
+    }
+
+    @Test
     fun cornerResizeRespondsSmoothlyInBothDirectionsAndPreservesAUsableMinimum() {
         val startX = 500f
         val startY = 300f

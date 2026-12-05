@@ -22,6 +22,18 @@ internal object LayerTransformGestureMath {
         return if (ratio >= frameRatio) width to (width / ratio) else (height * ratio) to height
     }
 
+    /** Converts an inverse-transformed source-space delta into on-screen hit-test pixels. */
+    fun screenDistanceForHitTest(
+        deltaX: Float,
+        deltaY: Float,
+        scaleX: Float,
+        scaleY: Float,
+        viewportScale: Float
+    ): Float = kotlin.math.hypot(
+        (deltaX * scaleX).toDouble(),
+        (deltaY * scaleY).toDouble()
+    ).toFloat() * viewportScale.coerceAtLeast(0.0001f)
+
     /**
      * Returns an intuitive proportional resize factor from a corner drag. Project coordinates
      * have already been inverse-transformed, so positive outward movement grows the content.

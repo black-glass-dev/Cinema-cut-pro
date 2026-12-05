@@ -2,6 +2,7 @@ package com.example.timeline.ui
 
 import android.content.Context
 import androidx.lifecycle.ViewModel
+import com.example.diagnostics.CrashDiagnostics
 import androidx.lifecycle.viewModelScope
 import com.example.timeline.core.*
 import com.example.timeline.core.transform.ClipTransform
@@ -46,7 +47,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
     private val mediaAnalyzer: MediaAnalyzer = AndroidMediaAnalyzer(context)
     private val importWorkManager = ImportWorkManager(context)
     private val workManager = WorkManager.getInstance(context)
-        
+
     private val storage = ProjectStorage(File(context.filesDir, "timeline_projects"))
     private val versionManager = ProjectVersionManager(storage)
     private val _recentProjects = MutableStateFlow<List<Pair<TimelineProject, ProjectMetadata>>>(emptyList())
@@ -62,7 +63,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
         scope = viewModelScope,
         versionManager = versionManager,
         storage = storage,
-        getMetadata = { p -> 
+        getMetadata = { p ->
             ProjectMetadata(
                 id = p.id,
                 name = p.name,
@@ -116,7 +117,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
     fun getActiveVideoClipAndAsset(): Pair<TimelineClip, MediaAsset>? {
         val state = _uiState.value
         val playhead = _playheadFrame.value
-        
+
         // Find topmost video track with a clip at playhead
         for (track in state.project.tracks.filter { it.type == TrackType.VIDEO }.reversed()) {
             val clip = track.clips.find { it.timelineStart <= playhead && it.timelineEnd > playhead }
@@ -313,7 +314,14 @@ class TimelineViewModel(context: Context) : ViewModel() {
         onImportFailed: (String) -> Unit = {}
     ): Job = viewModelScope.launch {
         mediaImportMutex.withLock {
+            var importStage = "starting"
+            fun recordStage(stage: String) {
+                importStage = stage
+                CrashDiagnostics.updateImportStage(contextRef, stage)
+            }
+            CrashDiagnostics.beginImport(contextRef, importStage)
             try {
+                recordStage("opening media source")
                 val projectId = _uiState.value.project.id
                 val (hasPermission, createdAsset) = withContext(Dispatchers.IO) {
                     val permission = com.example.timeline.media.ImportPermissionManager
@@ -362,6 +370,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
                     currentProject.copy(mediaAssets = currentProject.mediaAssets + initialAsset),
                     markDirty = false
                 )
+                importStage = "copying media"
                 val localPath = copyMediaToLocalStore(
                     uri = uri,
                     assetId = initialAsset.assetId,
@@ -392,6 +401,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
                 )
 
                 val uriToAnalyze = localPath?.let { Uri.parse(it) } ?: uri
+                importStage = "analyzing media"
                 val finalAsset = mediaAnalyzer.analyze(initialAsset, uriToAnalyze)
                 val stateBeforeFinalize = _uiState.value.project
                 if (stateBeforeFinalize.id != projectId) {
@@ -412,20 +422,34 @@ class TimelineViewModel(context: Context) : ViewModel() {
                     finalAsset.mediaErrorStatus == MediaErrorStatus.NONE &&
                     finalAsset.mediaAvailabilityStatus != com.example.timeline.media.MediaAvailabilityStatus.MISSING_NEEDS_RELINK
                 ) {
+                    importStage = "inserting clip into timeline"
                     if (!addClipFromMediaWithMode(finalAsset, placementMode)) {
                         onImportFailed("Media was imported but could not be added to the timeline. Check the project frame rate and media duration, then retry.")
                     }
                 } else {
                     onImportFailed("Media was added to the project bin but could not be analyzed for timeline placement. Try a supported video format.")
                 }
-                if (finalAsset.proxyStatus == ProxyStatus.REQUIRED) generateProxy(finalAsset.assetId)
+                if (finalAsset.proxyStatus == ProxyStatus.REQUIRED) {
+                    recordStage("starting required playback proxy")
+                    generateProxy(finalAsset.assetId)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (com.example.BuildConfig.DEBUG) {
-                    android.util.Log.e("MediaImport", "Import failed (${error.javaClass.simpleName})", error)
-                }
+                android.util.Log.e(
+                    "MediaImport",
+                    "Import failed during $importStage (${error.javaClass.simpleName})",
+                    error
+                )
+                CrashDiagnostics.recordFailure(
+                    context = contextRef,
+                    title = "Media import failed",
+                    stage = importStage,
+                    error = error
+                )
                 onImportFailed("Could not import this media. Check that the file is accessible and storage is available, then try again.")
+            } finally {
+                CrashDiagnostics.finishImport(contextRef)
             }
         }
     }
@@ -477,7 +501,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
             }
         }
     }
-    
+
     private fun proxyDimensions(sourceWidth: Int, sourceHeight: Int): Pair<Int, Int> {
         if (sourceWidth <= 0 || sourceHeight <= 0) return sourceWidth to sourceHeight
         val maxSide = 1280
@@ -685,10 +709,10 @@ class TimelineViewModel(context: Context) : ViewModel() {
             _proxyProgress.value = _proxyProgress.value - assetId
         }
     }
-    
+
     fun retryMediaAsset(assetId: String) {
         val asset = _uiState.value.project.mediaAssets.find { it.assetId == assetId } ?: return
-        
+
         var isMissing = true
         var targetUriToAnalyze: Uri? = null
         if (asset.localOriginalUriString != null) {
@@ -698,7 +722,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
                 targetUriToAnalyze = Uri.parse(asset.localOriginalUriString)
             }
         }
-        
+
         if (isMissing) {
             val uri = Uri.parse(asset.originalUriString)
             if (uri.scheme == "file") {
@@ -717,18 +741,18 @@ class TimelineViewModel(context: Context) : ViewModel() {
                  } catch (e: Exception) {}
             }
         }
-        
+
         if (isMissing) {
             val pFinal = _uiState.value.project.copy(
-                mediaAssets = _uiState.value.project.mediaAssets.map { 
+                mediaAssets = _uiState.value.project.mediaAssets.map {
                     if (it.assetId == assetId) it.copy(mediaAvailabilityStatus = com.example.timeline.media.MediaAvailabilityStatus.MISSING_NEEDS_RELINK, errorMessage = "Media file is missing or unreadable.")
-                    else it 
+                    else it
                 }
             )
             updateState(pFinal)
             return
         }
-        
+
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val pFinal = _uiState.value.project.copy(
                 mediaAssets = _uiState.value.project.mediaAssets.map {
@@ -736,18 +760,18 @@ class TimelineViewModel(context: Context) : ViewModel() {
                 }
             )
             updateState(pFinal, markDirty = false)
-            
+
             val finalAsset = mediaAnalyzer.analyze(asset, targetUriToAnalyze!!)
             val stateNow = _uiState.value
             updateState(stateNow.project.copy(mediaAssets = stateNow.project.mediaAssets.map { if (it.assetId == assetId) finalAsset else it }))
-            
+
             if (finalAsset.proxyStatus == ProxyStatus.REQUIRED || finalAsset.proxyStatus == ProxyStatus.RECOMMENDED) {
                 // generateProxyForAsset(finalAsset)
                 // Optional to auto-gen here. Let's just track status.
             }
         }
     }
-    
+
     /** Auto-proxy requests are one-shot so cancelling a recommendation does not restart it. */
     fun generateRecommendedProxy(assetId: String) {
         val projectId = _uiState.value.project.id
@@ -771,13 +795,13 @@ class TimelineViewModel(context: Context) : ViewModel() {
         updateState(pFinal)
         generateProxyForAsset(asset)
     }
-    
+
     fun cancelProxy(assetId: String) {
         activeProxyJobs[assetId]?.let { workId ->
             workManager.cancelWorkById(workId)
         }
     }
-    
+
     fun addClipFromMedia(mediaAsset: MediaAsset) {
         addClipFromMediaWithMode(mediaAsset, "active")
     }
@@ -797,6 +821,12 @@ class TimelineViewModel(context: Context) : ViewModel() {
             .firstOrNull { it.id == state.selectedClipId }
         val mainVideoTrack = state.project.mainLayerTrack()
         val requestedMainLayer = mode == "main" && !isAudioOnly
+        if (requestedMainLayer && mainVideoTrack != null &&
+            (mainVideoTrack.isLocked || !mainVideoTrack.isVisible)
+        ) {
+            android.util.Log.w("MediaImport", "Main Layer import rejected: target track is locked or hidden")
+            return false
+        }
         val insertionMode = if (mode == "main") "active" else mode
         val selectedTrackId = when {
             requestedMainLayer -> mainVideoTrack?.id
@@ -811,6 +841,10 @@ class TimelineViewModel(context: Context) : ViewModel() {
             mode = insertionMode,
             selectedTrackId = selectedTrackId
         ) ?: return false
+        if (requestedMainLayer && mainVideoTrack != null && plan.clip.trackId != mainVideoTrack.id) {
+            android.util.Log.e("MediaImport", "Main Layer planner selected a different target track")
+            return false
+        }
 
         // Position a newly-created empty track for explicit above/below insertion modes.
         var baseProject = plan.baseProject
@@ -844,6 +878,11 @@ class TimelineViewModel(context: Context) : ViewModel() {
         }
 
         val baseChanged = !TimelineCoreV2Adapter.hasSameNativeState(state.project, baseProject)
+        android.util.Log.i(
+            "MediaImport",
+            "Committing timeline insert: mode=${if (requestedMainLayer) "main" else mode}, " +
+                "tracks=${baseProject.tracks.size}, clips=${baseProject.tracks.sumOf { it.clips.size }}"
+        )
         val outcome = commitNativeTimelineEdits(
             projectForEdit = baseProject,
             commands = listOf(plan.command),
@@ -851,6 +890,14 @@ class TimelineViewModel(context: Context) : ViewModel() {
             affectedClipIds = listOf(plan.clip.id),
             clearHistoryForBaseChange = baseChanged
         )
+        when (outcome) {
+            is CoreV2EditOutcome.Applied -> android.util.Log.i("MediaImport", "Timeline insert committed")
+            is CoreV2EditOutcome.Rejected -> android.util.Log.e(
+                "MediaImport",
+                "Timeline insert rejected: ${outcome.errorCode}"
+            )
+            null -> android.util.Log.e("MediaImport", "Timeline insert returned no outcome")
+        }
         if (outcome is CoreV2EditOutcome.Applied && outcome.project != baseProject) {
             _playheadFrame.value = if (requestedMainLayer) plan.clip.timelineEnd else requestedPlayhead
             _uiState.update {
@@ -926,7 +973,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
             is CoreV2EditOutcome.Rejected -> outcome
         }
     }
-    
+
     /** Publishes a sampled position to non-viewport panels while the player itself stays frame-accurate. */
     fun setPlaybackPlayheadFrame(frame: Long) {
         val nowMs = android.os.SystemClock.elapsedRealtime()
@@ -940,7 +987,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
         lastPlaybackUiPlayheadPublishMs = -1L
         _playheadFrame.value = frame
     }
-    
+
     fun updateClipTransform(clipId: String, transform: com.example.timeline.core.transform.ClipTransform) {
         val state = _uiState.value
         val newProject = state.project.copy(
@@ -954,7 +1001,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
         historyManager.pushCommand(cmd)
         updateState(newProject)
     }
-    
+
     fun updateClipAdjustments(clipId: String, adjustments: com.example.model.adjustments.AdjustmentStack) {
         val state = _uiState.value
         val newProject = state.project.copy(
@@ -971,20 +1018,20 @@ class TimelineViewModel(context: Context) : ViewModel() {
 
 
     fun selectClip(clipId: String?) {
-        _uiState.update { 
+        _uiState.update {
             it.copy(
                 selectedClipId = clipId,
                 selectedClipIds = clipId?.let { setOf(it) } ?: emptySet()
-            ) 
+            )
         }
     }
 
     fun updateSelection(clipIds: Set<String>) {
-        _uiState.update { 
+        _uiState.update {
             it.copy(
                 selectedClipId = clipIds.firstOrNull(),
                 selectedClipIds = clipIds
-            ) 
+            )
         }
     }
 
@@ -1121,7 +1168,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
     fun relinkMedia(assetId: String, uri: android.net.Uri) {
         val state = _uiState.value
         val asset = state.project.mediaAssets.find { it.assetId == assetId } ?: return
-        
+
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val copied = copyMediaToLocalStore(
                 uri,
@@ -1145,10 +1192,10 @@ class TimelineViewModel(context: Context) : ViewModel() {
     fun deleteSelectedClip(ripple: Boolean = false, linkedSelectionEnabled: Boolean = false) {
         val state = _uiState.value
         val clipId = state.selectedClipId ?: return
-        
+
         val controller = LinkedSelectionController()
         val clipsToDelete = if (linkedSelectionEnabled) controller.getLinkedClips(clipId, state.project, true) else setOf(clipId)
-        
+
         if (clipsToDelete.isEmpty()) return
         if (ripple && clipsToDelete.any { id -> findClipAndTrack(state.project, id)?.first?.isLayerPinned == true }) return
         val ids = clipsToDelete.sorted()
@@ -1168,7 +1215,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
             selectClip(null)
         }
     }
-    
+
     fun addMarkerAtFrame(frame: Long, name: String? = null) {
         if (frame < 0L) return
         val state = _uiState.value
@@ -1614,7 +1661,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
             ),
             mediaAssets = emptyList()
         )
-        _uiState.update { 
+        _uiState.update {
             it.copy(
                 project = newProject,
                 showProjectSetup = false

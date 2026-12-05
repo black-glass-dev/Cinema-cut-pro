@@ -12,6 +12,7 @@ import androidx.media3.common.VideoFrameProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import com.example.diagnostics.CrashDiagnostics
 import com.example.model.adjustments.VideoAdjustmentParams
 import com.example.model.adjustments.engine.VideoEffectGraph
 import kotlinx.coroutines.CoroutineScope
@@ -40,10 +41,10 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         canUseProxy = true,
         currentFailureReason = null
     )
-    
+
     private val _currentState = MutableStateFlow(PreviewState.IDLE)
     override val currentState: StateFlow<PreviewState> = _currentState.asStateFlow()
-    
+
     private val _currentError = MutableStateFlow<String?>(null)
     override val currentError: StateFlow<String?> = _currentError.asStateFlow()
 
@@ -154,7 +155,11 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
 
             override fun onPlayerError(error: PlaybackException) {
                 val failure = toPlaybackFailure(error)
-                if (failure.isVideoEffectFailure && retryWithoutVideoEffects(failure)) return
+                if (failure.isVideoEffectFailure) {
+                    effectFailureFallbackSource = currentUri
+                    videoEffectsActive = false
+                    cancelPausedGradeRefresh()
+                }
                 _currentPlaybackFailure.value = failure
                 _currentError.value = failure.toUserMessage()
                 _state.update { it.copy(error = failure.toUserMessage(), isReady = false, isPlaying = false) }
@@ -234,48 +239,50 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             exoPlayer.setVideoEffects(effectGraph.getEffects())
             videoEffectsActive = true
         } catch (error: Exception) {
-            effectFailureFallbackSource = uriString
-            videoEffectsActive = false
-            runCatching { exoPlayer.setVideoEffects(emptyList()) }
-            val failure = PreviewPlaybackFailure(
-                engineType = engineType,
-                uriScheme = runCatching { Uri.parse(uriString).scheme }.getOrNull(),
-                uriAuthority = runCatching { Uri.parse(uriString).authority }.getOrNull(),
+            // Do not attempt setVideoEffects(emptyList()) here: Media3 still creates its effects
+            // graph for an empty list, so that is not a safe way to recover a failed graph.
+            reportVideoEffectFailure(
+                uriString = uriString,
                 mimeType = mimeType,
-                errorCode = null,
-                message = "GPU color grading could not initialize; continuing without the effect",
-                causeType = error.javaClass.simpleName,
-                causeMessage = sanitizeSourceDetail(error.message, Uri.parse(uriString)),
-                category = PreviewPlaybackFailureCategory.PLAYBACK
+                error = error,
+                summary = "GPU color grading could not initialize"
             )
-            _currentPlaybackFailure.value = failure
-            _currentError.value = failure.toUserMessage()
-            _state.update { it.copy(error = failure.toUserMessage()) }
         }
     }
 
-    /** Retry an effect-pipeline playback error with the original decoded frames. */
-    private fun retryWithoutVideoEffects(failure: PreviewPlaybackFailure): Boolean {
-        val uriString = currentUri ?: return false
-        if (effectFailureFallbackSource == uriString) return false
+    private fun reportVideoEffectFailure(
+        uriString: String,
+        mimeType: String?,
+        error: Exception,
+        summary: String
+    ) {
         effectFailureFallbackSource = uriString
-        return try {
-            exoPlayer.setVideoEffects(emptyList())
-            videoEffectsActive = false
-            _currentPlaybackFailure.value = failure
-            _currentError.value = failure.toUserMessage()
-            _state.update { it.copy(error = failure.toUserMessage(), isReady = false, isPlaying = false) }
-            _currentState.value = PreviewState.LOADING
-            stopTimeTracker()
-            exoPlayer.seekTo(exoPlayer.currentPosition.coerceAtLeast(0L))
-            exoPlayer.prepare()
-            true
-        } catch (error: Exception) {
-            if (com.example.BuildConfig.DEBUG) {
-                android.util.Log.w("Media3PreviewPlayer", "Could not retry without video effects", error)
-            }
-            false
-        }
+        videoEffectsActive = false
+        cancelPausedGradeRefresh()
+        val sourceUri = runCatching { Uri.parse(uriString) }.getOrNull()
+        val failure = PreviewPlaybackFailure(
+            engineType = engineType,
+            uriScheme = sourceUri?.scheme,
+            uriAuthority = sourceUri?.authority,
+            mimeType = mimeType,
+            errorCode = null,
+            message = summary,
+            causeType = error.javaClass.simpleName,
+            causeMessage = sanitizeSourceDetail(error.message, sourceUri),
+            category = PreviewPlaybackFailureCategory.PLAYBACK
+        )
+        _currentPlaybackFailure.value = failure
+        _currentError.value = failure.toUserMessage()
+        _state.update { it.copy(error = failure.toUserMessage(), isReady = false, isPlaying = false) }
+        _currentState.value = PreviewState.ERROR
+        stopTimeTracker()
+        CrashDiagnostics.recordFailure(
+            context = appContext,
+            title = "Media3 preview effect failure",
+            stage = "paused-frame redraw / video-effect graph",
+            error = error
+        )
+        android.util.Log.e("Media3PreviewPlayer", "$summary; requesting alternate preview engine", error)
     }
 
     private fun sanitizeSourceDetail(detail: String?, sourceUri: Uri?): String? {
@@ -386,8 +393,16 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
                     pausedGradeRefreshPending = false
                     lastPausedGradeRefreshMs = android.os.SystemClock.elapsedRealtime()
                 } catch (error: Exception) {
-                    if (com.example.BuildConfig.DEBUG) {
-                        android.util.Log.w("Media3PreviewPlayer", "Paused-frame grade redraw failed", error)
+                    val uri = currentUri
+                    if (uri != null) {
+                        reportVideoEffectFailure(
+                            uriString = uri,
+                            mimeType = currentMimeType,
+                            error = error,
+                            summary = "GPU color grading frame redraw failed"
+                        )
+                    } else if (com.example.BuildConfig.DEBUG) {
+                        android.util.Log.w("Media3PreviewPlayer", "Paused-frame grade redraw failed without an active source", error)
                     }
                 }
             }
@@ -399,7 +414,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             redraw()
         }
     }
-    
+
     override fun setSurface(surface: Surface?) {
         if (!released.get()) exoPlayer.setVideoSurface(surface)
     }
@@ -449,7 +464,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         if (com.example.BuildConfig.DEBUG) {
             android.util.Log.d("PLAYER_MEDIA3", "Loading ${normalizedMimeType ?: "unknown media"} at $safePositionMs ms; proxy=$useProxy")
         }
-        
+
         if (currentUri != uriString) effectFailureFallbackSource = null
         val sameSource = currentUri == uriString && currentMimeType == normalizedMimeType
         if (sameSource && exoPlayer.playerError == null) {
@@ -554,7 +569,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     fun togglePlayPause() {
         if (exoPlayer.isPlaying) pause() else play()
     }
-    
+
     override fun seekTo(timeUs: Long) {
         if (released.get()) return
         cancelPausedGradeRefresh()

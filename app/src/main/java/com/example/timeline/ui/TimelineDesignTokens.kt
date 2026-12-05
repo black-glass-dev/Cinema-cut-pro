@@ -15,7 +15,7 @@ internal object TimelineDesignTokens {
     val ToolbarButton = Color(0xFF1A1A1E)
     val Accent = Color(0xFFFF3B30)
 
-    val TrackHeaderWidth = 72.dp
+    val TrackHeaderWidth = 48.dp
     val RulerHeight = 32.dp
     val TrackHeight = 64.dp
     val TrackGap = 8.dp

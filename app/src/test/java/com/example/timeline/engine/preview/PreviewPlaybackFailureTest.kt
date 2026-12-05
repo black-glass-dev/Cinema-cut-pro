@@ -37,6 +37,45 @@ class PreviewPlaybackFailureTest {
     }
 
     @Test
+    fun replayableCacheFailureFallsBackOutOfMedia3ExactlyOnceWhenEnabled() {
+        val failure = PreviewPlaybackFailure(
+            engineType = PreviewEngineType.MEDIA3_FALLBACK,
+            uriScheme = "file",
+            uriAuthority = null,
+            mimeType = "video/mp4",
+            errorCode = 1000,
+            message = "Unexpected runtime error",
+            causeType = "UnsupportedOperationException",
+            causeMessage = "Replaying when enableReplayableCache is set to false"
+        )
+
+        assertTrue(
+            shouldFallbackFromMedia3EffectFailure(
+                PreviewEngineType.MEDIA3_FALLBACK,
+                failure,
+                autoFallbackEnabled = true,
+                fallbackAlreadyAttempted = false
+            )
+        )
+        assertTrue(
+            !shouldFallbackFromMedia3EffectFailure(
+                PreviewEngineType.MEDIA3_FALLBACK,
+                failure,
+                autoFallbackEnabled = true,
+                fallbackAlreadyAttempted = true
+            )
+        )
+        assertTrue(
+            !shouldFallbackFromMedia3EffectFailure(
+                PreviewEngineType.MEDIA3_FALLBACK,
+                failure,
+                autoFallbackEnabled = false,
+                fallbackAlreadyAttempted = false
+            )
+        )
+    }
+
+    @Test
     fun decoderFailuresAreNotClassifiedAsVideoEffectFailures() {
         val failure = PreviewPlaybackFailure(
             engineType = PreviewEngineType.MEDIA3_FALLBACK,
@@ -50,6 +89,14 @@ class PreviewPlaybackFailureTest {
         )
 
         assertTrue(!failure.isVideoEffectFailure)
+        assertTrue(
+            !shouldFallbackFromMedia3EffectFailure(
+                PreviewEngineType.MEDIA3_FALLBACK,
+                failure,
+                autoFallbackEnabled = true,
+                fallbackAlreadyAttempted = false
+            )
+        )
     }
 
     @Test

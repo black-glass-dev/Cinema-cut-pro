@@ -21,13 +21,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Photo
-import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,11 +58,6 @@ fun TimelineToolbar(
     hasSelection: Boolean,
     canEditAtPlayhead: Boolean,
     canInsertFreezeFrame: Boolean,
-    onAddMarker: () -> Unit,
-    snapEnabled: Boolean,
-    onToggleSnap: () -> Unit,
-    onNudgeLeft: () -> Unit,
-    onNudgeRight: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -80,39 +72,6 @@ fun TimelineToolbar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            TimelineActionButton(
-                icon = Icons.Default.Place,
-                label = "Marker",
-                enabled = true,
-                onClick = onAddMarker
-            )
-            IconToggleButton(
-                checked = snapEnabled,
-                onCheckedChange = { onToggleSnap() },
-                modifier = Modifier.size(40.dp)
-            ) {
-                Icon(
-                    Icons.Default.PushPin,
-                    contentDescription = if (snapEnabled) "Snapping on" else "Snapping off",
-                    tint = if (snapEnabled) MaterialTheme.colorScheme.primary else Color.White
-                )
-            }
-            IconButton(
-                onClick = onNudgeLeft,
-                enabled = hasSelection,
-                modifier = Modifier.size(40.dp),
-                colors = toolbarIconColors()
-            ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Move clip one frame left") }
-            IconButton(
-                onClick = onNudgeRight,
-                enabled = hasSelection,
-                modifier = Modifier.size(40.dp),
-                colors = toolbarIconColors()
-            ) { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Move clip one frame right") }
-            VerticalDivider(
-                modifier = Modifier.height(26.dp).padding(horizontal = 2.dp),
-                color = TimelineDesignTokens.Divider
-            )
             IconButton(
                 onClick = onUndo,
                 enabled = canUndo,

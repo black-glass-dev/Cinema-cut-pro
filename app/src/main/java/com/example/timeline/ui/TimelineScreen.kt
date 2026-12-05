@@ -96,16 +96,7 @@ fun TimelineScreen(
             onZoomOut = { viewModel.zoomOut() },
             hasSelection = uiState.selectedClipId != null,
             canEditAtPlayhead = canEditSelectedAtPlayhead,
-            canInsertFreezeFrame = canEditSelectedAtPlayhead && selectedAssetHasVideo,
-            onAddMarker = { viewModel.addMarkerAtPlayhead() },
-            snapEnabled = uiState.snapSettings.isSnappingEnabled,
-            onToggleSnap = {
-                viewModel.updateSnapSettings(uiState.snapSettings.copy(
-                    isSnappingEnabled = !uiState.snapSettings.isSnappingEnabled
-                ))
-            },
-            onNudgeLeft = { viewModel.nudgeSelectedClip(-1) },
-            onNudgeRight = { viewModel.nudgeSelectedClip(1) }
+            canInsertFreezeFrame = canEditSelectedAtPlayhead && selectedAssetHasVideo
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
@@ -115,10 +106,10 @@ fun TimelineScreen(
                 isPlaying = isPlaying,
                 modifier = Modifier.fillMaxSize(),
                 onClipSelected = { viewModel.selectClip(it) },
-                onPlayheadMoved = { 
+                onPlayheadMoved = {
                     viewModel.pausePlay()
                     viewModel.setPlayheadFrame(it)
-                    editorViewModel.updatePlayheadFrame(it) 
+                    editorViewModel.updatePlayheadFrame(it)
                 },
                 onNativeEditCommit = { commands, label -> viewModel.commitTimelineEdit(commands, label) },
                 onZoomChange = { viewModel.setZoom(it) },
@@ -136,7 +127,7 @@ fun TimelineScreen(
                                 )
                             } else frame
                             if (targetFrame == null) {
-                                Toast.makeText(context, "Could not calculate the clip's drop position. Try turning Snap off.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, "Could not calculate the clip's drop position. Try moving it again.", Toast.LENGTH_LONG).show()
                             } else {
                                 // Keep the finger's requested frame; the move planner resolves
                                 // collisions by shifting unlocked clips in the same track.
@@ -172,7 +163,7 @@ fun TimelineScreen(
                 val tracksCount = uiState.project.tracks.size
                 val clipsCount = uiState.project.tracks.sumOf { it.clips.size }
                 val mediaCount = uiState.project.mediaAssets.size
-                
+
                 val playheadFrame by editorViewModel.playheadFrame.collectAsState()
                 Text(
                     text = "DEBUG | Tracks: $tracksCount | Clips: $clipsCount | Media: $mediaCount | Playhead: $playheadFrame",

@@ -67,7 +67,7 @@ fun CineTimelineCanvas(
     val latestMaxHorizontalScroll = rememberUpdatedState(maxHorizontalScroll)
     val latestMaxVerticalScroll = rememberUpdatedState(maxVerticalScroll)
     var isDragging by remember { mutableStateOf(false) }
-    
+
     var contextMenuVisible by remember { mutableStateOf(false) }
     var contextMenuClipId by remember { mutableStateOf<String?>(null) }
     var contextMenuOffset by remember { mutableStateOf(IntOffset.Zero) }
@@ -78,7 +78,7 @@ fun CineTimelineCanvas(
     var dragPreviewCommands by remember { mutableStateOf<List<CoreV2EditCommand>?>(null) }
     var trackToRename by remember { mutableStateOf<com.example.timeline.core.TimelineTrack?>(null) }
     var renameText by remember { mutableStateOf("") }
-    
+
     val pixelsPerFrame = uiState.pixelsPerFrame
     val trackHeightDp = TimelineDesignTokens.TrackHeight
     val trackPaddingDp = TimelineDesignTokens.TrackGap
@@ -131,7 +131,7 @@ fun CineTimelineCanvas(
         scrollX = (scrollX - panChange.x).coerceIn(0f, latestMaxHorizontalScroll.value)
         scrollY = (scrollY - panChange.y).coerceIn(0f, latestMaxVerticalScroll.value)
     }
-    
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -174,7 +174,7 @@ fun CineTimelineCanvas(
             val boundedScrollY = scrollY.coerceIn(0f, maxScrollY)
             if (scrollY != boundedScrollY) scrollY = boundedScrollY
         }
-        
+
         val isFollowing by FollowPlayheadController.isFollowing.collectAsState()
         FollowPlayheadScrollEffect(
             playheadFrameFlow = playheadFrameFlow,
@@ -188,7 +188,7 @@ fun CineTimelineCanvas(
             transformableState = transformableState,
             onScrollTo = { scrollX = it }
         )
-        
+
         Row(modifier = Modifier.fillMaxSize()) {
             // Track Headers
             if (uiState.project.tracks.isNotEmpty()) {
@@ -223,7 +223,7 @@ fun CineTimelineCanvas(
                         uiState.project.tracks.forEachIndexed { index, track ->
                             LayerHeaderView(
                                 track = track,
-                                trackIndex = index,
+                                trackIndex = uiState.project.tracks.take(index + 1).count { it.type == track.type },
                                 onRename = { trackToRename = track; renameText = track.name },
                                 onDelete = { onDeleteTrack(track.id) },
                                 onMoveUp = { onMoveTrack(track.id, index - 1) },
@@ -240,7 +240,7 @@ fun CineTimelineCanvas(
                     }
                 }
             }
-            
+
             // Timeline Content
             Box(
                 modifier = Modifier
@@ -421,7 +421,7 @@ fun CineTimelineCanvas(
                             Spacer(modifier = Modifier.height(trackPaddingDp))
                         }
                     }
-                    
+
                     // Layout Clips
                     Layout(
                         content = {
@@ -458,7 +458,7 @@ fun CineTimelineCanvas(
                     ) { measurables, constraints ->
                         val layoutStartedAt = System.nanoTime()
                         val placeables = measurables.map { it.measure(constraints) }
-                        
+
                         layout(constraints.maxWidth, constraints.maxHeight) {
                             visibleTimelineClips.forEachIndexed { index, visible ->
                                 if (index < placeables.size) {
@@ -480,7 +480,7 @@ fun CineTimelineCanvas(
                     rulerHeightPx = rulerHeightPx,
                     modifier = Modifier.fillMaxSize()
                 )
-                
+
                 Box(modifier = Modifier.offset { contextMenuOffset }) {
                     TimelineContextMenu(
                         expanded = contextMenuVisible,
@@ -500,12 +500,12 @@ fun CineTimelineCanvas(
                         }
                     )
                 }
-                
+
                 // Fixed top overlay for Ruler
                 Box(modifier = Modifier.fillMaxWidth().height(rulerHeightDp)) {
                     TimelineRulerView(scrollX, timelineViewportWidth.toInt(), pixelsPerFrame, uiState.project.settings.getFpsRational())
                 }
-                
+
                 // The playhead indicator observes only its own flow; clip layouts stay stable.
                 TimelinePlayheadIndicator(
                     playheadFrameFlow = playheadFrameFlow,
@@ -518,7 +518,7 @@ fun CineTimelineCanvas(
             }
         }
     }
-    
+
     trackToRename?.let { track ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { trackToRename = null },

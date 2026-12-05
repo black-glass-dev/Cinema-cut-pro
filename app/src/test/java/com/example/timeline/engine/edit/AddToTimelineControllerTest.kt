@@ -345,6 +345,41 @@ class AddToTimelineControllerTest {
     }
 
     @Test
+    fun easyWorkflowMainLayerImportTargetsMainAndAppendsAtItsEnd() {
+        val existing = TimelineClip(
+            id = "existing-main-clip",
+            trackId = "main",
+            mediaId = "existing-main-media",
+            name = "existing.mp4",
+            sourceIn = 0L,
+            sourceOut = 120L,
+            timelineStart = 0L
+        )
+        val mainTrack = TimelineTrack(
+            id = "main",
+            name = "Main Layer",
+            type = TrackType.VIDEO,
+            isMainLayer = true,
+            clips = listOf(existing)
+        )
+        val insertion = requireNotNull(
+            AddToTimelineController.createClipInsertionPlan(
+                project = project(listOf(mainTrack)),
+                mediaAsset = videoAsset(),
+                playheadFrame = existing.timelineEnd,
+                mode = "active",
+                selectedTrackId = mainTrack.id
+            )
+        )
+
+        assertEquals(mainTrack.id, insertion.clip.trackId)
+        assertEquals(existing.timelineEnd, insertion.clip.timelineStart)
+        assertEquals(CoreV2EditKind.INSERT, insertion.command.kind)
+        assertEquals(mainTrack.id, insertion.command.targetTrackId)
+        assertEquals(1, insertion.baseProject.tracks.single().clips.size)
+    }
+
+    @Test
     fun layerModeKeepsMainLayerEmptyAndCreatesAnIndependentVideoRow() {
         val mainTrack = TimelineTrack(
             id = "main",

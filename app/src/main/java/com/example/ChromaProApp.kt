@@ -12,10 +12,14 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
@@ -44,6 +48,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.diagnostics.CrashDiagnostics
 import com.example.timeline.engine.preview.TimelinePreviewController
 import com.example.timeline.core.LayerSystemMode
 import com.example.timeline.core.mainLayerTrack
@@ -62,9 +67,38 @@ import com.example.ui.theme.CinemaColors
 
 private enum class AppRoute { HOME, CREATE_PROJECT, EDITOR }
 
+private fun workflowDisplayName(mode: LayerSystemMode): String = when (mode) {
+    LayerSystemMode.KINEMASTER -> "Easy Workflow"
+    LayerSystemMode.NODE_VIDEO -> "Pro Workflow"
+}
+
+@Composable
+private fun WorkflowLabel(mode: LayerSystemMode) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+    ) {
+        Text(workflowDisplayName(mode))
+        if (mode == LayerSystemMode.NODE_VIDEO) {
+            Text(
+                "Still in Development",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.tertiaryContainer)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+
 @Composable
 fun ChromaProApp() {
     val appContext = LocalContext.current.applicationContext
+    CrashDiagnostics.initialize(appContext)
+    var diagnosticReport by remember(appContext) { mutableStateOf(CrashDiagnostics.getReport(appContext)) }
+    var showDiagnosticsDialog by remember(appContext) { mutableStateOf(CrashDiagnostics.hasReport(appContext)) }
     val timelineViewModel: TimelineViewModel = viewModel(
         factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -182,8 +216,9 @@ fun ChromaProApp() {
         route = AppRoute.HOME.name
     }
 
-    BackHandler(enabled = showExportDialog || showSettingsDialog || showImportChoiceDialog || route != AppRoute.HOME.name) {
+    BackHandler(enabled = showExportDialog || showSettingsDialog || showImportChoiceDialog || showDiagnosticsDialog || route != AppRoute.HOME.name) {
         when {
+            showDiagnosticsDialog -> showDiagnosticsDialog = false
             showExportDialog -> showExportDialog = false
             showSettingsDialog -> showSettingsDialog = false
             showImportChoiceDialog -> { showImportChoiceDialog = false; pendingImportUris = emptyList() }
@@ -336,6 +371,30 @@ fun ChromaProApp() {
                         }
                         Switch(checked = playThroughGaps, onCheckedChange = { playThroughGaps = it })
                     }
+                    if (route == AppRoute.EDITOR.name) {
+                        androidx.compose.material3.HorizontalDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Snap timeline edits", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Align clips to nearby clip edges and the playhead while editing.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            Switch(
+                                checked = timelineUiState.snapSettings.isSnappingEnabled,
+                                onCheckedChange = { enabled ->
+                                    timelineViewModel.updateSnapSettings(
+                                        timelineUiState.snapSettings.copy(isSnappingEnabled = enabled)
+                                    )
+                                }
+                            )
+                        }
+                    }
                     androidx.compose.material3.HorizontalDivider()
                     Text("Default Layer System", style = MaterialTheme.typography.titleSmall)
                     LayerSystemMode.values().forEach { mode ->
@@ -345,7 +404,7 @@ fun ChromaProApp() {
                         ) {
                             RadioButton(selected = defaultLayerSystem == mode, onClick = { defaultLayerSystem = mode })
                             Column {
-                                Text(if (mode == LayerSystemMode.KINEMASTER) "KineMaster mode" else "Node Video mode")
+                                WorkflowLabel(mode)
                                 Text(
                                     if (mode == LayerSystemMode.KINEMASTER) "Choose Main Layer or Layer after importing."
                                     else "Every selected item becomes a new Layer row, no choice dialog.",
@@ -364,9 +423,10 @@ fun ChromaProApp() {
                         projectChoices.forEach { mode ->
                             val selected = projectMode == mode
                             val label = when (mode) {
-                                null -> "Use app default (${if (defaultLayerSystem == LayerSystemMode.KINEMASTER) "KineMaster" else "Node Video"})"
-                                LayerSystemMode.KINEMASTER -> "KineMaster mode"
-                                LayerSystemMode.NODE_VIDEO -> "Node Video mode"
+                                null -> "Use app default (${workflowDisplayName(defaultLayerSystem)})" +
+                                    if (defaultLayerSystem == LayerSystemMode.NODE_VIDEO) " · Still in Development" else ""
+                                LayerSystemMode.KINEMASTER -> workflowDisplayName(LayerSystemMode.KINEMASTER)
+                                LayerSystemMode.NODE_VIDEO -> workflowDisplayName(LayerSystemMode.NODE_VIDEO)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth().clickable {
@@ -377,7 +437,11 @@ fun ChromaProApp() {
                                 RadioButton(selected = selected, onClick = {
                                     timelineViewModel.updateProjectLayerPreferences(mode, durationDraft)
                                 })
-                                Text(label, style = MaterialTheme.typography.bodyMedium)
+                                if (mode == LayerSystemMode.NODE_VIDEO) {
+                                    WorkflowLabel(mode)
+                                } else {
+                                    Text(label, style = MaterialTheme.typography.bodyMedium)
+                                }
                             }
                         }
                         Text("Default still-image layer length: ${String.format(java.util.Locale.US, "%.1f", durationDraft)}s")
@@ -392,6 +456,18 @@ fun ChromaProApp() {
                             }) { Text("Move selected clip to Main Layer") }
                         }
                     }
+                    androidx.compose.material3.HorizontalDivider()
+                    Text("Diagnostics", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "If the app closes or import/preview fails, open this report and copy it here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(onClick = {
+                        diagnosticReport = CrashDiagnostics.getReport(appContext)
+                        showSettingsDialog = false
+                        showDiagnosticsDialog = true
+                    }) { Text("View / copy crash diagnostics") }
                 }
             },
             confirmButton = {
@@ -404,6 +480,38 @@ fun ChromaProApp() {
                     }
                     showSettingsDialog = false
                 }) { Text("Done") }
+            }
+        )
+    }
+    if (showDiagnosticsDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiagnosticsDialog = false },
+            title = { Text("Crash and import diagnostics") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())
+                ) {
+                    Text(diagnosticReport, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clipboard = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                        as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(
+                        android.content.ClipData.newPlainText("Cinema Cut Pro diagnostics", diagnosticReport)
+                    )
+                    android.widget.Toast.makeText(appContext, "Diagnostics copied to clipboard", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text("Copy report") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        CrashDiagnostics.clearReport(appContext)
+                        diagnosticReport = CrashDiagnostics.getReport(appContext)
+                    }) { Text("Clear") }
+                    TextButton(onClick = { showDiagnosticsDialog = false }) { Text("Close") }
+                }
             }
         )
     }

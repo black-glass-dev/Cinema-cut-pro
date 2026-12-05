@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import com.example.timeline.ui.TimelineUiState
 import com.example.timeline.engine.preview.TimelinePreviewController
 import com.example.timeline.engine.preview.shouldFallbackToFfmpegForUnsupportedSource
+import com.example.timeline.engine.preview.shouldFallbackFromMedia3EffectFailure
 import com.example.timeline.engine.preview.shouldGenerateAdaptiveProxy
 import com.example.timeline.ui.TimelineViewModel
 import com.example.ui.editor.viewport.*
@@ -40,7 +41,7 @@ fun VideoViewportSection(
 ) {
     val project = timelineUiState.project
     val settings = project.settings
-    
+
     val engineType by timelinePreviewController.engineTypeFlow.collectAsState()
     val previewSettings by editorViewModel.previewSettings.collectAsState()
     val currentClip by timelinePreviewController.activeClip.collectAsState()
@@ -66,6 +67,7 @@ fun VideoViewportSection(
     val media3Metrics by media3MetricsFlow.collectAsState()
     val automaticProxyRequests = remember(project.id) { mutableSetOf<String>() }
     val attemptedFfmpegFallbackAssets = remember(project.id) { mutableSetOf<String>() }
+    val attemptedVideoEffectFallbackAssets = remember(project.id) { mutableSetOf<String>() }
     val attemptedProxyNoFrameFallbacks = remember(project.id) { mutableSetOf<String>() }
     val attemptedDecoderNoFrameFallbacks = remember(project.id) { mutableSetOf<String>() }
     val latestIsPlaying by rememberUpdatedState(isPlaying)
@@ -189,6 +191,23 @@ fun VideoViewportSection(
             assetId in attemptedFfmpegFallbackAssets || assetId in attemptedDecoderNoFrameFallbacks
         } == true
         when {
+            shouldFallbackFromMedia3EffectFailure(
+                engineType = engineType,
+                failure = playbackFailure,
+                autoFallbackEnabled = previewSettings.autoFallbackOnFailure,
+                fallbackAlreadyAttempted = asset != null && asset.assetId in attemptedVideoEffectFallbackAssets
+            ) && asset != null && attemptedVideoEffectFallbackAssets.add(asset.assetId) -> {
+                // An empty setVideoEffects list still installs Media3's graph on affected
+                // releases, so replay-cache failures must leave that player instance entirely.
+                // LibVLC can preserve video playback even though live GPU grading is unavailable.
+                attemptedDecoderNoFrameFallbacks += asset.assetId
+                if (com.example.BuildConfig.DEBUG) {
+                    android.util.Log.w("VideoViewportSection", "Media3 video-effect pipeline failed; switching to LibVLC")
+                }
+                timelinePreviewController.setEngineType(com.example.timeline.engine.preview.PreviewEngineType.VLC_NATIVE)
+                editorViewModel.updateSelectedEngine(com.example.timeline.engine.preview.PreviewEngineType.VLC_NATIVE)
+                if (isPlaying) timelinePreviewController.play()
+            }
             shouldTryFfmpeg && asset != null -> {
                 attemptedFfmpegFallbackAssets += asset.assetId
                 timelinePreviewController.setEngineType(com.example.timeline.engine.preview.PreviewEngineType.FFMPEG_NATIVE)

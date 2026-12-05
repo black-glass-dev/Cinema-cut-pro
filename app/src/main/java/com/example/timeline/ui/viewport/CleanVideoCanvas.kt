@@ -100,10 +100,12 @@ fun CleanVideoCanvas(
                         currentAsset.previewStatus == PreviewStatus.DIRECT_FAILED_RUNTIME ||
                         (playerError != null && !isVideoEffectFailure)
                     )
-                
+
                 val isDirectFailed = currentAsset.previewStatus == PreviewStatus.DIRECT_FAILED_RUNTIME || (hasProxy && currentAsset.previewStatus == PreviewStatus.NOT_TESTED)
                 val stillFrameUri = currentAsset.localOriginalUriString?.takeIf(String::isNotBlank)
                     ?: currentAsset.originalUriString
+                val fallbackStillFrameUri = currentAsset.proxyInfo?.uriString
+                    ?.takeIf { currentAsset.proxyStatus == ProxyStatus.READY && it != stillFrameUri }
                 val stillFrameTimeUs = TimelineFrameResolver.resolveSourceFrame(playheadFrame, currentClip)
                     ?.let { sourceFrame ->
                         val fps = project.settings.getFpsRational()
@@ -129,6 +131,7 @@ fun CleanVideoCanvas(
                     if (stillFrameTimeUs != null) {
                         StillFrameFallback(
                             uriString = stillFrameUri,
+                            fallbackUriString = fallbackStillFrameUri,
                             timeUs = stillFrameTimeUs,
                             project = project,
                             projectFrame = playheadFrame,
@@ -155,6 +158,7 @@ fun CleanVideoCanvas(
                 if (!needsStillFrame && showPosterUntilVideoFrame && stillFrameTimeUs != null) {
                     StillFrameFallback(
                         uriString = stillFrameUri,
+                        fallbackUriString = fallbackStillFrameUri,
                         timeUs = stillFrameTimeUs,
                         project = project,
                         projectFrame = playheadFrame,
@@ -176,7 +180,7 @@ fun CleanVideoCanvas(
                     }
                 }
 
-                
+
                 MotionPathRenderer(
                     clip = currentClip,
                     modifier = Modifier.fillMaxSize()

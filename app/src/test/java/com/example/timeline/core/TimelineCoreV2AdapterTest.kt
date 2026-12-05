@@ -1,6 +1,9 @@
 package com.example.timeline.core
 
 import com.example.timeline.engine.native.v2.NativeTimelineCoreV2
+import com.example.timeline.media.MediaAsset
+import com.example.timeline.media.MediaAssetType
+import com.example.timeline.media.MediaMetadata
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -103,6 +106,82 @@ class TimelineCoreV2AdapterTest {
         assertEquals(9L, lockPayload[1])
         assertEquals(1L, lockPayload[6])
         assertEquals(0L, unlockPayload[6])
+    }
+
+    @Test
+    fun mainLayerInsertPacksTheInsertedClipAndExactMainTrackId() {
+        val mainTrack = TimelineTrack(
+            id = "main",
+            name = "Main Layer",
+            type = TrackType.VIDEO,
+            isMainLayer = true
+        )
+        val project = TimelineProject(
+            id = "easy-import-project",
+            settings = ProjectSettings(projectId = "easy-import-project", projectName = "Easy import"),
+            tracks = listOf(mainTrack),
+            mediaAssets = listOf(
+                MediaAsset(
+                    assetId = "imported-media",
+                    projectId = "easy-import-project",
+                    displayName = "sample.mp4",
+                    originalUriString = "file:///sample.mp4",
+                    persistedUriPermission = true,
+                    mimeType = "video/mp4",
+                    fileSizeBytes = 1L,
+                    importedAt = 0L,
+                    modifiedAt = 0L,
+                    assetType = MediaAssetType.VIDEO,
+                    metadata = MediaMetadata(
+                        durationUs = 10_000_000L,
+                        durationFramesInSourceRate = 240L,
+                        containerFormat = "mp4",
+                        bitrate = 0L,
+                        width = 1920,
+                        height = 1080,
+                        rotationDegrees = 0,
+                        pixelAspectRatio = 1f,
+                        videoStreams = emptyList(),
+                        audioStreams = emptyList(),
+                        hasVideo = true,
+                        hasAudio = false,
+                        isVariableFrameRate = false,
+                        estimatedFrameRate = null,
+                        exactFrameRate = null,
+                        timecodeStart = null,
+                        creationTime = null
+                    )
+                )
+            )
+        )
+        val clip = TimelineClip(
+            id = "imported-video",
+            trackId = mainTrack.id,
+            mediaId = "imported-media",
+            name = "sample.mp4",
+            sourceIn = 0L,
+            sourceOut = 240L,
+            timelineStart = 0L
+        )
+
+        val packed = TimelineCoreV2Adapter.packProject(
+            project,
+            listOf(
+                CoreV2EditCommand(
+                    kind = CoreV2EditKind.INSERT,
+                    targetTrackId = mainTrack.id,
+                    insertedClip = clip
+                )
+            )
+        )
+
+        assertEquals(1L, packed.commandData[0])
+        assertEquals(CoreV2EditKind.INSERT.nativeCode, packed.commandData[1])
+        assertEquals(packed.trackIds.idFor(mainTrack.id), packed.commandData[4])
+        assertEquals(1L, packed.commandData[10])
+        assertEquals(packed.clipIds.idFor(clip.id), packed.commandData[11])
+        assertEquals(packed.trackIds.idFor(mainTrack.id), packed.commandData[12])
+        assertEquals(0L, packed.clipData.size.toLong())
     }
 
     @Test

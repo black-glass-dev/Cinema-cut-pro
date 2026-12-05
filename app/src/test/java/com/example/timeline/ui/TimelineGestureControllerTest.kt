@@ -15,6 +15,39 @@ import org.junit.Test
 
 class TimelineGestureControllerTest {
     @Test
+    fun hitTestingUsesCompactLayerRowsBelowTheLargerMainRow() {
+        val mainClip = TimelineClip(
+            id = "main-clip", trackId = "main", mediaId = "main-media", name = "main.mp4",
+            sourceIn = 0L, sourceOut = 20L, timelineStart = 0L
+        )
+        val layerClip = TimelineClip(
+            id = "layer-clip", trackId = "layer", mediaId = "layer-media", name = "layer.mp4",
+            sourceIn = 0L, sourceOut = 20L, timelineStart = 0L
+        )
+        val project = TimelineProject(
+            id = "project",
+            settings = ProjectSettings(projectId = "project", projectName = "Compact layers"),
+            tracks = listOf(
+                TimelineTrack("main", "Main Layer", TrackType.VIDEO, isMainLayer = true, clips = listOf(mainClip)),
+                TimelineTrack("layer", "Video 1", TrackType.VIDEO, clips = listOf(layerClip))
+            )
+        )
+
+        assertEquals(
+            "layer-clip",
+            TimelineGestureController.hitTest(
+                x = 5f,
+                y = 80f,
+                project = project,
+                pixelsPerFrame = 1f,
+                trackHeight = 64f,
+                trackPadding = 6f,
+                trackHeightsPx = listOf(64f, 40f)
+            )?.id
+        )
+    }
+
+    @Test
     fun trimEdgeHitTargetsAreEasyToReachAndResolveClosestBoundary() {
         val clip = TimelineClip(
             id = "clip",

@@ -1,6 +1,7 @@
 package com.example.timeline.media
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -19,6 +20,66 @@ class AndroidMediaAnalyzer(
 ) : MediaAnalyzer {
 
     override suspend fun analyze(asset: MediaAsset, uri: Uri): MediaAsset = withContext(Dispatchers.IO) {
+        if (asset.assetType == MediaAssetType.IMAGE || asset.mimeType.startsWith("image/")) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                BitmapFactory.decodeStream(input, null, bounds)
+            }
+            val imageMimeType = asset.mimeType.takeIf { it.startsWith("image/") }
+                ?: bounds.outMimeType?.takeIf { it.startsWith("image/") }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || imageMimeType == null) {
+                return@withContext asset.copy(
+                    previewStatus = PreviewStatus.UNSUPPORTED,
+                    mediaErrorStatus = MediaErrorStatus.UNKNOWN_ERROR,
+                    errorMessage = "The selected image could not be decoded.",
+                    technicalReport = ImportTechnicalReport(
+                        detectedFormat = asset.mimeType,
+                        directPlaybackSupport = false,
+                        proxyRecommendation = false,
+                        transcodeRecommendation = false,
+                        warnings = listOf("The document could not be decoded as a supported image."),
+                        userFriendlyMessage = "Could not read this image. Try a JPEG, PNG, or WebP file."
+                    )
+                )
+            }
+            val status = decisionEngine.decideImportStatus(
+                MediaAnalysisResult(
+                    durationUs = 0L,
+                    width = bounds.outWidth,
+                    height = bounds.outHeight,
+                    rotation = 0,
+                    frameRate = null,
+                    defaultMimeType = imageMimeType,
+                    videoStreams = emptyList(),
+                    audioStreams = emptyList(),
+                    hasVideo = false,
+                    hasAudio = false,
+                    isVariableFrameRate = false,
+                    variableFrameRateDetectionComplete = true
+                )
+            )
+            return@withContext asset.copy(
+                assetType = MediaAssetType.IMAGE,
+                mimeType = imageMimeType,
+                previewStatus = status.previewStatus,
+                proxyStatus = status.proxyStatus,
+                mediaErrorStatus = MediaErrorStatus.NONE,
+                errorMessage = null,
+                metadata = asset.metadata.copy(
+                    width = bounds.outWidth,
+                    height = bounds.outHeight,
+                    rotationDegrees = 0,
+                    videoStreams = emptyList(),
+                    audioStreams = emptyList(),
+                    hasVideo = false,
+                    hasAudio = false,
+                    isVariableFrameRate = false,
+                    variableFrameRateDetectionComplete = true
+                ),
+                technicalReport = status.report
+            )
+        }
+
         if (MotionCamRawFormat.isCandidate(context, asset, uri)) {
             return@withContext McrawMediaAnalyzer(context).analyze(asset, uri)
         }

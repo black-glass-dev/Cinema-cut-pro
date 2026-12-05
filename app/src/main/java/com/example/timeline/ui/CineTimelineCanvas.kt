@@ -80,9 +80,17 @@ fun CineTimelineCanvas(
     var renameText by remember { mutableStateOf("") }
 
     val pixelsPerFrame = uiState.pixelsPerFrame
-    val trackHeightDp = TimelineDesignTokens.TrackHeight
+    val mainTrackId = uiState.project.mainLayerTrack()?.id
+    val trackHeightsDp = uiState.project.tracks.map { track ->
+        if (track.id == mainTrackId) TimelineDesignTokens.MainTrackHeight
+        else TimelineDesignTokens.LayerTrackHeight
+    }
+    val trackHeightsPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        trackHeightsDp.map { it.toPx() }
+    }
+    val mainTrackHeightDp = TimelineDesignTokens.MainTrackHeight
     val trackPaddingDp = TimelineDesignTokens.TrackGap
-    val trackHeight = with(androidx.compose.ui.platform.LocalDensity.current) { trackHeightDp.toPx() }
+    val trackHeight = with(androidx.compose.ui.platform.LocalDensity.current) { mainTrackHeightDp.toPx() }
     val trackPadding = with(androidx.compose.ui.platform.LocalDensity.current) { trackPaddingDp.toPx() }
     val contextMenuLockTarget = remember(uiState.project, contextMenuClipId) {
         contextMenuClipId?.let { TimelineGroupLockController.targetFor(uiState.project, it) }
@@ -149,10 +157,10 @@ fun CineTimelineCanvas(
         val rulerHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { rulerHeightDp.toPx() }
         val renderProject = dragPreviewProject ?: uiState.project
         val contentHeightPx = rulerHeightPx +
-            renderProject.tracks.size * (trackHeight + trackPadding)
+            TimelineTrackGeometry.totalHeightPx(trackHeightsPx, trackPadding)
         val maxScrollY = max(0f, contentHeightPx - constraints.maxHeight.toFloat())
         val visibleTimelineClips = remember(
-            renderProject.tracks, scrollX, scrollY, pixelsPerFrame, constraints.maxWidth, constraints.maxHeight, rulerHeightPx
+            renderProject.tracks, scrollX, scrollY, pixelsPerFrame, constraints.maxWidth, constraints.maxHeight, rulerHeightPx, trackHeightsPx
         ) {
             TimelineVirtualization.visibleClips(
                 project = renderProject,
@@ -163,7 +171,8 @@ fun CineTimelineCanvas(
                 pixelsPerFrame = pixelsPerFrame,
                 trackHeightPx = trackHeight,
                 trackPaddingPx = trackPadding,
-                rulerHeightPx = rulerHeightPx
+                rulerHeightPx = rulerHeightPx,
+                trackHeightsPx = trackHeightsPx
             )
         }
         SideEffect {
@@ -222,7 +231,7 @@ fun CineTimelineCanvas(
                                 onTogglePin = { onTrackPin(track.id, !track.isLayerPinned) },
                                 onMoveToMainLayer = { onMoveClipToMainLayer(track.clips.firstOrNull { it.isEnabled }?.id.orEmpty()) },
                                 modifier = Modifier
-                                    .height(trackHeightDp + trackPaddingDp)
+                                    .height(trackHeightsDp[index] + trackPaddingDp)
                                     .padding(bottom = trackPaddingDp)
                             )
                         }
@@ -243,7 +252,9 @@ fun CineTimelineCanvas(
                                 contextMenuClipId = null
                                 val tapX = offset.x + latestScrollX.value
                                 val tapY = offset.y + latestScrollY.value - rulerHeightPx
-                                val hitClip = TimelineGestureController.hitTest(tapX, tapY, uiState.project, pixelsPerFrame, trackHeight, trackPadding)
+                                val hitClip = TimelineGestureController.hitTest(
+                                    tapX, tapY, uiState.project, pixelsPerFrame, trackHeight, trackPadding, trackHeightsPx
+                                )
                                 onClipSelected(hitClip?.id)
                                 // A tap on a clip must both select it and seek. Previously the
                                 // hit-clip branch only selected, which made the red playhead appear
@@ -277,7 +288,8 @@ fun CineTimelineCanvas(
                                     playheadHitRadiusPx = 24.dp.toPx(),
                                     trimHitRadiusPx = 40.dp.toPx(),
                                     trackHeightPx = trackHeight,
-                                    trackPaddingPx = trackPadding
+                                    trackPaddingPx = trackPadding,
+                                    trackHeightsPx = trackHeightsPx
                                 )
                                 when (val action = dragAction) {
                                     is TimelineDragAction.MoveClip -> dragGhostStartFrame = action.clip.timelineStart
@@ -405,8 +417,12 @@ fun CineTimelineCanvas(
                 Box(modifier = Modifier.fillMaxSize().offset(y = with(androidx.compose.ui.platform.LocalDensity.current) { (-scrollY).toDp() })) {
                     // Track backgrounds
                     Column(modifier = Modifier.fillMaxWidth().padding(top = rulerHeightDp)) {
-                        uiState.project.tracks.forEach {
-                            Box(modifier = Modifier.fillMaxWidth().height(trackHeightDp).background(TimelineDesignTokens.Track))
+                        uiState.project.tracks.forEachIndexed { index, _ ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth()
+                                    .height(trackHeightsDp[index])
+                                    .background(TimelineDesignTokens.Track)
+                            )
                             Spacer(modifier = Modifier.height(trackPaddingDp))
                         }
                     }
@@ -426,6 +442,7 @@ fun CineTimelineCanvas(
                                         scrollX = scrollX,
                                         viewportWidth = timelineViewportWidth,
                                         frameRate = uiState.project.settings.getFpsRational(),
+                                        rowHeight = trackHeightsDp[visible.trackIndex],
                                         modifier = Modifier.moveAfterLongPress(
                                             clip = clip,
                                             pixelsPerFrame = pixelsPerFrame,
@@ -436,7 +453,7 @@ fun CineTimelineCanvas(
                                                 contextMenuClipId = id
                                                 contextMenuOffset = IntOffset(
                                                     (TimelineUiGeometry.frameToX(clip.timelineStart, pixelsPerFrame) - scrollX + localX).toInt(),
-                                                    (visible.trackIndex * (trackHeight + trackPadding) + rulerHeightPx - scrollY).toInt()
+                                                    (TimelineTrackGeometry.rowTopPx(trackHeightsPx, visible.trackIndex, trackPadding) + rulerHeightPx - scrollY).toInt()
                                                 )
                                                 contextMenuVisible = true
                                             }
@@ -453,7 +470,7 @@ fun CineTimelineCanvas(
                                 if (index < placeables.size) {
                                     val clip = visible.clip
                                     val left = (TimelineUiGeometry.frameToX(clip.timelineStart, pixelsPerFrame) - scrollX).toInt()
-                                    val top = (visible.trackIndex * (trackHeight + trackPadding) + rulerHeightPx).toInt()
+                                    val top = (TimelineTrackGeometry.rowTopPx(trackHeightsPx, visible.trackIndex, trackPadding) + rulerHeightPx).toInt()
                                     placeables[index].placeRelative(x = left, y = top)
                                 }
                             }

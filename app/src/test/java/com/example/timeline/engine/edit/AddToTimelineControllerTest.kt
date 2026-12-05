@@ -86,6 +86,64 @@ class AddToTimelineControllerTest {
     }
 
     @Test
+    fun layerInsertionStartsAsCenteredPictureInPictureWhileMainImportKeepsFullFrame() {
+        val mainTrack = TimelineTrack(
+            id = "main",
+            name = "Main Layer",
+            type = TrackType.VIDEO,
+            isMainLayer = true,
+            clips = listOf(
+                TimelineClip(
+                    id = "base",
+                    trackId = "main",
+                    mediaId = "base-media",
+                    name = "base.mp4",
+                    sourceIn = 0L,
+                    sourceOut = 200L,
+                    timelineStart = 0L
+                )
+            )
+        )
+        val projectWithMain = project(listOf(mainTrack))
+        val overlay = requireNotNull(
+            AddToTimelineController.createClipInsertionPlan(
+                project = projectWithMain,
+                mediaAsset = videoAsset(),
+                playheadFrame = 24L,
+                mode = "layer"
+            )
+        ).clip
+        val mainInsert = requireNotNull(
+            AddToTimelineController.createClipInsertionPlan(
+                project = project(),
+                mediaAsset = videoAsset(),
+                playheadFrame = 0L,
+                mode = "main"
+            )
+        ).clip
+        val imageAsset = videoAsset().copy(
+            mimeType = "image/png",
+            assetType = MediaAssetType.IMAGE,
+            metadata = videoAsset().metadata.copy(durationUs = 5_000_000L, hasVideo = false)
+        )
+        val imageOverlay = requireNotNull(
+            AddToTimelineController.createClipInsertionPlan(
+                project = projectWithMain,
+                mediaAsset = imageAsset,
+                playheadFrame = 24L,
+                mode = "layer"
+            )
+        ).clip
+
+        assertEquals(0.62f, overlay.transform.scaleX, 0f)
+        assertEquals(0.62f, overlay.transform.scaleY, 0f)
+        assertEquals(0.62f, imageOverlay.transform.scaleX, 0f)
+        assertEquals(0.62f, imageOverlay.transform.scaleY, 0f)
+        assertEquals(1f, mainInsert.transform.scaleX, 0f)
+        assertEquals(1f, mainInsert.transform.scaleY, 0f)
+    }
+
+    @Test
     fun insertedClipUsesOriginalFilenameWhenAssetHasUiNumberingName() {
         val asset = videoAsset().copy(
             displayName = "Video 1",

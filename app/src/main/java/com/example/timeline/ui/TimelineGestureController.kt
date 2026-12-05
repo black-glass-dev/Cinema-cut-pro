@@ -60,12 +60,15 @@ object TimelineGestureController {
         project: TimelineProject,
         pixelsPerFrame: Float,
         trackHeight: Float = 80f,
-        trackPadding: Float = 12f
+        trackPadding: Float = 12f,
+        trackHeightsPx: List<Float>? = null
     ): TimelineClip? {
         if (!x.isFinite() || !y.isFinite() || !pixelsPerFrame.isFinite() || pixelsPerFrame <= 0f) return null
         project.tracks.forEachIndexed { trackIndex, track ->
-            val top = trackIndex * (trackHeight + trackPadding)
-            val bottom = top + trackHeight
+            val top = trackHeightsPx?.let { TimelineTrackGeometry.rowTopPx(it, trackIndex, trackPadding) }
+                ?: trackIndex * (trackHeight + trackPadding)
+            val rowHeight = TimelineTrackGeometry.rowHeightPx(trackHeightsPx, trackIndex, trackHeight)
+            val bottom = top + rowHeight
             track.clips.asReversed().forEach { clip ->
                 val left = TimelineUiGeometry.frameToX(clip.timelineStart, pixelsPerFrame)
                 val right = TimelineUiGeometry.frameToX(clip.timelineEnd, pixelsPerFrame)
@@ -87,18 +90,21 @@ object TimelineGestureController {
         playheadHitRadiusPx: Float = 24f,
         trimHitRadiusPx: Float = 40f,
         trackHeightPx: Float = 80f,
-        trackPaddingPx: Float = 12f
+        trackPaddingPx: Float = 12f,
+        trackHeightsPx: List<Float>? = null
     ): TimelineDragAction {
         if (startOffset.y < rulerHeightPx) return TimelineDragAction.ScrubPlayhead
 
         val tapX = startOffset.x + scrollX
         val tapY = startOffset.y + scrollY - rulerHeightPx
-        val hitClip = hitTest(tapX, tapY, project, pixelsPerFrame, trackHeightPx, trackPaddingPx)
+        val hitClip = hitTest(tapX, tapY, project, pixelsPerFrame, trackHeightPx, trackPaddingPx, trackHeightsPx)
         val selectedClip = if (selectedClipId == null) null else project.tracks.withIndex()
             .asSequence()
             .flatMap { (index, track) ->
-                val trackTop = index * (trackHeightPx + trackPaddingPx)
-                if (tapY in trackTop..(trackTop + trackHeightPx)) {
+                val trackTop = trackHeightsPx?.let { TimelineTrackGeometry.rowTopPx(it, index, trackPaddingPx) }
+                    ?: index * (trackHeightPx + trackPaddingPx)
+                val rowHeight = TimelineTrackGeometry.rowHeightPx(trackHeightsPx, index, trackHeightPx)
+                if (tapY in trackTop..(trackTop + rowHeight)) {
                     track.clips.asSequence().filter { it.id == selectedClipId }
                 } else emptySequence()
             }

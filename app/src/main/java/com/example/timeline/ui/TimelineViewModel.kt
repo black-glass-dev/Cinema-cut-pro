@@ -402,8 +402,19 @@ class TimelineViewModel(context: Context) : ViewModel() {
 
                 val uriToAnalyze = localPath?.let { Uri.parse(it) } ?: uri
                 importStage = "analyzing media"
-                val finalAsset = mediaAnalyzer.analyze(initialAsset, uriToAnalyze)
+                val analyzedAsset = mediaAnalyzer.analyze(initialAsset, uriToAnalyze)
                 val stateBeforeFinalize = _uiState.value.project
+                val isStillImage = analyzedAsset.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
+                    analyzedAsset.mimeType.startsWith("image/")
+                val finalAsset = if (isStillImage && analyzedAsset.metadata.durationUs <= 0L) {
+                    val defaultDurationUs = (
+                        stateBeforeFinalize.settings.defaultLayerDurationSeconds
+                            .coerceIn(0.25f, 15f) * 1_000_000L
+                        ).toLong().coerceAtLeast(1L)
+                    analyzedAsset.copy(
+                        metadata = analyzedAsset.metadata.copy(durationUs = defaultDurationUs)
+                    )
+                } else analyzedAsset
                 if (stateBeforeFinalize.id != projectId) {
                     onImportFailed("The active project changed while media analysis was running. Please retry in the intended project.")
                     return@withLock

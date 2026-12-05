@@ -1,12 +1,36 @@
 package com.example.timeline.export.backend
 
 import com.example.timeline.media.FrameRate
+import com.example.timeline.core.transform.ClipTransform
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Media3TransformerBackendValidationRulesTest {
+    @Test
+    fun centeredScaleAndOpacityTransformsAreExportableButUnsupportedGeometryIsRejected() {
+        assertTrue(isMedia3CompositorTransformSupported(ClipTransform.defaultTransform()))
+        assertTrue(
+            isMedia3CompositorTransformSupported(
+                ClipTransform.defaultTransform().copy(
+                    transformParams = ClipTransform.defaultTransform().transformParams.copy(
+                        scaleX = 0.62f,
+                        scaleY = 0.62f,
+                        opacity = 0.8f
+                    )
+                )
+            )
+        )
+        assertFalse(
+            isMedia3CompositorTransformSupported(
+                ClipTransform.defaultTransform().copy(
+                    transformParams = ClipTransform.defaultTransform().transformParams.copy(positionX = 12f)
+                )
+            )
+        )
+    }
+
     @Test
     fun resolutionLimitPreservesPortraitAndLandscapeOrientations() {
         assertTrue(isWithinMedia3ResolutionLimit(1920, 1080, 3840, 2160))

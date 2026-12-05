@@ -8,6 +8,8 @@ import com.example.timeline.core.TimelineFrameMath
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TimelineTrack
 import com.example.timeline.core.TrackType
+import com.example.timeline.core.transform.ClipTransform
+import com.example.timeline.core.transform.TransformParams
 import com.example.timeline.media.FrameRate
 import com.example.timeline.media.MediaAsset
 import java.util.UUID
@@ -164,7 +166,14 @@ object AddToTimelineController {
             name = mediaAsset.metadata.originalFilename?.takeIf(String::isNotBlank) ?: mediaAsset.displayName,
             sourceIn = 0L,
             sourceOut = durationProjectFrames,
-            timelineStart = startFrame
+            timelineStart = startFrame,
+            transform = if (mode == "layer" && hasVideo) {
+                // Layer imports start as a centered picture-in-picture overlay; the base Main
+                // Layer remains visible around it. Users can resize/reposition it after insertion.
+                ClipTransform(
+                    transformParams = TransformParams(scaleX = 0.62f, scaleY = 0.62f)
+                )
+            } else ClipTransform()
         )
         return TimelineClipInsertionPlan(
             baseProject = baseProject,

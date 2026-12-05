@@ -12,8 +12,12 @@ import android.os.Looper
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.OverlaySettings
+import androidx.media3.common.VideoCompositorSettings
+import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -37,7 +41,10 @@ import com.example.timeline.core.TimelineTrack
 import com.example.timeline.core.TrackType
 import com.example.timeline.core.renderDurationEndFrame
 import com.example.timeline.core.mainLayerTrack
+import com.example.timeline.core.transform.BlendMode
 import com.example.timeline.core.transform.ClipTransform
+import com.example.timeline.core.transform.CropParams
+import com.example.timeline.core.transform.MotionBlurParams
 import com.example.timeline.engine.GradeEvaluationEngine
 import com.example.timeline.export.model.ExportBackendType
 import com.example.timeline.export.model.ExportCodec
@@ -95,6 +102,23 @@ internal fun shouldIncludeEmbeddedAudio(
     clipHasAudio: List<Boolean>
 ): Boolean = settings.includeAudio && !trackMuted && clipHasAudio.isNotEmpty() && clipHasAudio.all { it }
 
+internal fun isMedia3CompositorTransformSupported(transform: ClipTransform): Boolean {
+    if (!transform.scaleX.isFinite() || !transform.scaleY.isFinite() ||
+        transform.scaleX <= 0f || transform.scaleY <= 0f ||
+        !transform.opacity.isFinite() || transform.opacity !in 0f..1f
+    ) return false
+    val params = transform.transformParams
+    return !transform.hasKeyframes() &&
+        params.positionX == 0f && params.positionY == 0f &&
+        params.rotationDegrees == 0f &&
+        !params.flipHorizontal && !params.flipVertical &&
+        params.anchorX == 0.5f && params.anchorY == 0.5f &&
+        transform.cropParams == CropParams() &&
+        !transform.perspectiveParams.enabled &&
+        transform.motionBlurParams == MotionBlurParams() &&
+        transform.blendMode == BlendMode.NORMAL
+}
+
 @OptIn(UnstableApi::class)
 internal fun hdrModeForExport(hasHdrInput: Boolean): Int = if (hasHdrInput) {
     Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
@@ -138,6 +162,7 @@ class Media3TransformerBackend internal constructor(
         val endPositionUs: Long,
         val adjustmentParams: VideoAdjustmentParams?,
         val asset: MediaAsset,
+        val transform: ClipTransform,
         val isImage: Boolean
     )
 
@@ -493,8 +518,34 @@ class Media3TransformerBackend internal constructor(
                 }
                 sequenceBuilder.build()
             }
-            val composition = Composition.Builder(sequences)
+            // Media3 draws composition input 0 as the foreground. Reverse the base-to-top
+            // project track list so the highest video layer is foreground and Main is the base.
+            val compositorTrackOrder = plan.tracks.asReversed()
+            val compositorSettings = object : VideoCompositorSettings {
+                override fun getOutputSize(inputSizes: List<Size>): Size =
+                    Size(job.settings.resolutionWidth, job.settings.resolutionHeight)
+
+                override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
+                    val track = compositorTrackOrder.getOrNull(inputId)
+                        ?: return StaticOverlaySettings.Builder().build()
+                    val projectFrame = TimelineFrameMath.framesFromMicroseconds(presentationTimeUs, projectFps)
+                        ?: return StaticOverlaySettings.Builder().build()
+                    val activeClip = track.clips.firstOrNull { clip ->
+                        val endFrame = runCatching {
+                            Math.addExact(clip.timelineStartFrame, clip.timelineDurationFrames)
+                        }.getOrNull() ?: return@firstOrNull false
+                        projectFrame >= clip.timelineStartFrame && projectFrame < endFrame
+                    }
+                    val transform = activeClip?.transform ?: ClipTransform.defaultTransform()
+                    return StaticOverlaySettings.Builder()
+                        .setScale(transform.scaleX, transform.scaleY)
+                        .setAlphaScale(transform.opacity)
+                        .build()
+                }
+            }
+            val composition = Composition.Builder(sequences.asReversed())
                 .setHdrMode(hdrModeForExport(plan.hasHdrInput))
+                .setVideoCompositorSettings(compositorSettings)
                 .build()
 
             val videoBitrateMode = when (job.settings.bitrateMode) {
@@ -925,8 +976,8 @@ class Media3TransformerBackend internal constructor(
                     errors += "A greater-than-8-bit source has no verified SDR transfer metadata; export is blocked to avoid incorrect color conversion."
                 }
             }
-            if (clip.transform != ClipTransform.defaultTransform()) {
-                errors += "Clip transforms, crops, perspective changes, and transform keyframes are not supported by this path yet."
+            if (!isMedia3CompositorTransformSupported(clip.transform)) {
+                errors += "This export path currently supports centered clip scale and opacity only; position, rotation, crop, perspective, blend, and transform keyframes are not supported yet."
             }
             if (settings.includeAudio && track.id == primaryVideoTrack?.id && clip.volume != 1f && !track.isMuted) {
                 errors += "Per-clip volume changes are not supported by this export path yet."
@@ -1148,6 +1199,7 @@ class Media3TransformerBackend internal constructor(
                         Media3ClipAdjustmentSupport.hasRenderableAdjustments(params)
                     },
                     asset = asset,
+                    transform = timelineClip.transform,
                     isImage = isImage
                 )
             }

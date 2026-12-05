@@ -18,7 +18,8 @@ object TimelineVirtualization {
         trackHeightPx: Float = 80f,
         trackPaddingPx: Float = 12f,
         rulerHeightPx: Float = 40f,
-        overscanPx: Float = 256f
+        overscanPx: Float = 256f,
+        trackHeightsPx: List<Float>? = null
     ): List<VisibleTimelineClip> {
         if (!scrollX.isFinite() || !scrollY.isFinite() ||
             !viewportWidthPx.isFinite() || !viewportHeightPx.isFinite() ||
@@ -30,11 +31,13 @@ object TimelineVirtualization {
         val rightBound = scrollX + viewportWidthPx + overscanPx
         val topBound = (scrollY - overscanPx).coerceAtLeast(0f)
         val bottomBound = scrollY + viewportHeightPx + overscanPx
-        val rowStride = trackHeightPx + trackPaddingPx
         val visible = ArrayList<VisibleTimelineClip>()
         project.tracks.forEachIndexed { trackIndex, track ->
-            val trackTop = rulerHeightPx + trackIndex * rowStride
-            if (trackTop + trackHeightPx < topBound || trackTop > bottomBound) return@forEachIndexed
+            val rowTop = trackHeightsPx?.let { TimelineTrackGeometry.rowTopPx(it, trackIndex, trackPaddingPx) }
+                ?: trackIndex * (trackHeightPx + trackPaddingPx)
+            val rowHeight = TimelineTrackGeometry.rowHeightPx(trackHeightsPx, trackIndex, trackHeightPx)
+            val trackTop = rulerHeightPx + rowTop
+            if (trackTop + rowHeight < topBound || trackTop > bottomBound) return@forEachIndexed
             track.clips.forEach { clip ->
                 val clipEndFrame = try {
                     Math.addExact(clip.timelineStart, clip.duration)

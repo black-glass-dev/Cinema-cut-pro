@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.timeline.core.Rational
@@ -36,7 +37,8 @@ fun FilmStripClipView(
     pixelsPerFrame: Float,
     scrollX: Float,
     viewportWidth: Float,
-    frameRate: Rational
+    frameRate: Rational,
+    rowHeight: Dp = TimelineDesignTokens.TrackHeight
 ) {
     val durationFrames = clip.duration.coerceAtLeast(0L)
     val rawWidthPx = durationFrames.toDouble() * pixelsPerFrame.toDouble()
@@ -57,7 +59,7 @@ fun FilmStripClipView(
     Box(
         modifier = modifier
             .width(widthDp)
-            .height(TimelineDesignTokens.TrackHeight)
+            .height(rowHeight)
             .clip(clipShape)
             .background(TimelineDesignTokens.Clip)
             .border(if (isSelected) 1.5.dp else 0.75.dp, outline, clipShape)

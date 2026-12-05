@@ -10,7 +10,7 @@ object DocumentMediaReader {
     fun createAnalyzingAsset(context: Context, uri: Uri, projectId: String): MediaAsset? {
         var name = "Unknown Media"
         var sizeBytes = 0L
-        val providerMimeType = context.contentResolver.getType(uri) ?: "application/octet-stream"
+        val rawProviderMimeType = context.contentResolver.getType(uri) ?: "application/octet-stream"
 
         var lastModified = System.currentTimeMillis()
 
@@ -33,6 +33,17 @@ object DocumentMediaReader {
         } catch (e: Exception) {
             if (com.example.BuildConfig.DEBUG) e.printStackTrace()
         }
+
+        val extensionMimeType = name.substringAfterLast('.', "")
+            .lowercase()
+            .takeIf(String::isNotBlank)
+            ?.let { android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+        val providerMimeType = if (
+            rawProviderMimeType == "application/octet-stream" ||
+            rawProviderMimeType == "*/*"
+        ) {
+            extensionMimeType ?: rawProviderMimeType
+        } else rawProviderMimeType
 
         val isMcraw = name.endsWith(".mcraw", ignoreCase = true) ||
             MotionCamRawFormat.isCandidate(context, providerMimeType, uri)

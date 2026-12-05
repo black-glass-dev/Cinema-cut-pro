@@ -59,7 +59,7 @@ These are implementation and validation gaps, not just documentation gaps. Do no
 
 - Extracted the Android project into the repository root while excluding Gradle cache and CMake/NDK build outputs (`.gradle/`, `app/.cxx/`, and generated build directories).
 - Moved the duplicate `MediaLibrarySheet.kt` copy out of the orphaned `app/applet` tree after confirming it was byte-for-byte identical to the active source file.
-- Consolidated imported audit notes under `docs/archive/imported/`; the original uploaded ZIP remains at the repository root as `codespace-project-reviver.zip`.
+- Removed obsolete imported audit Markdown notes after the current source review and roadmap superseded them; the original uploaded ZIP remains at the repository root as `codespace-project-reviver.zip` for historical reference.
 - Removed archive-only build noise (`build.log`, the unused Node `package.json`, an unused network-check Gradle script, and an empty AI Studio placeholder assets tree).
 - Added Android/Gradle/secrets ignores, made `gradlew` executable, restored the Gradle 9.3.1 wrapper JAR from its upstream Git blob after detecting that the uploaded copy was corrupt, and removed the need for a checked-in/local `debug.keystore` for debug builds.
 

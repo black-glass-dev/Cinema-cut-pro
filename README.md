@@ -77,7 +77,7 @@ GEMINI_API_KEY=your_key_here
 - [Documentation index](docs/README.md)
 - [Original source archive snapshot](codespace-project-reviver.zip)
 
-The older audit notes have been preserved under `docs/archive/imported/`. They were copied from the uploaded project and may contain outdated or unverified claims; the current source review is the authoritative status summary.
+Outdated imported audit notes have been removed; use the current source review and roadmap above for project status. The original source archive snapshot remains available for historical reference.
 
 ## Timeline Core v2 migration status
 

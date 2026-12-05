@@ -606,7 +606,7 @@ class TimelineViewModel(context: Context) : ViewModel() {
                                     val (proxyWidth, proxyHeight) = com.example.timeline.media.proxyDimensionsFor(
                                         current.metadata.width,
                                         current.metadata.height,
-                                        workInfo.inputData.getInt(ProxyGenerationWorker.KEY_MAX_DIMENSION, maxDimension)
+                                        maxDimension
                                     )
                                     current.copy(
                                         proxyStatus = ProxyStatus.READY,

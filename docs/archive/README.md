@@ -1,5 +1,5 @@
-# Imported notes — historical only
+# Archive
 
-The files in `imported/` were extracted from the user-supplied project archive. They have been preserved for context, but were not independently verified. Some contain claims such as “complete,” “fully working,” or “no fakes” that conflict with the source code currently present; some paths and activity descriptions are stale.
+Obsolete imported audit notes were removed because they duplicated current documentation and contained unverified or stale claims. The original source snapshot remains in the repository root as `codespace-project-reviver.zip` for historical reference.
 
-Use [`../PROJECT_REVIEW.md`](../PROJECT_REVIEW.md) for the current source-based assessment and [`../ROADMAP.md`](../ROADMAP.md) for recommended next steps. Treat imported audit notes as historical context, not requirements or acceptance criteria.
+Use [`../PROJECT_REVIEW.md`](../PROJECT_REVIEW.md) for the current source-based assessment and [`../ROADMAP.md`](../ROADMAP.md) for recommended next steps.

@@ -187,7 +187,14 @@ fun PlayerViewContainer(
                                 // under resized/positioned layer clips.
                                 setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                videoSurfaceView?.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                // PlayerView is configured with surface_type="texture_view". Android
+                                // throws UnsupportedOperationException if a TextureView is assigned
+                                // any background drawable/color, so use its opacity flag instead.
+                                when (val surface = videoSurfaceView) {
+                                    is android.view.TextureView -> surface.isOpaque = false
+                                    null -> Unit
+                                    else -> surface.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                }
                             }
                         },
                         update = { view ->

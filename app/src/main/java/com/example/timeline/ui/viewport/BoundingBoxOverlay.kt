@@ -15,11 +15,11 @@ fun DrawScope.drawBoundingBoxOverlay(
         color = color,
         topLeft = Offset(-width / 2f, -height / 2f),
         size = Size(width, height),
-        style = Stroke(width = 2f / density)
+        style = Stroke(width = 2f * density)
     )
     
     // Draw corner handles
-    val handleSize = 10f / density
+    val handleSize = 14f * density
     val corners = listOf(
         Offset(-width / 2f, -height / 2f),
         Offset(width / 2f, -height / 2f),
@@ -37,7 +37,7 @@ fun DrawScope.drawBoundingBoxOverlay(
             color = color,
             topLeft = Offset(corner.x - handleSize/2, corner.y - handleSize/2),
             size = Size(handleSize, handleSize),
-            style = Stroke(width = 1f / density)
+            style = Stroke(width = 1f * density)
         )
     }
 }

@@ -17,6 +17,8 @@ fun TransformCompositor(
     renderState: TransformRenderState,
     modifier: Modifier = Modifier,
     colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
+    projectWidth: Int = 1920,
+    projectHeight: Int = 1080,
     content: @Composable () -> Unit
 ) {
     MotionBlurPreviewRenderer(renderState, modifier) {
@@ -32,8 +34,15 @@ fun TransformCompositor(
             .graphicsLayer {
             scaleX = evaluatedTransform.scaleX * (if (evaluatedTransform.flipHorizontal) -1f else 1f)
             scaleY = evaluatedTransform.scaleY * (if (evaluatedTransform.flipVertical) -1f else 1f)
-            translationX = evaluatedTransform.positionX
-            translationY = evaluatedTransform.positionY
+            // Transform positions are stored in project pixels. Scale them to the actual
+            // preview viewport; applying project pixels directly as device pixels made a modest
+            // drag send an overlay far outside the canvas on 4K projects.
+            val projectScale = minOf(
+                size.width / projectWidth.coerceAtLeast(1).toFloat(),
+                size.height / projectHeight.coerceAtLeast(1).toFloat()
+            )
+            translationX = evaluatedTransform.positionX * projectScale
+            translationY = evaluatedTransform.positionY * projectScale
             rotationZ = evaluatedTransform.rotationDegrees
             alpha = evaluatedTransform.opacity
             transformOrigin = TransformOrigin(evaluatedTransform.anchorPointX, evaluatedTransform.anchorPointY)

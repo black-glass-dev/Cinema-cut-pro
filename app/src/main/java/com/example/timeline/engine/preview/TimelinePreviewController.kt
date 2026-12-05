@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.timeline.core.TimelineClip
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TimelineFrameMath
+import com.example.timeline.core.renderDurationEndFrame
 import com.example.timeline.media.MediaAsset
 import com.example.timeline.engine.preview.PreviewEngineSettings
 import com.example.timeline.engine.preview.PreviewEngineType
@@ -148,6 +149,10 @@ class TimelinePreviewController(private val context: Context) {
 
     private val scope = CoroutineScope(Dispatchers.Main + Job())
     private var playheadJob: Job? = null
+    private var playbackWatchdogJob: Job? = null
+    @Volatile private var fallbackPlaybackClockActive: Boolean = false
+    private var lastEngineReportedFrame: Long? = null
+    private var lastEngineProgressAtMs: Long = 0L
     private val pendingEngineReleases = mutableSetOf<PreviewEngine>()
     private var released = false
 
@@ -189,6 +194,14 @@ class TimelinePreviewController(private val context: Context) {
             }
             val lastFrame = if (clipEnd > clip.timelineStart) clipEnd - 1L else clip.timelineStart
             val boundedFrame = projectFrame.coerceIn(clip.timelineStart, lastFrame)
+            if (boundedFrame != lastEngineReportedFrame) {
+                lastEngineReportedFrame = boundedFrame
+                lastEngineProgressAtMs = now
+            }
+            // If the decoder stalls, the project clock becomes the authority so overlays and the
+            // timeline continue together instead of letting an independent layer player appear to
+            // play over a frozen playhead.
+            if (fallbackPlaybackClockActive) return@timeChanged
 
             if (now - lastEmittedTimeMs >= 30L && boundedFrame != lastPlayheadFrame) {
                 lastPlayheadFrame = boundedFrame
@@ -202,7 +215,7 @@ class TimelinePreviewController(private val context: Context) {
             }
         }
         engine.onPlaybackEnded = ended@{
-            if (previewEngine !== engine) return@ended
+            if (previewEngine !== engine || fallbackPlaybackClockActive) return@ended
             val project = activeProject ?: return@ended
             val clip = activeClip.value ?: run {
                 onPlaybackEnded?.invoke()
@@ -280,7 +293,7 @@ class TimelinePreviewController(private val context: Context) {
         val requestedEngine = resolveRequestedPreviewEngine(type)
         if (previewEngine.engineType == requestedEngine) return
 
-        val wasPlaying = previewEngine.isPlaying
+        val wasPlaying = previewEngine.isPlaying || fallbackPlaybackClockActive || playbackWatchdogJob?.isActive == true
         val oldEngine = previewEngine
         var candidateEngine: PreviewEngine? = null
 
@@ -568,6 +581,85 @@ class TimelinePreviewController(private val context: Context) {
         }
     }
 
+    /**
+     * Media clocks normally advance the timeline. Some decoder failures still allow a separate
+     * overlay player to run but leave the base player's timestamp frozen; in that case switch to a
+     * monotonic project-frame clock and keep every visible layer synchronized to the same frame.
+     */
+    private fun startPlaybackWatchdog(project: TimelineProject) {
+        playbackWatchdogJob?.cancel()
+        fallbackPlaybackClockActive = false
+        lastEngineReportedFrame = null
+        lastEngineProgressAtMs = android.os.SystemClock.elapsedRealtime()
+        playbackWatchdogJob = scope.launch {
+            var clockStartFrame = lastPlayheadFrame
+            var clockStartMs = 0L
+            try {
+                while (activeProject?.id == project.id) {
+                    delay(16L)
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (!fallbackPlaybackClockActive) {
+                        if (now - lastEngineProgressAtMs < 300L) continue
+                        fallbackPlaybackClockActive = true
+                        clockStartFrame = lastPlayheadFrame
+                        clockStartMs = now
+                    }
+
+                    val currentProject = activeProject ?: break
+                    val endFrame = currentProject.renderDurationEndFrame()
+                    if (endFrame <= 0L) break
+                    val calculatedFrame = ProjectPlaybackClock.frameAt(
+                        clockStartFrame,
+                        now - clockStartMs,
+                        currentProject.settings.getFpsRational()
+                    )
+                    if (calculatedFrame >= endFrame) {
+                        val lastFrame = endFrame - 1L
+                        if (lastFrame != lastPlayheadFrame) {
+                            lastPlayheadFrame = lastFrame
+                            onPlayheadAdvanced?.invoke(lastFrame)
+                        }
+                        previewEngine.pause()
+                        fallbackPlaybackClockActive = false
+                        playbackWatchdogJob = null
+                        onPlaybackEnded?.invoke()
+                        return@launch
+                    }
+
+                    val nextFrame = calculatedFrame.coerceAtLeast(0L)
+                    if (!playThroughGaps &&
+                        TimelineFrameResolver.getMainLayerVideoClipAtFrame(currentProject, nextFrame) == null
+                    ) {
+                        val lastFrame = (nextFrame - 1L).coerceAtLeast(0L)
+                        lastPlayheadFrame = lastFrame
+                        onPlayheadAdvanced?.invoke(lastFrame)
+                        previewEngine.pause()
+                        fallbackPlaybackClockActive = false
+                        playbackWatchdogJob = null
+                        onPlaybackEnded?.invoke()
+                        return@launch
+                    }
+
+                    if (nextFrame != lastPlayheadFrame) {
+                        val driverClip = TimelineFrameResolver.getMainLayerVideoClipAtFrame(currentProject, nextFrame)
+                        val driverChanged = driverClip?.id != _activeClip.value?.id
+                        lastPlayheadFrame = nextFrame
+                        onPlayheadAdvanced?.invoke(nextFrame)
+                        if (driverChanged) {
+                            loadClipAtPlayhead(currentProject, nextFrame, forceSeek = true)
+                            if (driverClip == null) previewEngine.pause() else previewEngine.play()
+                        }
+                    }
+                }
+            } finally {
+                if (playbackWatchdogJob?.isActive != true) {
+                    fallbackPlaybackClockActive = false
+                    playbackWatchdogJob = null
+                }
+            }
+        }
+    }
+
     fun play() {
         handledEndEngine = null
         handledEndClipId = null
@@ -605,10 +697,14 @@ class TimelinePreviewController(private val context: Context) {
             (activeAsset.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
                 activeAsset.mimeType.startsWith("image/"))
         ) {
+            playbackWatchdogJob?.cancel()
+            playbackWatchdogJob = null
+            fallbackPlaybackClockActive = false
             startStillClipPlayback(project, activeClip)
             return
         }
         previewEngine.play()
+        project?.let(::startPlaybackWatchdog)
     }
 
     fun pause() {
@@ -616,6 +712,9 @@ class TimelinePreviewController(private val context: Context) {
         gapPlaybackJob = null
         stillPlaybackJob?.cancel()
         stillPlaybackJob = null
+        playbackWatchdogJob?.cancel()
+        playbackWatchdogJob = null
+        fallbackPlaybackClockActive = false
         previewEngine.pause()
     }
 
@@ -628,6 +727,9 @@ class TimelinePreviewController(private val context: Context) {
         gapPlaybackJob = null
         stillPlaybackJob?.cancel()
         stillPlaybackJob = null
+        playbackWatchdogJob?.cancel()
+        playbackWatchdogJob = null
+        fallbackPlaybackClockActive = false
         previewEngine.pause()
         val eng = previewEngine
         when (eng) {
@@ -722,6 +824,9 @@ class TimelinePreviewController(private val context: Context) {
         onPlaybackEnded = null
         playheadJob?.cancel()
         playheadJob = null
+        playbackWatchdogJob?.cancel()
+        playbackWatchdogJob = null
+        fallbackPlaybackClockActive = false
         gapPlaybackJob?.cancel()
         gapPlaybackJob = null
         stillPlaybackJob?.cancel()

@@ -17,8 +17,9 @@ internal object TimelineDesignTokens {
 
     val TrackHeaderWidth = 36.dp
     val RulerHeight = 32.dp
-    val MainTrackHeight = 72.dp
-    val LayerTrackHeight = 34.dp
+    // Keep the primary row compact so the preview/editor split leaves more room for tracks.
+    val MainTrackHeight = 56.dp
+    val LayerTrackHeight = 32.dp
     val TrackHeight = MainTrackHeight
     val TrackGap = 4.dp
 }

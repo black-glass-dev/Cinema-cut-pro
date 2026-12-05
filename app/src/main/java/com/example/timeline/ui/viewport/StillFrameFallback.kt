@@ -151,7 +151,11 @@ fun StillFrameFallback(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        ViewportTransformLayer(renderState = renderState) {
+        ViewportTransformLayer(
+            renderState = renderState,
+            projectWidth = project?.settings?.resolutionWidth ?: 1920,
+            projectHeight = project?.settings?.resolutionHeight ?: 1080
+        ) {
             bitmapState.value?.let { bmp ->
                 Image(
                     bitmap = bmp.asImageBitmap(),

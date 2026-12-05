@@ -93,16 +93,18 @@ fun CleanVideoCanvas(
             if (currentAsset != null && currentClip != null) {
                 val isReady = playerState == com.example.timeline.engine.preview.PreviewState.READY || playerState == com.example.timeline.engine.preview.PreviewState.PLAYING
                 val isMcraw = com.example.timeline.media.MotionCamRawFormat.isMcrawAsset(currentAsset)
-                val requiresProxy = currentAsset.proxyStatus == ProxyStatus.REQUIRED ||
-                    currentAsset.previewStatus == PreviewStatus.PROXY_REQUIRED ||
-                    currentAsset.previewStatus == PreviewStatus.UNSUPPORTED ||
-                    currentAsset.previewStatus == PreviewStatus.STILL_FRAME_ONLY
                 val hasProxy = currentAsset.proxyStatus == ProxyStatus.READY && currentAsset.proxyPlaybackFailure.isNullOrBlank()
-                val needsStillFrame = !isMcraw && !isReady && (
-                    (requiresProxy && !hasProxy) ||
-                        currentAsset.previewStatus == PreviewStatus.DIRECT_FAILED_RUNTIME ||
-                        (playerError != null && !isVideoEffectFailure)
-                    )
+                // A conservative import probe is not proof that Media3 will fail on this device.
+                // Always let the main decoder attempt the source while the poster is shown; forcing
+                // a poster solely because proxy generation failed permanently froze otherwise
+                // playable main-track clips while independent overlay players kept moving.
+                val needsStillFrame = com.example.timeline.engine.preview.shouldUseStillFrameFallback(
+                    isRawAsset = isMcraw,
+                    playerReady = isReady,
+                    previewStatus = currentAsset.previewStatus,
+                    playerError = playerError,
+                    isVideoEffectFailure = isVideoEffectFailure
+                )
 
                 val isDirectFailed = currentAsset.previewStatus == PreviewStatus.DIRECT_FAILED_RUNTIME || (hasProxy && currentAsset.previewStatus == PreviewStatus.NOT_TESTED)
                 val stillFrameUri = currentAsset.localOriginalUriString?.takeIf(String::isNotBlank)
@@ -128,6 +130,8 @@ fun CleanVideoCanvas(
                         clipAdjustments = currentClip.adjustments,
                         playheadFrame = playheadFrame,
                         onSwitchEngine = { type -> controller.setEngineType(type) },
+                        projectWidth = project.settings.resolutionWidth,
+                        projectHeight = project.settings.resolutionHeight,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else if (needsStillFrame) {
@@ -151,6 +155,8 @@ fun CleanVideoCanvas(
                         clipAdjustments = currentClip.adjustments,
                         playheadFrame = playheadFrame,
                         onSwitchEngine = { type -> controller.setEngineType(type) },
+                        projectWidth = project.settings.resolutionWidth,
+                        projectHeight = project.settings.resolutionHeight,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -203,29 +209,26 @@ fun CleanVideoCanvas(
         )
 
         val selectedClipId = timelineState.selectedClipId
-        val selectedImageOverlay = selectedClipId?.let { id ->
+        val selectedTransformLayer = selectedClipId?.let { id ->
             project.tracks.asSequence()
-                .filter { !it.isMainLayer }
+                .filter { !it.isMainLayer && it.type == com.example.timeline.core.TrackType.VIDEO && it.isVisible }
                 .flatMap { track -> track.clips.asSequence() }
-                .firstOrNull { it.id == id }
+                .firstOrNull { it.id == id && it.isEnabled }
                 ?.takeIf { clip ->
                     clip.timelineStart <= playheadFrame && playheadFrame < clip.timelineEnd &&
-                        project.mediaAssets.firstOrNull { it.assetId == clip.mediaId }?.let { asset ->
-                            asset.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
-                                asset.mimeType.startsWith("image/")
-                        } == true
+                        project.mediaAssets.any { it.assetId == clip.mediaId }
                 }
         }
-        if (selectedImageOverlay != null) {
+        if (selectedTransformLayer != null) {
             TransformHandleOverlay(
-                clip = selectedImageOverlay,
+                clip = selectedTransformLayer,
                 currentFrame = playheadFrame,
                 timelineViewModel = timelineViewModel,
                 onUpdateClipTransform = { clip, _, originalProject ->
                     timelineViewModel.commitClipTransformPreview(clip.id, originalProject)
                 },
                 onLiveTransformUpdate = { transform ->
-                    timelineViewModel.updateClipTransformPreview(selectedImageOverlay.id, transform)
+                    timelineViewModel.updateClipTransformPreview(selectedTransformLayer.id, transform)
                 },
                 modifier = Modifier.fillMaxSize(),
                 projectWidth = project.settings.resolutionWidth,

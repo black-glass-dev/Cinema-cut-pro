@@ -10,7 +10,7 @@ fun DrawScope.drawAnchorPointOverlay(
     anchorY: Float,
     color: Color = Color.Red
 ) {
-    val radius = 6f / density
+    val radius = 7f * density
     val center = Offset(anchorX, anchorY)
     
     // Draw crosshair
@@ -18,19 +18,19 @@ fun DrawScope.drawAnchorPointOverlay(
         color = color,
         start = Offset(anchorX - radius * 2, anchorY),
         end = Offset(anchorX + radius * 2, anchorY),
-        strokeWidth = 2f / density
+        strokeWidth = 2f * density
     )
     drawLine(
         color = color,
         start = Offset(anchorX, anchorY - radius * 2),
         end = Offset(anchorX, anchorY + radius * 2),
-        strokeWidth = 2f / density
+        strokeWidth = 2f * density
     )
     
     drawCircle(
         color = color,
         radius = radius,
         center = center,
-        style = Stroke(width = 2f / density)
+        style = Stroke(width = 2f * density)
     )
 }

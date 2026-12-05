@@ -38,6 +38,8 @@ fun PlayerViewContainer(
     playheadFrame: Long = 0L,
     onSwitchEngine: (PreviewEngineType) -> Unit = {},
     forceComposeBasicAdjustments: Boolean = false,
+    projectWidth: Int = 1920,
+    projectHeight: Int = 1080,
     modifier: Modifier = Modifier
 ) {
     val renderState = remember(clipTransform, playheadFrame, previewEngine.engineType) {
@@ -77,7 +79,12 @@ fun PlayerViewContainer(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        ViewportTransformLayer(renderState = renderState, colorFilter = currentColorFilter) {
+        ViewportTransformLayer(
+            renderState = renderState,
+            colorFilter = currentColorFilter,
+            projectWidth = projectWidth,
+            projectHeight = projectHeight
+        ) {
             when (previewEngine) {
                 is MotionCamRawPreviewEngine -> {
                     val frameRevision = previewEngine.currentFrameRevision.collectAsState().value

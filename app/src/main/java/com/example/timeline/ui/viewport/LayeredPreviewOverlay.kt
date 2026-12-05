@@ -151,6 +151,8 @@ private fun VideoLayerPlayer(
         clipAdjustments = clip.adjustments,
         playheadFrame = playheadFrame,
         forceComposeBasicAdjustments = true,
+        projectWidth = project.settings.resolutionWidth,
+        projectHeight = project.settings.resolutionHeight,
         modifier = Modifier.fillMaxSize()
     )
 }
@@ -190,7 +192,11 @@ private fun StillImageLayer(
             playheadFrame
         )
     }
-    ViewportTransformLayer(renderState = renderState) {
+    ViewportTransformLayer(
+        renderState = renderState,
+        projectWidth = project.settings.resolutionWidth,
+        projectHeight = project.settings.resolutionHeight
+    ) {
         bitmap?.let { decoded ->
             Image(
                 bitmap = decoded.asImageBitmap(),

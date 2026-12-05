@@ -209,9 +209,11 @@ fun CleanVideoCanvas(
         )
 
         val selectedClipId = timelineState.selectedClipId
-        val selectedTransformLayer = selectedClipId?.let { id ->
+        val selectedTransformClip = selectedClipId?.let { id ->
+            // VIDEO tracks contain both still-image and video clips. Include Main as well as
+            // overlays so the same on-canvas move/scale controls work for either source type.
             project.tracks.asSequence()
-                .filter { !it.isMainLayer && it.type == com.example.timeline.core.TrackType.VIDEO && it.isVisible }
+                .filter { it.type == com.example.timeline.core.TrackType.VIDEO && it.isVisible }
                 .flatMap { track -> track.clips.asSequence() }
                 .firstOrNull { it.id == id && it.isEnabled }
                 ?.takeIf { clip ->
@@ -219,16 +221,16 @@ fun CleanVideoCanvas(
                         project.mediaAssets.any { it.assetId == clip.mediaId }
                 }
         }
-        if (selectedTransformLayer != null) {
+        if (selectedTransformClip != null) {
             TransformHandleOverlay(
-                clip = selectedTransformLayer,
+                clip = selectedTransformClip,
                 currentFrame = playheadFrame,
                 timelineViewModel = timelineViewModel,
                 onUpdateClipTransform = { clip, _, originalProject ->
                     timelineViewModel.commitClipTransformPreview(clip.id, originalProject)
                 },
                 onLiveTransformUpdate = { transform ->
-                    timelineViewModel.updateClipTransformPreview(selectedTransformLayer.id, transform)
+                    timelineViewModel.updateClipTransformPreview(selectedTransformClip.id, transform)
                 },
                 modifier = Modifier.fillMaxSize(),
                 projectWidth = project.settings.resolutionWidth,

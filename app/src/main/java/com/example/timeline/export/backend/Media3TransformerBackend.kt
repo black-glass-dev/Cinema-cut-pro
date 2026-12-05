@@ -117,9 +117,9 @@ internal fun isMedia3CompositorTransformSupported(
         params.positionX.isFinite() && params.positionY.isFinite() &&
         kotlin.math.abs(params.positionX) <= frameWidth / 2f &&
         kotlin.math.abs(params.positionY) <= frameHeight / 2f &&
-        params.rotationDegrees == 0f &&
-        !params.flipHorizontal && !params.flipVertical &&
-        params.anchorX == 0.5f && params.anchorY == 0.5f &&
+        params.rotationDegrees.isFinite() &&
+        params.anchorX.isFinite() && params.anchorX in 0f..1f &&
+        params.anchorY.isFinite() && params.anchorY in 0f..1f &&
         transform.cropParams == CropParams() &&
         !transform.perspectiveParams.enabled &&
         transform.motionBlurParams == MotionBlurParams() &&
@@ -549,13 +549,24 @@ class Media3TransformerBackend internal constructor(
                         projectFrame >= clip.timelineStartFrame && projectFrame < endFrame
                     }
                     val transform = activeClip?.transform ?: ClipTransform.defaultTransform()
+                    val params = transform.transformParams
+                    // Match the preview's pivot semantics: the selected anchor in the clip is
+                    // placed at clip position, then the content is scaled/rotated around it.
+                    val anchorOffsetX = (params.anchorX - 0.5f) * job.settings.resolutionWidth
+                    val anchorOffsetY = (params.anchorY - 0.5f) * job.settings.resolutionHeight
                     return StaticOverlaySettings.Builder()
                         .setBackgroundFrameAnchor(
-                            (transform.positionX * 2f / job.settings.resolutionWidth).coerceIn(-1f, 1f),
-                            (-transform.positionY * 2f / job.settings.resolutionHeight).coerceIn(-1f, 1f)
+                            ((transform.positionX + anchorOffsetX) * 2f / job.settings.resolutionWidth).coerceIn(-1f, 1f),
+                            (-(transform.positionY + anchorOffsetY) * 2f / job.settings.resolutionHeight).coerceIn(-1f, 1f)
                         )
-                        .setOverlayFrameAnchor(0f, 0f)
-                        .setScale(transform.scaleX, transform.scaleY)
+                        .setOverlayFrameAnchor(params.anchorX * 2f - 1f, 1f - params.anchorY * 2f)
+                        .setScale(
+                            transform.scaleX * if (params.flipHorizontal) -1f else 1f,
+                            transform.scaleY * if (params.flipVertical) -1f else 1f
+                        )
+                        // Compose preview angles use screen coordinates (positive clockwise),
+                        // whereas Media3's compositor API documents counter-clockwise degrees.
+                        .setRotationDegrees(-params.rotationDegrees)
                         .setAlphaScale(transform.opacity)
                         .build()
                 }
@@ -999,7 +1010,7 @@ class Media3TransformerBackend internal constructor(
                     frameHeight = settings.resolutionHeight
                 )
             ) {
-                errors += "This export path supports static clip position, scale, and opacity within the frame; rotation, crop, perspective, blend, and transform keyframes are not supported yet."
+                errors += "This export path supports static position, scale, rotation, flips, anchor, and opacity. Animated transform keyframes, crop, perspective, motion blur, and non-normal blend modes are not supported on this export path."
             }
             if (settings.includeAudio && track.id == primaryVideoTrack?.id && clip.volume != 1f && !track.isMuted) {
                 errors += "Per-clip volume changes are not supported by this export path yet."

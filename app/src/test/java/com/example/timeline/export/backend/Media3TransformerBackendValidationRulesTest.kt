@@ -39,6 +39,29 @@ class Media3TransformerBackendValidationRulesTest {
     }
 
     @Test
+    fun staticRotationFlipAndCustomAnchorAreExportableButUnimplementedEditsRemainBlocked() {
+        val base = ClipTransform.defaultTransform()
+        assertTrue(
+            isMedia3CompositorTransformSupported(
+                base.copy(transformParams = base.transformParams.copy(
+                    rotationDegrees = 43f,
+                    flipHorizontal = true,
+                    flipVertical = true,
+                    anchorX = 0.2f,
+                    anchorY = 0.75f
+                ))
+            )
+        )
+        assertFalse(isMedia3CompositorTransformSupported(base.copy(cropParams =
+            com.example.timeline.core.transform.CropParams(cropLeft = 0.1f)
+        )))
+        assertFalse(isMedia3CompositorTransformSupported(base.copy(blendMode =
+            com.example.timeline.core.transform.BlendMode.MULTIPLY
+        )))
+        assertFalse(isMedia3CompositorTransformSupported(base.addRotationKeyframe(0L, 20f)))
+    }
+
+    @Test
     fun extremePositiveImageScalesRemainExportable() {
         val base = ClipTransform.defaultTransform()
         assertTrue(

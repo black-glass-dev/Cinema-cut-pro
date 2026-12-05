@@ -137,8 +137,11 @@ private fun VideoLayerPlayer(
         if (source == null) return@LaunchedEffect
         if (isPlaying) {
             if (!engine.isPlaying) engine.play()
+            // Keep overlay decoders playing continuously. Seeking on small frame-to-frame drift
+            // can repeatedly flush their codecs and starve Main's decoder during multi-track play.
+            // Correct only large synchronization errors; paused scrubbing still seeks exactly.
             val driftUs = sourcePositionUs - engine.currentPositionUs
-            if (kotlin.math.abs(driftUs) > 200_000L) engine.seekTo(sourcePositionUs)
+            if (kotlin.math.abs(driftUs) > 750_000L) engine.seekTo(sourcePositionUs)
         } else {
             engine.pause()
             engine.seekTo(sourcePositionUs)

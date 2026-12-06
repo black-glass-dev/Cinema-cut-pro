@@ -625,7 +625,19 @@ class Media3TransformerBackendExportValidationTest {
     }
 
     @Test
-    fun animatedClipGradesAreRejectedInsteadOfExportingOneStaticFrame() {
+    fun tenBitRequestFailsClosedUntilMain10EncodingIsVerified() {
+        val source = asset("ten-bit-source")
+        val project = project(listOf(source), listOf(clip("ten-bit", source.assetId, 0L)))
+        val backend = Media3TransformerBackend(applicationContext, CodecProbe())
+
+        val result = backend.validate(settings().copy(bitDepth = 10), project)
+
+        assertFalse(result.isValid)
+        assertTrue(result.unsupportedFeatures.any { it.contains("No 10-to-8-bit fallback") })
+    }
+
+    @Test
+    fun animatedClipGradesAreAcceptedForPerFrameEvaluation() {
         val source = asset("animated-source")
         val keyframedGrade = clipGrade(ColorGradeParams(saturation = 1.4f)).copy(
             keyframes = listOf(
@@ -647,7 +659,6 @@ class Media3TransformerBackendExportValidationTest {
 
         val result = backend.validate(settings(), project)
 
-        assertFalse(result.isValid)
-        assertTrue(result.unsupportedFeatures.any { it.contains("Animated clip color grades") })
+        assertTrue(result.unsupportedFeatures.joinToString("\n"), result.isValid)
     }
 }

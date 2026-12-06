@@ -15,7 +15,8 @@ import kotlin.math.pow
 class AdjustmentShaderProgram(
     context: Context,
     useHdr: Boolean,
-    private val provider: () -> VideoAdjustmentParams
+    private val provider: () -> VideoAdjustmentParams,
+    private val frameParamsProvider: ((presentationTimeUs: Long) -> VideoAdjustmentParams)? = null
 ) : BaseGlShaderProgram(useHdr, 1) {
 
     private var glProgram: GlProgram? = null
@@ -44,7 +45,7 @@ class AdjustmentShaderProgram(
             glProgram.setSamplerTexIdUniform("texSampler", inputTexId, 0)
             
             
-            val params = provider()
+            val params = frameParamsProvider?.invoke(presentationTimeUs) ?: provider()
             val gradeEnabled = params.hasActivePreviewEffect()
             glProgram.setIntUniform("uGradeEnabled", if (gradeEnabled) 1 else 0)
 

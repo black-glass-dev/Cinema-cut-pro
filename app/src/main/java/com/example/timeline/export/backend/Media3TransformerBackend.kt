@@ -103,6 +103,21 @@ internal fun shouldIncludeEmbeddedAudio(
     clipHasAudio: List<Boolean>
 ): Boolean = settings.includeAudio && !trackMuted && clipHasAudio.isNotEmpty() && clipHasAudio.all { it }
 
+/** Map source presentation timestamps through the clip trim and timeline in-point. */
+internal fun sourcePresentationTimeToTimelineFrame(
+    presentationTimeUs: Long,
+    sourceInFrame: Long,
+    timelineStartFrame: Long,
+    frameRate: Rational
+): Long? {
+    if (presentationTimeUs < 0L || sourceInFrame < 0L || timelineStartFrame < 0L) return null
+    val sourceFrame = TimelineFrameMath.framesFromMicroseconds(presentationTimeUs, frameRate) ?: return null
+    if (sourceFrame < sourceInFrame) return null
+    return runCatching {
+        Math.addExact(timelineStartFrame, Math.subtractExact(sourceFrame, sourceInFrame))
+    }.getOrNull()
+}
+
 /** Two track timelines can share one decoder/compositor input only when their active intervals do not overlap. */
 internal fun trackIntervalsCanShareRenderInput(
     firstTrack: List<Pair<Long, Long>>,
@@ -180,6 +195,8 @@ class Media3TransformerBackend internal constructor(
         val startPositionUs: Long,
         val endPositionUs: Long,
         val adjustmentParams: VideoAdjustmentParams?,
+        val sourceClip: TimelineClip,
+        val projectTrackIndex: Int,
         val asset: MediaAsset,
         val transform: ClipTransform,
         val isImage: Boolean
@@ -501,7 +518,28 @@ class Media3TransformerBackend internal constructor(
                             // dropping frames before composition, instead of rejecting the export.
                             add(FrameDropEffect.createDefaultFrameDropEffect(job.settings.frameRate.floatValue))
                         }
-                        clipPlan.adjustmentParams?.let { add(createMedia3ClipAdjustmentEffect(it)) }
+                        val animatedGrade = hasAnimatedGrade(project, clipPlan)
+                        if (clipPlan.adjustmentParams != null || animatedGrade) {
+                            val snapshot = clipPlan.adjustmentParams ?: VideoAdjustmentParams.default()
+                            val provider: ((Long) -> VideoAdjustmentParams)? = if (!animatedGrade) null else { ptsUs ->
+                                val timelineFrame = sourcePresentationTimeToTimelineFrame(
+                                    presentationTimeUs = ptsUs,
+                                    sourceInFrame = clipPlan.sourceClip.sourceIn,
+                                    timelineStartFrame = clipPlan.timelineStartFrame,
+                                    frameRate = projectFps
+                                )
+                                val sourceFrame = TimelineFrameMath.framesFromMicroseconds(ptsUs, projectFps)
+                                if (timelineFrame == null || sourceFrame == null) snapshot
+                                else GradeEvaluationEngine.evaluateClipWithAdjustmentLayers(
+                                    project = project,
+                                    clip = clipPlan.sourceClip,
+                                    videoTrackIndex = clipPlan.projectTrackIndex,
+                                    clipGradeFrame = sourceFrame,
+                                    timelineFrame = timelineFrame
+                                )
+                            }
+                            add(createMedia3ClipAdjustmentEffect(snapshot, provider))
+                        }
                         add(
                             Presentation.createForWidthAndHeight(
                                 job.settings.resolutionWidth,
@@ -827,6 +865,9 @@ class Media3TransformerBackend internal constructor(
         if (!capabilities.backendAvailable) errors += "Media3 Transformer is unavailable."
         if (settings.outputFileName.isBlank()) errors += "Enter a file name for the exported MP4."
         if (settings.codec != ExportCodec.H264) errors += "This export path supports H.264 video only."
+        if (settings.bitDepth != 8) {
+            errors += "This Media3 adapter cannot guarantee a 10-bit Main10 bitstream; select 8-bit output. No 10-to-8-bit fallback is performed."
+        }
         if (settings.container != ExportContainer.MP4) errors += "This export path supports MP4 containers only."
         if (settings.resolutionWidth <= 0 || settings.resolutionHeight <= 0 ||
             settings.resolutionWidth % 2 != 0 || settings.resolutionHeight % 2 != 0
@@ -1054,13 +1095,8 @@ class Media3TransformerBackend internal constructor(
                 errors += Media3ClipAdjustmentSupport.validationErrors(effectiveAdjustmentParams)
             }
 
-            // The shared composer renders primary corrections, curves, LUTs, skin-tone
-            // protection, qualifiers, selective HSL, grain, vignette, and channel mixing through
-            // the same effect as preview. What cannot be represented by the static per-clip
-            // parameter block is rejected here instead of being silently dropped.
-            if (clip.colorGrade.keyframes.isNotEmpty()) {
-                errors += "Animated clip color grades are not supported by this export path yet."
-            }
+            // Animated clip/node/layer values are evaluated by the shared frame provider below;
+            // unsupported blend and Color Match modes still fail validation explicitly.
             if (clip.colorGrade.blendMode != "NORMAL") {
                 errors += "Clip color grade blend modes are not supported by this export path yet."
             }
@@ -1068,9 +1104,6 @@ class Media3TransformerBackend internal constructor(
                 errors += "Color Match is not supported by this export path yet."
             }
             clip.colorLayers.layers.filter { it.enabled }.forEach { layer ->
-                if (layer.grade.keyframes.isNotEmpty()) {
-                    errors += "Animated color nodes are not supported by this export path yet."
-                }
                 if (layer.grade.blendMode != "NORMAL") {
                     errors += "Color node blend modes are not supported by this export path yet."
                 }
@@ -1295,6 +1328,8 @@ class Media3TransformerBackend internal constructor(
                     adjustmentParams = effectiveAdjustmentParams(project, projectTrackIndex, timelineClip).takeIf { params ->
                         Media3ClipAdjustmentSupport.hasRenderableAdjustments(params)
                     },
+                    sourceClip = timelineClip,
+                    projectTrackIndex = projectTrackIndex,
                     asset = asset,
                     transform = timelineClip.transform,
                     isImage = isImage
@@ -1322,6 +1357,22 @@ class Media3TransformerBackend internal constructor(
             includeAudio = includeAudio,
             hasHdrInput = allClipPlans.any { it.asset.metadata.videoStreams.any { stream -> stream.isHdr } }
         )
+    }
+
+    private fun hasAnimatedGrade(project: TimelineProject, clipPlan: ExportClipPlan): Boolean {
+        val clip = clipPlan.sourceClip
+        if (clip.adjustments.keyframes.isNotEmpty() || clip.colorGrade.keyframes.isNotEmpty() ||
+            clip.colorLayers.layers.any { it.enabled && it.grade.keyframes.isNotEmpty() }
+        ) return true
+        val clipEnd = runCatching { Math.addExact(clip.timelineStart, clip.duration) }.getOrNull() ?: return false
+        return project.tracks.withIndex().any { (index, track) ->
+            index > clipPlan.projectTrackIndex && track.type == TrackType.ADJUSTMENT &&
+                track.clips.any { layer ->
+                    layer.isEnabled && layer.type == ClipType.ADJUSTMENT &&
+                        layer.timelineStart < clipEnd && clip.timelineStart < layer.timelineEnd &&
+                        layer.adjustments.enabled && layer.adjustments.keyframes.isNotEmpty()
+                }
+        }
     }
 
     /**

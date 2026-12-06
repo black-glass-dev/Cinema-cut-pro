@@ -8,6 +8,10 @@ plugins {
 }
 
 val ffmpegBuildRoot = layout.buildDirectory.dir("ffmpeg-android").get().asFile
+val androidNdkVersion = providers.gradleProperty("androidNdkVersion").orElse("27.2.12479018").get()
+val colorEngineCxxStandard = providers.gradleProperty("colorEngineCxxStandard").orElse("23").get()
+require(androidNdkVersion.isNotBlank()) { "androidNdkVersion must not be blank" }
+require(colorEngineCxxStandard == "23") { "The color engine requires C++23 (colorEngineCxxStandard=23)" }
 val ffmpegGeneratedMarker = ".cinema-cut-pro-ffmpeg-generated"
 val ffmpegGeneratedOutputMarkers = listOf("build", "prefix")
   .map { directory -> ffmpegBuildRoot.resolve("$directory/$ffmpegGeneratedMarker") }
@@ -48,7 +52,7 @@ val releaseSigningConfigured = releaseKeystoreFile?.isFile == true &&
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
-  ndkVersion = providers.gradleProperty("androidNdkVersion").orElse("27.2.12479018").get()
+  ndkVersion = androidNdkVersion
 
   defaultConfig {
     applicationId = "com.aistudio.chromapro.xzvqpw"
@@ -63,6 +67,7 @@ android {
       cmake {
         cppFlags += "-std=c++17"
         arguments += "-DFFMPEG_PREFIX=${ffmpegBuildRoot.resolve("prefix").absolutePath}"
+        arguments += "-DCOLOR_ENGINE_CXX_STANDARD=${colorEngineCxxStandard}"
       }
     }
     ndk {

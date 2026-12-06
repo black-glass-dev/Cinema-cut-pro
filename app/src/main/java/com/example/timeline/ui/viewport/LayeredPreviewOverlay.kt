@@ -41,6 +41,7 @@ import java.io.File
  * The controller owns Main playback; these players are muted and synchronized to the same project
  * frame so overlay clips can overlap and compose simultaneously.
  */
+@androidx.media3.common.util.UnstableApi
 @Composable
 fun LayeredPreviewOverlay(
     project: TimelineProject,

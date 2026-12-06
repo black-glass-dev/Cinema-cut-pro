@@ -6,6 +6,7 @@ import android.content.Context
 internal fun resolveRequestedPreviewEngine(type: PreviewEngineType): PreviewEngineType =
     if (type == PreviewEngineType.AUTO) PreviewEngineType.MEDIA3_FALLBACK else type
 
+@androidx.media3.common.util.UnstableApi
 object PreviewEngineFactory {
     fun createEngine(context: Context, type: PreviewEngineType = PreviewEngineType.AUTO): PreviewEngine {
         val targetType = resolveRequestedPreviewEngine(type)

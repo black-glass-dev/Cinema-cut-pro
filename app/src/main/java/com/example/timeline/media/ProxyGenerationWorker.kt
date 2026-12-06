@@ -9,6 +9,7 @@ import androidx.media3.transformer.ExportException
 import kotlinx.coroutines.CancellationException
 import java.io.File
 
+@androidx.media3.common.util.UnstableApi
 class ProxyGenerationWorker(
     appContext: Context,
     workerParams: WorkerParameters

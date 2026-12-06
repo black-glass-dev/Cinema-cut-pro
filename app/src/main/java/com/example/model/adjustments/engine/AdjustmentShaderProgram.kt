@@ -4,12 +4,13 @@ import android.content.Context
 import android.opengl.GLES20
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.GlProgram
-import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.Size
 import androidx.media3.effect.BaseGlShaderProgram
 import com.example.model.adjustments.VideoAdjustmentParams
 import com.example.model.colorgrade.CurveParams
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
 import kotlin.math.pow
 
 class AdjustmentShaderProgram(
@@ -82,18 +83,52 @@ class AdjustmentShaderProgram(
                 }
             }
 
-            glProgram.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
-            glProgram.setBufferAttribute("aTexCoords", GlUtil.getTextureCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
+            glProgram.setBufferAttribute("aFramePosition", framePositionBuffer(), 4)
+            glProgram.setBufferAttribute("aTexCoords", textureCoordinateBuffer(), 4)
 
             glProgram.bindAttributesAndUniforms()
-            
+
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-            GlUtil.checkGlError()
+            checkGlError()
         } catch (e: Exception) {
             throw VideoFrameProcessingException("Error adjusting video frame", e)
         }
     }
     
+    private fun framePositionBuffer(): FloatBuffer = floatBuffer(
+        floatArrayOf(
+            -1f, -1f, 0f, 1f,
+             1f, -1f, 0f, 1f,
+            -1f,  1f, 0f, 1f,
+             1f,  1f, 0f, 1f
+        )
+    )
+
+    private fun textureCoordinateBuffer(): FloatBuffer = floatBuffer(
+        floatArrayOf(
+            0f, 1f, 0f, 1f,
+            1f, 1f, 0f, 1f,
+            0f, 0f, 0f, 1f,
+            1f, 0f, 0f, 1f
+        )
+    )
+
+    private fun floatBuffer(values: FloatArray): FloatBuffer =
+        ByteBuffer.allocateDirect(values.size * Float.SIZE_BYTES)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .apply { put(values); position(0) }
+
+    private fun checkGlError() {
+        val errors = mutableListOf<Int>()
+        var error = GLES20.glGetError()
+        while (error != GLES20.GL_NO_ERROR) {
+            errors += error
+            error = GLES20.glGetError()
+        }
+        check(errors.isEmpty()) { "OpenGL error(s): ${errors.joinToString { "0x${it.toString(16)}" }}" }
+    }
+
     private fun ensureCurveTexture(curves: CurveParams): Int {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
         if (curveTextureId == 0) {
@@ -129,7 +164,7 @@ class AdjustmentShaderProgram(
             )
             uploadedCurves = curves
         }
-        GlUtil.checkGlError()
+        checkGlError()
         return curveTextureId
     }
 

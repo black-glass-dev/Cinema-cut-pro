@@ -28,7 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicBoolean
 
-@OptIn(UnstableApi::class)
+@UnstableApi
 class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     override val engineType = PreviewEngineType.MEDIA3_FALLBACK
 

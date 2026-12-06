@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.media3.common.Effect
 import com.example.model.adjustments.AdjustmentStack
 
+@androidx.media3.common.util.UnstableApi
 class VideoEffectGraph(
     private val context: Context,
     private val frameProcessor: GpuVideoFrameProcessor = Media3GpuVideoFrameProcessor()

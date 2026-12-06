@@ -12,6 +12,7 @@ interface GpuVideoFrameProcessor {
     fun setParams(params: VideoAdjustmentParams)
 }
 
+@androidx.media3.common.util.UnstableApi
 class Media3GpuVideoFrameProcessor : GpuVideoFrameProcessor {
     private var colorEffect: VideoAdjustmentEffect? = null
 

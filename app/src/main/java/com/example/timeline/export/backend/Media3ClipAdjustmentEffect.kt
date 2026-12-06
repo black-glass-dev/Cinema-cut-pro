@@ -5,6 +5,7 @@ import com.example.model.adjustments.VideoAdjustmentParams
 import com.example.model.adjustments.engine.VideoAdjustmentEffect
 
 /** The export pipeline uses the exact GLSL effect and uniform mapping used by Media3 preview. */
+@androidx.media3.common.util.UnstableApi
 internal fun createMedia3ClipAdjustmentEffect(
     params: VideoAdjustmentParams,
     frameParamsProvider: ((presentationTimeUs: Long) -> VideoAdjustmentParams)? = null

@@ -158,13 +158,19 @@ jobs:
               for issue in root.findall("issue"):
                   issue_id = issue.get("id", "Lint")
                   message = issue.get("message", "").replace("\\n", " ")
+                  severity = issue.get("severity", "Warning")
+                  command = "error" if severity == "Error" else "warning" if severity == "Warning" else "notice"
                   for location in issue.findall("location"):
                       source = Path(location.get("file", "unknown"))
+                      try:
+                          source = source.relative_to(Path.cwd())
+                      except ValueError:
+                          pass
                       line = location.get("line", "1")
-                      text = f"{source}:{line}: {issue_id}: {message}"
+                      text = f"{source}:{line}: {severity} {issue_id}: {message}"
                       lines.append(text)
                       safe = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-                      print(f"::error file={source},line={line},title={issue_id}::{safe}")
+                      print(f"::{command} file={source},line={line},title={issue_id}::{safe}")
           if not lines:
               lines.append("No Android lint XML report was produced by the failed verifier task.")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:

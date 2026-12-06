@@ -47,7 +47,27 @@ bash -n tools/build_ffmpeg_android.sh
 SDK_PATH="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if command -v java >/dev/null 2>&1 && [[ -n "$SDK_PATH" && -d "$SDK_PATH" ]]; then
   echo "Android toolchain detected: running unit tests, assembleDebug and lintDebug"
-  ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon
+  ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+  if ! ./gradlew :app:lintDebug --no-daemon; then
+    python3 - <<'PY'
+import glob
+import xml.etree.ElementTree as ET
+for report in sorted(glob.glob("app/build/reports/lint-results*.xml")):
+    try:
+        root = ET.parse(report).getroot()
+    except ET.ParseError as exc:
+        print(f"Could not parse lint report {report}: {exc}")
+        continue
+    for issue in root.findall("issue"):
+        message = issue.get("message", "").replace("\\n", " ")
+        issue_id = issue.get("id", "Lint")
+        for location in issue.findall("location"):
+            source = location.get("file", "unknown")
+            line = location.get("line", "?")
+            print(f"LINT_DETAIL: {source}:{line}: {issue_id}: {message}")
+PY
+    exit 1
+  fi
   APK="app/build/outputs/apk/debug/app-debug.apk"
   if [[ ! -f "$APK" ]]; then
     echo "ERROR: expected APK missing after successful Gradle tasks: $APK" >&2

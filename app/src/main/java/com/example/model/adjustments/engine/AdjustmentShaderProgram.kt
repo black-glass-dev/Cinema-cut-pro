@@ -80,8 +80,8 @@ class AdjustmentShaderProgram(
                 }
             }
 
-            glProgram.setBufferAttribute("aFramePosition", FRAME_POSITION_VERTICES, 4)
-            glProgram.setBufferAttribute("aTexCoords", TEXTURE_COORDINATE_VERTICES, 4)
+            glProgram.setBufferAttribute("aFramePosition", AdjustmentShaderGeometry.FRAME_POSITION_VERTICES, 4)
+            glProgram.setBufferAttribute("aTexCoords", AdjustmentShaderGeometry.TEXTURE_COORDINATE_VERTICES, 4)
 
             glProgram.bindAttributesAndUniforms()
 
@@ -92,20 +92,6 @@ class AdjustmentShaderProgram(
         }
     }
     
-    private companion object {
-        val FRAME_POSITION_VERTICES = floatArrayOf(
-            -1f, -1f, 0f, 1f,
-             1f, -1f, 0f, 1f,
-            -1f,  1f, 0f, 1f,
-             1f,  1f, 0f, 1f
-        )
-        val TEXTURE_COORDINATE_VERTICES = floatArrayOf(
-            0f, 1f, 0f, 1f,
-            1f, 1f, 0f, 1f,
-            0f, 0f, 0f, 1f,
-            1f, 0f, 0f, 1f
-        )
-    }
 
     private fun checkGlError() {
         val errors = mutableListOf<Int>()

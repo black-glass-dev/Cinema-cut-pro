@@ -4,12 +4,13 @@
 
 ## Checkpoint
 
-- Date: 2026-10-10
+- Date: 2026-12-06
 - Branch: `arena/a2d6ebb0-cinema-cut-pro`
 - Base/starting commit: `dd626c4b938af4730b3e3dc877b44de875506f94`
 - No Android Gradle task has run locally because the sandbox has no JDK/Android SDK.
 - `origin/arena/a2d6ebb0-cinema-cut-pro` contains the unpacked project source. CI builds those tracked files directly; it must not restore source from the stale ZIP archive.
 - The pre-existing `README.md` modification and unrelated workspace files remain unstaged and untouched.
+- The active Media3 shader uses bottom-left-origin texture coordinates paired with its triangle-strip positions; `AdjustmentShaderGeometryTest` pins the coordinate order to prevent vertical-flip regressions.
 
 ## Phase checkpoints
 
@@ -36,12 +37,13 @@
 
 ## Verification actually performed
 
-- `bash tools/verify_color_engine.sh` → PASS: G++ 12.2 build with `-std=c++23 -Wall -Wextra -Wpedantic -O2`, no `-ffast-math`; numerical/fixture tests PASS; ASan+UBSan test binary PASS; source validator PASS; `bash -n tools/build_ffmpeg_android.sh` PASS.
-- `python3 tools/run_native_export_tests.py` → PASS: native export, MotionCam preview renderer, and all three MotionCam decoder host tests.
+- `bash tools/verify_color_engine.sh` → PASS on 2026-12-06: G++ 12 host build, numerical/fixture tests, ASan+UBSan, source validator, all 75 merge fields, JNI lexical checks, and FFmpeg script syntax.
+- `python3 tools/run_native_export_tests.py` → PASS on 2026-12-06: native export, MotionCam preview renderer, and all three MotionCam decoder host tests.
+- GitHub Actions run `47655028391` on `b0910e9` failed before project compilation because the Kotlin Compose Gradle plugin artifact could not be resolved from plugin repositories (`BUILD FAILED in 26s`). This is a dependency-resolution failure, not evidence of an app-source failure; the next push triggers a fresh workflow.
 - Static validator confirms all 75 merge fields, 6 registered JNI signatures already present in the base source, required CMake source references, std140 C++ offsets, GLSL ES 3.00 structure, Gradle/manifest guardrails, and CI steps. It is lexical/static validation—not `kotlinc`, Android lint, GLSL compilation, or device evidence.
 - Source materialization is not part of the CI workflow; the workflow uses the tracked unpacked source tree.
 - `:app:compileDebugKotlin`, `:app:externalNativeBuildDebug`, `:app:testDebugUnitTest`, `:app:assembleDebug`, lint, APK inspection and device QA: **NOT RUN locally**.
-- The workflow push/CI run has not happened yet.
+- A CI run has happened; run `47655028391` failed during external Kotlin Compose plugin resolution before Gradle could compile the project. The subsequent workflow is required to establish Android/JVM status.
 
 ## Status labels
 

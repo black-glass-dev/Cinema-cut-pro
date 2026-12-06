@@ -66,6 +66,7 @@ private fun createStagingExportFile(context: android.content.Context, outputName
     return File(stagingDirectory, "${safeBaseName}_${timestamp}_${suffix}.mp4")
 }
 
+@androidx.media3.common.util.UnstableApi
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExportScreen(

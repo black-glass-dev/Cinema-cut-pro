@@ -131,6 +131,7 @@ class TimelineGestureControllerTest {
             timelineStart = 0L
         )
         val asset = MediaAsset(
+            assetId = "image",
             projectId = "project",
             displayName = "still.jpg",
             originalUriString = "file:///still.jpg",

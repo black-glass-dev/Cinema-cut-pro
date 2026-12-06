@@ -153,7 +153,7 @@ internal fun isMedia3CompositorTransformSupported(
         transform.blendMode == BlendMode.NORMAL
 }
 
-@OptIn(UnstableApi::class)
+@UnstableApi
 internal fun hdrModeForExport(hasHdrInput: Boolean): Int = if (hasHdrInput) {
     Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
 } else {

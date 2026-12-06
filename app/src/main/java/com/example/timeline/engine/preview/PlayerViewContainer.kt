@@ -29,7 +29,7 @@ import com.example.model.adjustments.AdjustmentStack
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 
-@OptIn(UnstableApi::class)
+@UnstableApi
 @Composable
 fun PlayerViewContainer(
     previewEngine: com.example.timeline.engine.preview.PreviewEngine,

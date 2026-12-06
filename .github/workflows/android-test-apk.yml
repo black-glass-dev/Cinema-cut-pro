@@ -135,7 +135,50 @@ jobs:
         run: python3 tools/run_native_export_tests.py
 
       - name: Verify color engine C++23 suite and static contracts
+        id: verify_color_engine
         run: bash tools/verify_color_engine.sh
+
+      - name: Surface Android lint report details
+        if: ${{ failure() && steps.verify_color_engine.outcome == 'failure' }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          lines = []
+          for report in sorted(glob.glob("app/build/reports/lint-results*.xml")):
+              try:
+                  root = ET.parse(report).getroot()
+              except ET.ParseError as exc:
+                  lines.append(f"Could not parse {report}: {exc}")
+                  continue
+              for issue in root.findall("issue"):
+                  issue_id = issue.get("id", "Lint")
+                  message = issue.get("message", "").replace("\\n", " ")
+                  for location in issue.findall("location"):
+                      source = Path(location.get("file", "unknown"))
+                      line = location.get("line", "1")
+                      text = f"{source}:{line}: {issue_id}: {message}"
+                      lines.append(text)
+                      safe = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                      print(f"::error file={source},line={line},title={issue_id}::{safe}")
+          if not lines:
+              lines.append("No Android lint XML report was produced by the failed verifier task.")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n### Android lint report details\n\n```text\n" + "\n".join(lines) + "\n```\n")
+          PY
+
+      - name: Upload Android lint report
+        if: ${{ failure() && steps.verify_color_engine.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: android-lint-report-${{ github.run_number }}-${{ github.run_attempt }}
+          path: app/build/reports/lint-results*.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Check FFmpeg build script syntax
         run: bash -n tools/build_ffmpeg_android.sh

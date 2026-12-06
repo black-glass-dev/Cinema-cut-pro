@@ -8,6 +8,7 @@ import com.example.model.adjustments.VideoAdjustmentParams
 interface GpuVideoFrameProcessor {
     fun setup(context: Context)
     fun release()
+    @androidx.media3.common.util.UnstableApi
     fun getMedia3Effects(): List<Effect>
     fun setParams(params: VideoAdjustmentParams)
 }

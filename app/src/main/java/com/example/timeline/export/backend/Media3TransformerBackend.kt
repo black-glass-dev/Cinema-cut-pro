@@ -166,7 +166,7 @@ internal interface Media3CodecSupportProbe {
     fun hasMcrawIntermediateEncoder(width: Int, height: Int, frameRate: Float, bitrate: Int): Boolean = false
 }
 
-@OptIn(UnstableApi::class)
+@UnstableApi
 class Media3TransformerBackend internal constructor(
     context: Context,
     private val codecSupportProbe: Media3CodecSupportProbe = AndroidMedia3CodecSupportProbe

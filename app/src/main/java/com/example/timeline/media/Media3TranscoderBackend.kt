@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
+@androidx.media3.common.util.UnstableApi
 class Media3TranscoderBackend(private val context: Context) : TranscoderBackend {
     override val isAvailable: Boolean = true
     override val name: String = "Media3 Transformer"

@@ -8,7 +8,7 @@ import androidx.media3.common.util.Size
 import androidx.media3.effect.BaseGlShaderProgram
 import com.example.model.adjustments.VideoAdjustmentParams
 
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@androidx.media3.common.util.UnstableApi
 class SharpenShaderProgram(
     context: Context,
     useHdr: Boolean,

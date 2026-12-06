@@ -5,6 +5,7 @@ import com.example.model.adjustments.VideoAdjustmentParams
 import com.example.model.adjustments.WhiteBalanceTemperature
 import kotlin.math.pow
 
+@androidx.media3.common.util.UnstableApi
 object AdjustmentUniformBinder {
     private fun GlProgram.safeFloat(name: String, value: Float) { try { setFloatUniform(name, value) } catch (e: Exception) {} }
     private fun GlProgram.safeInt(name: String, value: Int) { try { setIntUniform(name, value) } catch (e: Exception) {} }

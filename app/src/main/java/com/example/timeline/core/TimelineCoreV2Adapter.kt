@@ -587,7 +587,7 @@ object TimelineCoreV2Adapter {
             .multiply(BigInteger.valueOf(fps.numerator.toLong()))
         val denominator = BigInteger.valueOf(1_000_000L)
             .multiply(BigInteger.valueOf(fps.denominator.toLong()))
-        return numerator.divide(denominator).longValueExact()
+        return numerator.divide(denominator).longValueExactCompat()
     }
 
     private fun errorName(code: Long): String = when (code.toInt()) {

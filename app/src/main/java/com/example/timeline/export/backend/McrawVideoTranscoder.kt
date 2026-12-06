@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import com.example.timeline.core.Rational
+import com.example.timeline.core.longValueExactCompat
 import com.example.timeline.core.TimelineFrameMath
 import com.example.timeline.media.FrameRate
 import com.example.timeline.media.NativeMcrawDecoder
@@ -44,7 +45,7 @@ internal fun mcrawFrameRangeForTimeUs(
             .multiply(BigInteger.valueOf(sourceFrameRate.numerator.toLong()))
         val division = numerator.divideAndRemainder(denominator)
         val rounded = if (roundUp && division[1] != BigInteger.ZERO) division[0].add(BigInteger.ONE) else division[0]
-        return runCatching { rounded.longValueExact() }.getOrNull()
+        return runCatching { rounded.longValueExactCompat() }.getOrNull()
     }
 
     val firstFrame = frameIndex(startPositionUs, roundUp = false) ?: return null

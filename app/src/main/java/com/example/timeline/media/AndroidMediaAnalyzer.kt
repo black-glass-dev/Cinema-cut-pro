@@ -7,6 +7,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import com.example.timeline.core.Rational
+import com.example.timeline.core.longValueExactCompat
 import com.example.timeline.core.TimelineFrameMath
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -318,7 +319,7 @@ class AndroidMediaAnalyzer(
         val scale = decimal.scale().coerceAtLeast(0)
         if (scale > 6) return null
         val numerator = try {
-            decimal.movePointRight(scale).setScale(0, RoundingMode.UNNECESSARY).longValueExact()
+            decimal.movePointRight(scale).setScale(0, RoundingMode.UNNECESSARY).longValueExactCompat()
         } catch (_: ArithmeticException) {
             return null
         }

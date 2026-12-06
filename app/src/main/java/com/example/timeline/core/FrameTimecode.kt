@@ -39,6 +39,6 @@ object FrameTimecode {
             .add(BigInteger.valueOf(seconds))
         return totalSeconds.multiply(BigInteger.valueOf(nominalFps))
             .add(BigInteger.valueOf(frames))
-            .longValueExact()
+            .longValueExactCompat()
     }
 }

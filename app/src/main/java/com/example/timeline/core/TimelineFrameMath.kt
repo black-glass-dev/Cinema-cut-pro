@@ -78,7 +78,7 @@ object TimelineFrameMath {
         val division = numerator.divideAndRemainder(denominator)
         val rounded = if (division[1] == BigInteger.ZERO) division[0] else division[0].add(BigInteger.ONE)
         return try {
-            rounded.longValueExact()
+            rounded.longValueExactCompat()
         } catch (_: ArithmeticException) {
             null
         }
@@ -97,7 +97,7 @@ object TimelineFrameMath {
         }
         if (rounded <= BigInteger.ZERO) return null
         return try {
-            rounded.longValueExact()
+            rounded.longValueExactCompat()
         } catch (_: ArithmeticException) {
             null
         }
@@ -116,7 +116,7 @@ object TimelineFrameMath {
         var denominator = BigInteger.ONE
         denominatorFactors.forEach { denominator = denominator.multiply(BigInteger.valueOf(it)) }
         return try {
-            numerator.divide(denominator).longValueExact()
+            numerator.divide(denominator).longValueExactCompat()
         } catch (_: ArithmeticException) {
             null
         }

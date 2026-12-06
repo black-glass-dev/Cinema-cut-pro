@@ -1,6 +1,7 @@
 package com.example.timeline.export.model
 
 import com.example.timeline.core.ProjectSettings
+import com.example.timeline.core.longValueExactCompat
 import com.example.timeline.core.Rational
 import com.example.timeline.core.TimelineFrameMath
 import java.math.BigInteger
@@ -89,7 +90,7 @@ object ExportHelper {
         return try {
             bitsPerSecond.multiply(BigInteger.valueOf(durationUs))
                 .divide(BigInteger.valueOf(8_000_000L))
-                .longValueExact()
+                .longValueExactCompat()
         } catch (_: ArithmeticException) {
             null
         }

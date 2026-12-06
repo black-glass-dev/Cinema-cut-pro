@@ -48,6 +48,7 @@ val releaseSigningConfigured = releaseKeystoreFile?.isFile == true &&
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
+  ndkVersion = providers.gradleProperty("androidNdkVersion").orElse("27.2.12479018").get()
 
   defaultConfig {
     applicationId = "com.aistudio.chromapro.xzvqpw"

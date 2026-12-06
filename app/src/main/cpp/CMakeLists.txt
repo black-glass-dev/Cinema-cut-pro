@@ -2,6 +2,24 @@
 cmake_minimum_required(VERSION 3.22.1)
 project("videoeditor")
 
+# Use 16 KiB-compatible ELF load segment alignment for Android 15+ devices.
+add_link_options("-Wl,-z,max-page-size=16384")
+
+# Portable FP32 color-engine reference core. JNI/preview/export wiring is tracked separately.
+add_library(
+        native_color_engine
+        STATIC
+        color_engine/color_matrices.cpp
+        color_engine/grade_processor_cpu.cpp
+        color_engine/lut_engine.cpp
+        color_engine/media_color_prober.cpp
+        color_engine/scopes.cpp
+        color_engine/sha256.cpp
+        color_engine/transfer_functions.cpp)
+target_compile_features(native_color_engine PUBLIC cxx_std_23)
+target_include_directories(native_color_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/color_engine")
+target_compile_options(native_color_engine PRIVATE -Wall -Wextra -Wpedantic)
+
 # The app target consumes the C++23 v2 core; keep host tests/benchmarks in the root CMake project.
 set(TL_BUILD_TESTS OFF CACHE BOOL "Build Timeline Core v2 host tests" FORCE)
 set(TL_BUILD_BENCHMARKS OFF CACHE BOOL "Build Timeline Core v2 host benchmarks" FORCE)

@@ -36,7 +36,9 @@ data class ExportSettings(
     val includeWatermark: Boolean = false,
     val watermarkSettings: WatermarkSettings? = null,
     val socialPreset: String? = null,
-    val batchExportGroupId: String? = null
+    val batchExportGroupId: String? = null,
+    /** Requested output precision. 10-bit is rejected unless the backend can guarantee it. */
+    val bitDepth: Int = 8
 ) {
     enum class BitrateMode {
         AUTO,

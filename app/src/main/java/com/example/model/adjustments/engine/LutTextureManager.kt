@@ -6,7 +6,7 @@ import com.example.model.colorgrade.lut.LutData
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-object LutTextureManager {
+class LutTextureManager {
     private var currentLutId: String? = null
     private var lutTexId: Int = -1
     private var lutSize: Int = 0
@@ -17,7 +17,12 @@ object LutTextureManager {
             return -1
         }
         
-        val id = lutData.title + "_" + lutData.size
+        val id = buildString {
+            append(lutData.contentSha256)
+            append(':').append(lutData.size)
+            append(':').append(lutData.domainMin.joinToString(",") { java.lang.Float.floatToIntBits(it).toString(16) })
+            append(':').append(lutData.domainMax.joinToString(",") { java.lang.Float.floatToIntBits(it).toString(16) })
+        }
         if (currentLutId == id && lutTexId != -1) {
             return lutTexId
         }

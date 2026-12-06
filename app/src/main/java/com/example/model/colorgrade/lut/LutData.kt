@@ -14,6 +14,18 @@ data class LutData(
     val domainMax: FloatArray,
     val cubeData: FloatArray // 3D Array flattened: r, g, b per entry. r changes fastest, then g, then b. size needed: size*size*size*3
 ) {
+    /** Content identity for GL/cache keys; evaluated once, including the declared input domain. */
+    val contentSha256: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val input = java.nio.ByteBuffer.allocate((1 + domainMin.size + domainMax.size + cubeData.size) * 4)
+            .order(java.nio.ByteOrder.BIG_ENDIAN)
+        input.putInt(size)
+        domainMin.forEach { input.putInt(java.lang.Float.floatToIntBits(it)) }
+        domainMax.forEach { input.putInt(java.lang.Float.floatToIntBits(it)) }
+        cubeData.forEach { input.putInt(java.lang.Float.floatToIntBits(it)) }
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(input.array())
+            .joinToString("") { byte -> "%02x".format(byte) }
+    }
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (javaClass != other?.javaClass) return false

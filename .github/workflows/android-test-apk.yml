@@ -134,6 +134,9 @@ jobs:
       - name: Run native C++ host tests
         run: python3 tools/run_native_export_tests.py
 
+      - name: Verify color engine C++23 suite and static contracts
+        run: bash tools/verify_color_engine.sh
+
       - name: Check FFmpeg build script syntax
         run: bash -n tools/build_ffmpeg_android.sh
 
@@ -201,6 +204,10 @@ jobs:
           grep -F "targetSdkVersion:'36'" <<< "$badging"
           grep -F "native-code: 'arm64-v8a'" <<< "$badging"
           ls -lh "$apk"
+
+      - name: Verify APK ELF 16 KiB page alignment
+        if: ${{ steps.build_apk.outcome == 'success' }}
+        run: python3 tools/check_elf_16k_alignment.py app/build/outputs/apk/debug/app-debug.apk
 
       - name: Surface APK assembly failure details
         if: ${{ failure() && steps.build_apk.outcome == 'failure' }}

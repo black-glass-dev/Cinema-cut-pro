@@ -1,0 +1,103 @@
+#include "color_matrices.hpp"
+#include "grade_processor_cpu.hpp"
+#include "lut_engine.hpp"
+#include "media_color_prober.hpp"
+#include "scopes.hpp"
+#include "sha256.hpp"
+#include "transfer_functions.hpp"
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <string>
+#include <sstream>
+#include <vector>
+
+using namespace cinema::color;
+namespace {
+int failures=0;
+void check(bool ok,const char* name) { if(!ok) { std::cerr<<"FAIL: "<<name<<'\n'; ++failures; } }
+bool near(float a,float b,float e=2e-4F) { return std::fabs(a-b)<=e; }
+void transfer_tests() {
+  check(near(encode_srgb(0.0F),0.0F)&&near(encode_srgb(1.0F),1.0F),"sRGB anchors");
+  check(near(encode_srgb(0.0031308F),0.0404499F,2e-5F),"sRGB toe");
+  check(near(encode_bt709(0.018F),0.0812479F,2e-4F),"BT.709 toe");
+  check(near(encode_pq_nits(0.0F),0.00000073F,2e-6F),"PQ black anchor");
+  check(near(encode_pq_nits(10000.0F),1.0F,2e-5F),"PQ 10000 nit anchor");
+  check(near(encode_hlg(1.0F),1.0F,2e-5F),"HLG white anchor");
+  for(auto t:{TransferFunction::srgb,TransferFunction::bt709,TransferFunction::bt1886,TransferFunction::hlg,TransferFunction::pq_st2084,TransferFunction::sony_slog3,TransferFunction::panasonic_vlog,TransferFunction::davinci_intermediate}) {
+    for(float x:{0.0F,0.001F,0.01F,0.18F,0.5F,1.0F,2.0F}) {
+      float source=x; if(t==TransferFunction::pq_st2084) source=x*10000.0F;
+      const auto e=encode(t,source); const auto d=decode(t,e.value);
+      check(static_cast<bool>(e)&&static_cast<bool>(d)&&near(source,d.value,std::max(1e-3F,std::fabs(source)*0.002F)),"transfer round trip");
+    }
+  }
+  check(!encode(TransferFunction::lut_required,0.5F),"unknown log explicit LUT_REQUIRED");
+  check(!decode(TransferFunction::srgb,std::numeric_limits<float>::infinity()),"non-finite rejected");
+  check(decode_srgb(-0.25F)<0.0F,"open-domain negative sRGB");
+  check(encode_srgb(1.25F)>1.0F,"open-domain superwhite sRGB");
+}
+void matrix_tests() {
+  const auto m=rec709_to_xyz_d65();
+  for(Vec3 n: {Vec3{1,1,1},Vec3{0.18F,0.18F,0.18F},Vec3{4,4,4}}) { const auto xyz=m.apply(n); const auto rgb=xyz_d65_to_rec709().apply(xyz); check(near(rgb.r,n.r)&&near(rgb.g,n.g)&&near(rgb.b,n.b),"D65 neutral/matrix inverse"); }
+  const auto adapt=bradford_adaptation(0.3127F,0.3290F,0.3127F,0.3290F);
+  check(static_cast<bool>(adapt),"Bradford adaptation D65 valid");
+  const auto w=adapt.value.apply({0.9504559F,1.0F,1.0890578F}); check(near(w.r,0.9504559F,1e-3F)&&near(w.g,1.0F,1e-3F)&&near(w.b,1.0890578F,1e-3F),"Bradford D65 neutral");
+  check(!bradford_adaptation(0,0,0.3127F,0.3290F),"Bradford invalid white rejected");
+}
+void lut_tests() {
+  const std::string cube="TITLE \"Identity\"\nLUT_1D_SIZE 2\n0 0 0\n1 1 1\n";
+  auto one=CubeLut::parse(cube); check(static_cast<bool>(one),"1D cube parse");
+  if(one) { auto p=one.value.apply({0.25F,0.5F,0.75F}); check(p&&near(p.value.r,0.25F)&&near(p.value.g,0.5F)&&near(p.value.b,0.75F),"1D interpolation"); check(one.value.content_hash==""?false:one.value.content_hash.size()==64,"LUT content hash"); }
+  auto bad=CubeLut::parse("LUT_3D_SIZE 2\n0 0 0\n"); check(!bad,"malformed cube rejected");
+  auto unsupported=CubeLut::parse("LUT_1D_INPUT_RANGE 0 1\nLUT_1D_SIZE 2\n0 0 0\n1 1 1\n"); check(!unsupported,"unsupported range explicit error");
+  std::vector<Vec3> id; for(int b=0;b<2;++b)for(int g=0;g<2;++g)for(int r=0;r<2;++r)id.push_back({float(r),float(g),float(b)});
+  const auto p=tetrahedral_sample(id,2,{0.2F,0.4F,0.7F}); check(near(p.r,0.2F)&&near(p.g,0.4F)&&near(p.b,0.7F),"tetrahedral identity");
+  std::ostringstream cube3d; cube3d<<"LUT_3D_SIZE 2\nDOMAIN_MIN -1 -1 -1\nDOMAIN_MAX 1 1 1\n";
+  for(int b=0;b<2;++b) for(int g=0;g<2;++g) for(int r=0;r<2;++r) cube3d<<r<<' '<<g<<' '<<b<<'\n';
+  const auto parsed3d=CubeLut::parse(cube3d.str());
+  check(parsed3d&&parsed3d.value.size_3d==2&&parsed3d.value.three_d.size()==8,"3D cube parse and domain declarations");
+  if(parsed3d) { const auto mapped=parsed3d.value.apply({-1.0F,0.0F,1.0F}); check(mapped&&near(mapped.value.r,0.0F)&&near(mapped.value.g,0.5F)&&near(mapped.value.b,1.0F),"3D cube domain mapping/interpolation"); }
+}
+void cpu_and_scope_tests() {
+  const GradeNodeParams node{1.0F,1.0F,{0.1F,0.0F,0.0F},1.0F};
+  const auto p=process_nodes({0.5F,0.5F,0.5F},std::span<const GradeNodeParams>(&node,1));
+  check(p&&near(p.value.r,1.1F)&&near(p.value.g,1.0F),"CPU FP32 grading and open domain");
+  const auto baked=bake_3d_lut(std::span<const GradeNodeParams>(&node,1),2);
+  check(baked&&baked.value.size()==8&&near(baked.value.back().r,2.1F),"CPU FP32 3D LUT bake");
+  check(!bake_3d_lut(std::span<const GradeNodeParams>(&node,1),1),"invalid LUT bake size rejected");
+  const Vec3 pixels[]={{0,0,0},{1,1,1},{2,0.5F,-0.1F}}; const auto scope=compute_scopes(pixels);
+  check(scope&&scope.value.histogram.size()==256&&scope.value.channel_clips[0]==1&&scope.value.channel_clips[2]==1,"scope histogram/waveform/clips");
+  check(!compute_scopes(pixels,{0,0,256,true}),"invalid scope dimensions rejected");
+}
+void metadata_and_fuzz_tests() {
+  const std::uint8_t fixture[]={0,0,0,19,'c','o','l','r','n','c','l','x',0,9,0,16,0,9,0x80};
+  const auto parsed=probe_iso_bmff_color(fixture);
+  check(parsed&&parsed.value.has_nclx&&parsed.value.primaries==9&&parsed.value.transfer==16&&parsed.value.full_range,"ISO BMFF nclx fixture");
+  std::vector<std::uint8_t> hevcBox(27,0); hevcBox[3]=27; hevcBox[4]='h';hevcBox[5]='v';hevcBox[6]='c';hevcBox[7]='C';hevcBox[8]=1;hevcBox[9]=2;hevcBox[24]=1;hevcBox[25]=2;hevcBox[26]=1;
+  const auto hevc=probe_iso_bmff_color(hevcBox); check(hevc&&hevc.value.bit_depth==10&&hevc.value.codec_profile_idc==2&&hevc.value.chroma_format_idc==1,"hvcC Main10 4:2:0 parse");
+  std::vector<std::uint8_t> av1Box={0,0,0,12,'a','v','1','C',0x81,0,0x40,0x0c};
+  const auto av1=probe_iso_bmff_color(av1Box); check(av1&&av1.value.bit_depth==10&&av1.value.chroma_format_idc==1,"av1C 10-bit 4:2:0 parse");
+  std::vector<std::uint8_t> hdrBoxes;
+  auto appendBox=[&](const char* name,std::size_t payloadSize) { const std::size_t start=hdrBoxes.size(); const std::uint32_t total=static_cast<std::uint32_t>(8+payloadSize); hdrBoxes.insert(hdrBoxes.end(),{static_cast<std::uint8_t>(total>>24U),static_cast<std::uint8_t>(total>>16U),static_cast<std::uint8_t>(total>>8U),static_cast<std::uint8_t>(total),static_cast<std::uint8_t>(name[0]),static_cast<std::uint8_t>(name[1]),static_cast<std::uint8_t>(name[2]),static_cast<std::uint8_t>(name[3])}); hdrBoxes.resize(start+total,0); };
+  appendBox("mdcv",24); appendBox("clli",4); appendBox("dvcC",4);
+  const auto hdr=probe_iso_bmff_color(hdrBoxes); check(hdr&&hdr.value.has_mastering_display_metadata&&hdr.value.has_content_light_metadata&&hdr.value.has_dolby_vision_configuration,"HDR10 static metadata and Dolby Vision markers");
+  const auto pq=resolve_cicp_transfer(16); check(pq.transfer==TransferFunction::pq_st2084&&pq.confidence==DetectionConfidence::codec_cicp,"CICP PQ exact mapping");
+  const auto unknown=resolve_cicp_transfer(999); check(unknown.transfer==TransferFunction::lut_required&&unknown.confidence==DetectionConfidence::unknown,"unknown CICP requires LUT");
+  const auto primaries=resolve_cicp_primaries(9); check(primaries.primaries==ColorPrimaries::rec2020,"CICP Rec.2020 primaries");
+  const std::uint8_t truncated[]={0,0,0,27,'c','o','l','r','n','c','l','x'};
+  check(!probe_iso_bmff_color(truncated),"truncated box rejected");
+  std::uint32_t seed=0x6d2b79f5U;
+  for(std::size_t n=0;n<512;++n) {
+    std::vector<std::uint8_t> bytes(n);
+    for(auto& b:bytes) { seed^=seed<<13U; seed^=seed>>17U; seed^=seed<<5U; b=static_cast<std::uint8_t>(seed); }
+    (void)probe_iso_bmff_color(bytes);
+  }
+}
+void abi_and_hash_tests() { check(sha256_hex("abc")=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","SHA-256 known vector"); check(sizeof(GradeUniformBlock)==48,"std140 host struct ABI"); }
+}
+int main() {
+  transfer_tests(); matrix_tests(); lut_tests(); cpu_and_scope_tests(); metadata_and_fuzz_tests(); abi_and_hash_tests();
+  if(failures) { std::cerr<<failures<<" host test(s) failed\n"; return EXIT_FAILURE; }
+  std::cout<<"color_engine host tests: PASS\n"; return EXIT_SUCCESS;
+}

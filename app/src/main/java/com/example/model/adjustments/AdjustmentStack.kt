@@ -105,60 +105,120 @@ data class AdjustmentStack(
     }
 
     fun mergeWithAdjustmentLayer(layerStack: AdjustmentStack): VideoAdjustmentParams {
-        // Evaluate blend of parameters. For simplified numeric properties, doing an additive or multiplicative blend
-        // based on the properties.
-        // For right now, returning layerStack params merged additively as an example mechanism
-
-        val alpha = layerStack.opacity
-        if (alpha == 0f || !layerStack.enabled) return this.params
-
-        val base = this.params
+        val alpha = layerStack.opacity.coerceIn(0f, 1f)
+        if (alpha == 0f || !layerStack.enabled) return params
+        val base = params
         val overlay = layerStack.params
         return base.copy(
-            exposureStops = base.exposureStops + (overlay.exposureStops * alpha),
-            brightness = base.brightness + (overlay.brightness * alpha),
-            contrast = base.contrast + (overlay.contrast * alpha),
-            highlights = base.highlights + (overlay.highlights * alpha),
-            shadows = base.shadows + (overlay.shadows * alpha),
-            whites = base.whites + (overlay.whites * alpha),
-            blacks = base.blacks + (overlay.blacks * alpha),
-            fade = base.fade + (overlay.fade * alpha),
-            saturation = base.saturation * (1f + ((overlay.saturation - 1f) * alpha)),
-            vibrance = base.vibrance + (overlay.vibrance * alpha),
-            temperature = base.temperature + (overlay.temperature * alpha),
-            tint = base.tint + (overlay.tint * alpha),
-            sharpness = base.sharpness + (overlay.sharpness * alpha),
-            clarity = base.clarity + (overlay.clarity * alpha),
-            structure = base.structure + (overlay.structure * alpha),
-            dehaze = base.dehaze + (overlay.dehaze * alpha),
-            vignetteAmount = base.vignetteAmount + (overlay.vignetteAmount * alpha),
-            grainAmount = base.grainAmount + (overlay.grainAmount * alpha),
-            lift = Vector3(
-                base.lift.x + overlay.lift.x * alpha,
-                base.lift.y + overlay.lift.y * alpha,
-                base.lift.z + overlay.lift.z * alpha
-            ),
-            gamma = Vector3(
-                base.gamma.x * (1f + (overlay.gamma.x - 1f) * alpha),
-                base.gamma.y * (1f + (overlay.gamma.y - 1f) * alpha),
-                base.gamma.z * (1f + (overlay.gamma.z - 1f) * alpha)
-            ),
-            gain = Vector3(
-                base.gain.x * (1f + (overlay.gain.x - 1f) * alpha),
-                base.gain.y * (1f + (overlay.gain.y - 1f) * alpha),
-                base.gain.z * (1f + (overlay.gain.z - 1f) * alpha)
-            ),
-            offsetWheel = Vector3(
-                base.offsetWheel.x + overlay.offsetWheel.x * alpha,
-                base.offsetWheel.y + overlay.offsetWheel.y * alpha,
-                base.offsetWheel.z + overlay.offsetWheel.z * alpha
-            ),
-            redChannelMultiplier = base.redChannelMultiplier * (1f + ((overlay.redChannelMultiplier - 1f) * alpha)),
-            greenChannelMultiplier = base.greenChannelMultiplier * (1f + ((overlay.greenChannelMultiplier - 1f) * alpha)),
-            blueChannelMultiplier = base.blueChannelMultiplier * (1f + ((overlay.blueChannelMultiplier - 1f) * alpha)),
-            curves = blendCurves(base.curves, overlay.curves, alpha)
+            exposureStops = blendScalar(base.exposureStops, overlay.exposureStops, 0f, alpha),
+            brightness = blendScalar(base.brightness, overlay.brightness, 0f, alpha),
+            contrast = blendScalar(base.contrast, overlay.contrast, 0f, alpha),
+            highlights = blendScalar(base.highlights, overlay.highlights, 0f, alpha),
+            shadows = blendScalar(base.shadows, overlay.shadows, 0f, alpha),
+            whites = blendScalar(base.whites, overlay.whites, 0f, alpha),
+            blacks = blendScalar(base.blacks, overlay.blacks, 0f, alpha),
+            fade = blendScalar(base.fade, overlay.fade, 0f, alpha),
+            saturation = base.saturation * (1f + (overlay.saturation - 1f) * alpha),
+            vibrance = blendScalar(base.vibrance, overlay.vibrance, 0f, alpha),
+            temperature = blendScalar(base.temperature, overlay.temperature, 0f, alpha),
+            temperatureKelvin = blendNullableScalar(base.temperatureKelvin, overlay.temperatureKelvin, alpha),
+            tint = blendScalar(base.tint, overlay.tint, 0f, alpha),
+            sharpness = blendScalar(base.sharpness, overlay.sharpness, 0f, alpha),
+            clarity = blendScalar(base.clarity, overlay.clarity, 0f, alpha),
+            structure = blendScalar(base.structure, overlay.structure, 0f, alpha),
+            dehaze = blendScalar(base.dehaze, overlay.dehaze, 0f, alpha),
+            grainAmount = blendScalar(base.grainAmount, overlay.grainAmount, 0f, alpha),
+            grainSize = blendScalar(base.grainSize, overlay.grainSize, 0.5f, alpha),
+            grainRoughness = blendScalar(base.grainRoughness, overlay.grainRoughness, 0.5f, alpha),
+            vignetteAmount = blendScalar(base.vignetteAmount, overlay.vignetteAmount, 0f, alpha),
+            vignetteMidpoint = blendScalar(base.vignetteMidpoint, overlay.vignetteMidpoint, 0.5f, alpha),
+            vignetteFeather = blendScalar(base.vignetteFeather, overlay.vignetteFeather, 0.5f, alpha),
+            vignetteRoundness = blendScalar(base.vignetteRoundness, overlay.vignetteRoundness, 0f, alpha),
+            lift = blendVector(base.lift, overlay.lift, Vector3.ZERO, alpha),
+            gamma = blendVector(base.gamma, overlay.gamma, Vector3.ONE, alpha),
+            gain = blendVector(base.gain, overlay.gain, Vector3.ONE, alpha),
+            offsetWheel = blendVector(base.offsetWheel, overlay.offsetWheel, Vector3.ZERO, alpha),
+            skinToneProtection = blendScalar(base.skinToneProtection, overlay.skinToneProtection, 0f, alpha),
+            skinToneShowMask = if (alpha >= 0.5f) overlay.skinToneShowMask else base.skinToneShowMask,
+            skinToneHueCenter = blendScalar(base.skinToneHueCenter, overlay.skinToneHueCenter, 0.083f, alpha),
+            skinToneHueWidth = blendScalar(base.skinToneHueWidth, overlay.skinToneHueWidth, 0.05f, alpha),
+            shadowColorBalance = blendVector(base.shadowColorBalance, overlay.shadowColorBalance, Vector3.ZERO, alpha),
+            midtoneColorBalance = blendVector(base.midtoneColorBalance, overlay.midtoneColorBalance, Vector3.ZERO, alpha),
+            highlightColorBalance = blendVector(base.highlightColorBalance, overlay.highlightColorBalance, Vector3.ZERO, alpha),
+            shadowLumaRange = blendArray(base.shadowLumaRange, overlay.shadowLumaRange, floatArrayOf(0f, 0.33f), alpha),
+            midtoneLumaRange = blendArray(base.midtoneLumaRange, overlay.midtoneLumaRange, floatArrayOf(0.33f, 0.66f), alpha),
+            highlightLumaRange = blendArray(base.highlightLumaRange, overlay.highlightLumaRange, floatArrayOf(0.66f, 1.0f), alpha),
+            inputLogType = if (alpha >= 0.5f) overlay.inputLogType else base.inputLogType,
+            hslHue = blendNullableArray(base.hslHue, overlay.hslHue, FloatArray(8), alpha),
+            hslSat = blendNullableArray(base.hslSat, overlay.hslSat, FloatArray(8), alpha),
+            hslLum = blendNullableArray(base.hslLum, overlay.hslLum, FloatArray(8), alpha),
+            curves = blendCurves(base.curves, overlay.curves, alpha),
+            lutId = if (alpha >= 0.5f) overlay.lutId else base.lutId,
+            lutIntensity = blendScalar(base.lutIntensity, overlay.lutIntensity, 1f, alpha),
+            inputLogProfile = if (alpha >= 0.5f) overlay.inputLogProfile else base.inputLogProfile,
+            inputColorSpace = if (alpha >= 0.5f) overlay.inputColorSpace else base.inputColorSpace,
+            outputColorSpace = if (alpha >= 0.5f) overlay.outputColorSpace else base.outputColorSpace,
+            toneMappingMode = if (alpha >= 0.5f) overlay.toneMappingMode else base.toneMappingMode,
+            highlightRolloff = blendScalar(base.highlightRolloff, overlay.highlightRolloff, 0f, alpha),
+            qualEnabled = if (alpha >= 0.5f) overlay.qualEnabled else base.qualEnabled,
+            qualHueCenter = blendScalar(base.qualHueCenter, overlay.qualHueCenter, 0.5f, alpha),
+            qualHueWidth = blendScalar(base.qualHueWidth, overlay.qualHueWidth, 0.1f, alpha),
+            qualHueFeather = blendScalar(base.qualHueFeather, overlay.qualHueFeather, 0.05f, alpha),
+            qualSatMin = blendScalar(base.qualSatMin, overlay.qualSatMin, 0f, alpha),
+            qualSatMax = blendScalar(base.qualSatMax, overlay.qualSatMax, 1f, alpha),
+            qualSatFeather = blendScalar(base.qualSatFeather, overlay.qualSatFeather, 0.1f, alpha),
+            qualLumMin = blendScalar(base.qualLumMin, overlay.qualLumMin, 0f, alpha),
+            qualLumMax = blendScalar(base.qualLumMax, overlay.qualLumMax, 1f, alpha),
+            qualLumFeather = blendScalar(base.qualLumFeather, overlay.qualLumFeather, 0.1f, alpha),
+            qualInvert = if (alpha >= 0.5f) overlay.qualInvert else base.qualInvert,
+            qualShowMatte = if (alpha >= 0.5f) overlay.qualShowMatte else base.qualShowMatte,
+            qualHueShift = blendScalar(base.qualHueShift, overlay.qualHueShift, 0f, alpha),
+            qualSat = blendScalar(base.qualSat, overlay.qualSat, 1f, alpha),
+            qualLum = blendScalar(base.qualLum, overlay.qualLum, 0f, alpha),
+            qualContrast = blendScalar(base.qualContrast, overlay.qualContrast, 0f, alpha),
+            qualTemp = blendScalar(base.qualTemp, overlay.qualTemp, 0f, alpha),
+            qualTint = blendScalar(base.qualTint, overlay.qualTint, 0f, alpha),
+            redChannelMultiplier = blendScalar(base.redChannelMultiplier, overlay.redChannelMultiplier, 1f, alpha),
+            greenChannelMultiplier = blendScalar(base.greenChannelMultiplier, overlay.greenChannelMultiplier, 1f, alpha),
+            blueChannelMultiplier = blendScalar(base.blueChannelMultiplier, overlay.blueChannelMultiplier, 1f, alpha),
+            redOffset = blendScalar(base.redOffset, overlay.redOffset, 0f, alpha),
+            greenOffset = blendScalar(base.greenOffset, overlay.greenOffset, 0f, alpha),
+            blueOffset = blendScalar(base.blueOffset, overlay.blueOffset, 0f, alpha),
+            rgbChannelMixer = blendNullableArray(base.rgbChannelMixer, overlay.rgbChannelMixer, identityMixer(), alpha)
         ).let { AdjustmentValidation.clampAll(it) }
     }
+
+    private fun blendScalar(base: Float, overlay: Float, neutral: Float, alpha: Float): Float =
+        base + ((overlay - neutral) * alpha)
+
+    private fun blendNullableScalar(base: Float?, overlay: Float?, alpha: Float): Float? {
+        if (alpha == 0f) return base
+        if (alpha == 1f) return overlay
+        if (base == null && overlay == null) return null
+        val neutralKelvin = 6500f
+        return (base ?: neutralKelvin) + ((overlay ?: neutralKelvin) - neutralKelvin) * alpha
+    }
+
+    private fun blendVector(base: Vector3, overlay: Vector3, neutral: Vector3, alpha: Float) = Vector3(
+        base.x + (overlay.x - neutral.x) * alpha,
+        base.y + (overlay.y - neutral.y) * alpha,
+        base.z + (overlay.z - neutral.z) * alpha
+    )
+
+    private fun blendArray(base: FloatArray, overlay: FloatArray, neutral: FloatArray, alpha: Float): FloatArray {
+        val size = maxOf(base.size, overlay.size, neutral.size)
+        return FloatArray(size) { index ->
+            val n = neutral.getOrElse(index) { 0f }
+            base.getOrElse(index) { n } + (overlay.getOrElse(index) { n } - n) * alpha
+        }
+    }
+
+    private fun blendNullableArray(base: FloatArray?, overlay: FloatArray?, neutral: FloatArray, alpha: Float): FloatArray? {
+        if (base == null && overlay == null) return null
+        return blendArray(base ?: neutral, overlay ?: neutral, neutral, alpha)
+    }
+
+    private fun identityMixer() = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
 
     private fun blendCurves(base: CurveParams, overlay: CurveParams, opacity: Float): CurveParams {
         val amount = opacity.coerceIn(0f, 1f)

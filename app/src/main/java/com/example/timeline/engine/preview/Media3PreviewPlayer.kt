@@ -10,6 +10,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoFrameProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.example.diagnostics.CrashDiagnostics
@@ -61,7 +62,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         .build()
     @Volatile private var audioFocusEnabled = true
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext)
-        .setRenderersFactory(ReplayableCacheRenderersFactory(appContext))
+        .setRenderersFactory(DefaultRenderersFactory(appContext))
         .setHandleAudioBecomingNoisy(true)
         .build()
     private val effectGraph = VideoEffectGraph(appContext)

@@ -23,6 +23,7 @@ class AdjustmentShaderProgram(
     private var outputSize: Size = Size(0, 0)
     private var curveTextureId = 0
     private var uploadedCurves: CurveParams? = null
+    private val lutTextureManager = LutTextureManager()
     
     init {
         try {
@@ -62,7 +63,7 @@ class AdjustmentShaderProgram(
                 glProgram.setIntUniform("uSaturationCurvesEnabled", if ((curveMask and VideoCurveTextureData.SATURATION_CURVES) != 0) 1 else 0)
 
                 val lutData = params.lutId?.let { com.example.model.colorgrade.lut.LutRepository.getCachedData(it) }
-                val lutTexId = LutTextureManager.bindLutTexture(lutData)
+                val lutTexId = lutTextureManager.bindLutTexture(lutData)
                 if (lutTexId != -1 && lutData != null) {
                     glProgram.setIntUniform("uLutEnabled", 1)
                     glProgram.setFloatUniform("uLutIntensity", params.lutIntensity)
@@ -140,6 +141,7 @@ class AdjustmentShaderProgram(
                 curveTextureId = 0
                 uploadedCurves = null
             }
+            lutTextureManager.release()
             glProgram?.delete()
         } catch (e: Exception) {
             // Ignored

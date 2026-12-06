@@ -5,9 +5,11 @@ import android.opengl.GLES20
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.Size
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
 import com.example.model.adjustments.VideoAdjustmentParams
 
+@OptIn(UnstableApi::class)
 class SharpenShaderProgram(
     context: Context,
     useHdr: Boolean,

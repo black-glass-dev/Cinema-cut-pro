@@ -8,6 +8,7 @@ import com.example.model.adjustments.engine.VideoEffectGraph
 /**
  * Handles the application of color grades to the real-time playback pipeline.
  */
+@androidx.media3.common.util.UnstableApi
 class ColorGradeRenderPipeline(
     private val effectGraph: VideoEffectGraph
 ) {

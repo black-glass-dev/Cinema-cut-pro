@@ -319,7 +319,7 @@ class AndroidMediaAnalyzer(
         val scale = decimal.scale().coerceAtLeast(0)
         if (scale > 6) return null
         val numerator = try {
-            decimal.movePointRight(scale).setScale(0, RoundingMode.UNNECESSARY).longValueExactCompat()
+            decimal.movePointRight(scale).setScale(0, RoundingMode.UNNECESSARY).toBigIntegerExact().longValueExactCompat()
         } catch (_: ArithmeticException) {
             return null
         }

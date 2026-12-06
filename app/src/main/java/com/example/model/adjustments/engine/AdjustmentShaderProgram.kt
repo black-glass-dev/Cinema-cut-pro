@@ -8,6 +8,7 @@ import androidx.media3.common.util.Size
 import androidx.media3.effect.BaseGlShaderProgram
 import com.example.model.adjustments.VideoAdjustmentParams
 import com.example.model.colorgrade.CurveParams
+import java.nio.ByteBuffer
 import kotlin.math.pow
 
 class AdjustmentShaderProgram(

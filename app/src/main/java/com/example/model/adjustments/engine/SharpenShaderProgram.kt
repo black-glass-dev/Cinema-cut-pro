@@ -4,7 +4,6 @@ import android.content.Context
 import android.opengl.GLES20
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.GlProgram
-import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.Size
 import androidx.media3.effect.BaseGlShaderProgram
 import com.example.model.adjustments.VideoAdjustmentParams
@@ -44,18 +43,28 @@ class SharpenShaderProgram(
             glProgram.setFloatUniform("uResolutionX", outputSize.width.toFloat())
             glProgram.setFloatUniform("uResolutionY", outputSize.height.toFloat())
             
-            glProgram.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
-            glProgram.setBufferAttribute("aTexCoords", GlUtil.getTextureCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
+            glProgram.setBufferAttribute("aFramePosition", AdjustmentShaderGeometry.FRAME_POSITION_VERTICES, 4)
+            glProgram.setBufferAttribute("aTexCoords", AdjustmentShaderGeometry.TEXTURE_COORDINATE_VERTICES, 4)
 
             glProgram.bindAttributesAndUniforms()
             
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-            GlUtil.checkGlError()
+            checkGlError()
         } catch (e: Exception) {
             throw VideoFrameProcessingException("Error adjusting video frame", e)
         }
     }
     
+    private fun checkGlError() {
+        val errors = mutableListOf<Int>()
+        var error = GLES20.glGetError()
+        while (error != GLES20.GL_NO_ERROR) {
+            errors += error
+            error = GLES20.glGetError()
+        }
+        check(errors.isEmpty()) { "OpenGL error(s): ${errors.joinToString { "0x${it.toString(16)}" }}" }
+    }
+
     override fun release() {
         super.release()
         try {

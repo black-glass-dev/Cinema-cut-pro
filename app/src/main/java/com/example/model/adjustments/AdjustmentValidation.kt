@@ -46,18 +46,23 @@ object AdjustmentValidation {
             whites = clampExposureParams(params.whites, "whites"),
             blacks = clampExposureParams(params.blacks, "blacks"),
             fade = clampExposureParams(params.fade, "fade"),
-            
+
             saturation = clampColorParams(params.saturation, "saturation"),
             vibrance = clampColorParams(params.vibrance, "vibrance"),
             temperature = clampColorParams(params.temperature, "temperature"),
             temperatureKelvin = params.temperatureKelvin?.let { clampColorParams(it, "temperatureKelvin") },
             tint = clampColorParams(params.tint, "tint"),
-            
+
             sharpness = clampDetailParams(params.sharpness, "sharpness"),
+            gamma = Vector3(
+                params.gamma.x.coerceIn(0.1f, 4f),
+                params.gamma.y.coerceIn(0.1f, 4f),
+                params.gamma.z.coerceIn(0.1f, 4f)
+            ),
             clarity = clampDetailParams(params.clarity, "clarity"),
             structure = clampDetailParams(params.structure, "structure"),
             dehaze = clampDetailParams(params.dehaze, "dehaze"),
-            
+
             grainAmount = clampEffectsParams(params.grainAmount, "grainAmount"),
             grainSize = clampEffectsParams(params.grainSize, "grainSize"),
             grainRoughness = clampEffectsParams(params.grainRoughness, "grainRoughness"),
@@ -65,7 +70,7 @@ object AdjustmentValidation {
             vignetteMidpoint = clampEffectsParams(params.vignetteMidpoint, "vignetteMidpoint"),
             vignetteFeather = clampEffectsParams(params.vignetteFeather, "vignetteFeather"),
             vignetteRoundness = clampEffectsParams(params.vignetteRoundness, "vignetteRoundness"),
-            
+
             // Multiplier & Balance constraints
             redChannelMultiplier = params.redChannelMultiplier.coerceIn(0f, 2f),
             greenChannelMultiplier = params.greenChannelMultiplier.coerceIn(0f, 2f),
@@ -73,7 +78,7 @@ object AdjustmentValidation {
             redOffset = params.redOffset.coerceIn(-1f, 1f),
             greenOffset = params.greenOffset.coerceIn(-1f, 1f),
             blueOffset = params.blueOffset.coerceIn(-1f, 1f),
-            
+
             shadowColorBalance = Vector3(
                 params.shadowColorBalance.x.coerceIn(-1f, 1f),
                 params.shadowColorBalance.y.coerceIn(-1f, 1f),

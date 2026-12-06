@@ -27,7 +27,9 @@ fun TimelineContextMenu(
     showGroupLock: Boolean = false,
     groupLockLabel: String = "Lock Clip",
     groupLockActionEnabled: Boolean = true,
-    onToggleGroupLock: () -> Unit = {}
+    onToggleGroupLock: () -> Unit = {},
+    isAdjustmentLayer: Boolean = false,
+    onEditAdjustment: () -> Unit = {}
 ) {
     DropdownMenu(
         expanded = expanded,
@@ -36,6 +38,15 @@ fun TimelineContextMenu(
             .width(IntrinsicSize.Min)
             .background(Color(0xFF2C2C2C), RoundedCornerShape(8.dp))
     ) {
+        if (isAdjustmentLayer) {
+            DropdownMenuItem(
+                text = { Text("Edit Grade", color = Color(0xFF75B7FF)) },
+                onClick = {
+                    onEditAdjustment()
+                    onDismissRequest()
+                }
+            )
+        }
         DropdownMenuItem(
             text = { Text("Split at Playhead", color = Color.White) },
             onClick = {

@@ -48,9 +48,12 @@ fun EditorScreen(
     val timelineUiState by timelineViewModel.uiState.collectAsState()
     val isPlaying by timelineViewModel.isPlaying.collectAsState()
     val isSampling by colorAdjustmentViewModel.isEyedropperActive.collectAsState()
-    var selectedTab by remember { mutableStateOf("Timeline") }
-    LaunchedEffect(timelineUiState.selectedClipId) {
-        if (timelineUiState.selectedClipId != null) selectedTab = "Timeline"
+    val selectedTab by editorViewModel.editorTab.collectAsState()
+    val requestedGradeClipId by editorViewModel.colorGradeTargetClipId.collectAsState()
+    LaunchedEffect(timelineUiState.selectedClipId, requestedGradeClipId) {
+        if (timelineUiState.selectedClipId != null && timelineUiState.selectedClipId != requestedGradeClipId) {
+            editorViewModel.setEditorTab("Timeline")
+        }
     }
     var viewportWeight by rememberSaveable { mutableFloatStateOf(0.4f) }
     var editorHeightPx by remember { mutableFloatStateOf(1f) }
@@ -109,7 +112,7 @@ fun EditorScreen(
         if (timelineUiState.selectedClipId == null) {
             EditorToolTabs(
                 selectedTab = selectedTab,
-                onTabSelected = { selectedTab = it }
+                onTabSelected = { editorViewModel.setEditorTab(it) }
             )
         }
     }

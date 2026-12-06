@@ -56,7 +56,8 @@ fun CineTimelineCanvas(
     onClipMoveDrop: (String, Long) -> Unit = { _, _ -> },
     onTrackLockChange: (String, Boolean) -> Unit = { _, _ -> },
     onTrackPin: (String, Boolean) -> Unit = { _, _ -> },
-    onMoveClipToMainLayer: (String) -> Unit = {}
+    onMoveClipToMainLayer: (String) -> Unit = {},
+    onEditAdjustment: (String) -> Unit = {}
 ) {
     var scrollX by remember { mutableStateOf(0f) }
     var scrollY by remember { mutableStateOf(0f) }
@@ -503,6 +504,13 @@ fun CineTimelineCanvas(
                             contextMenuLockTarget?.let { target ->
                                 onSetGroupLocked(target.clipId, !target.isLocked)
                             }
+                        },
+                        isAdjustmentLayer = contextMenuClipId?.let { id ->
+                            uiState.project.tracks.asSequence().flatMap { it.clips.asSequence() }
+                                .firstOrNull { it.id == id }?.type == com.example.timeline.core.ClipType.ADJUSTMENT
+                        } == true,
+                        onEditAdjustment = {
+                            contextMenuClipId?.let(onEditAdjustment)
                         }
                     )
                 }

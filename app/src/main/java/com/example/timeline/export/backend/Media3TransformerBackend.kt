@@ -266,9 +266,11 @@ class Media3TransformerBackend internal constructor(
         com.example.model.colorgrade.lut.LutRepository.initialize(appContext)
         val lutIds = project.tracks.asSequence()
             .filter { it.type == TrackType.VIDEO && it.isVisible }
-            .flatMap { it.clips.asSequence() }
-            .filter { it.isEnabled }
-            .map { clip -> effectiveAdjustmentParams(clip).lutId }
+            .flatMap { track ->
+                val trackIndex = project.tracks.indexOfFirst { it.id == track.id }
+                track.clips.asSequence().filter { it.isEnabled }
+                    .map { clip -> effectiveAdjustmentParams(project, trackIndex, clip).lutId }
+            }
             .filterNotNull()
             .distinct()
             .toList()
@@ -922,10 +924,18 @@ class Media3TransformerBackend internal constructor(
             errors += "Separate audio-track clips and audio mixes are not supported when audio is included; turn off Include audio to export a silent video."
         }
         if (project.tracks.any { track ->
-                track.type !in setOf(TrackType.VIDEO, TrackType.AUDIO) && track.clips.any { it.isEnabled }
+                track.type !in setOf(TrackType.VIDEO, TrackType.AUDIO, TrackType.ADJUSTMENT) &&
+                    track.clips.any { it.isEnabled }
             }
         ) {
-            errors += "Text, adjustment, nested-sequence, and overlay tracks are not supported by this export path."
+            errors += "Text, nested-sequence, and unsupported overlay tracks are not supported by this export path."
+        }
+        if (project.tracks.any { track ->
+                track.type == TrackType.ADJUSTMENT &&
+                    track.clips.any { it.isEnabled && it.type != ClipType.ADJUSTMENT }
+            }
+        ) {
+            errors += "Adjustment tracks may contain only adjustment-layer clips."
         }
 
         if (project.settings.colorSpace !in setOf(ProjectColorSpace.REC_709, ProjectColorSpace.AUTOMATIC) ||
@@ -1034,7 +1044,8 @@ class Media3TransformerBackend internal constructor(
             if (settings.includeAudio && track.id == primaryVideoTrack?.id && clip.volume != 1f && !track.isMuted) {
                 errors += "Per-clip volume changes are not supported by this export path yet."
             }
-            val effectiveAdjustmentParams = effectiveAdjustmentParams(clip)
+            val videoTrackIndex = project.tracks.indexOfFirst { it.id == track.id }
+            val effectiveAdjustmentParams = effectiveAdjustmentParams(project, videoTrackIndex, clip)
             if (clip.adjustments.enabled) {
                 errors += Media3ClipAdjustmentSupport.validationErrors(
                     clip.adjustments.copy(params = effectiveAdjustmentParams)
@@ -1247,6 +1258,7 @@ class Media3TransformerBackend internal constructor(
         }.sortedWith(compareBy<TimelineTrack> { if (it.id == mainTrack?.id) Int.MIN_VALUE else it.layerZOrder })
         val projectFps = project.settings.getFpsRational()
         val trackPlans = activeTracks.map { track ->
+            val projectTrackIndex = project.tracks.indexOfFirst { it.id == track.id }
             val enabledClips = track.clips.filter { it.isEnabled }.sortedBy { it.timelineStart }
             val clipPlans = enabledClips.mapNotNull { originalClip ->
                 val allowedDuration = (renderEndFrame - originalClip.timelineStart).coerceAtLeast(0L)
@@ -1280,7 +1292,7 @@ class Media3TransformerBackend internal constructor(
                     sourceEndFrameExclusive = sourceFrameRange.endFrameExclusive,
                     startPositionUs = if (isImage) 0L else startPositionUs,
                     endPositionUs = if (isImage) framesToUs(timelineClip.duration, projectFps) else endPositionUs,
-                    adjustmentParams = effectiveAdjustmentParams(timelineClip).takeIf { params ->
+                    adjustmentParams = effectiveAdjustmentParams(project, projectTrackIndex, timelineClip).takeIf { params ->
                         Media3ClipAdjustmentSupport.hasRenderableAdjustments(params)
                     },
                     asset = asset,
@@ -1313,13 +1325,21 @@ class Media3TransformerBackend internal constructor(
     }
 
     /**
-     * Export and preview must render the same pixels, so the export plan evaluates each clip
-     * through the shared `GradeEvaluationEngine.evaluateClipGrade` composer: the clip's keyframed
-     * adjustment block, its persisted clip grade (including legacy unmirrored values), and its
-     * enabled color nodes in order, at the clip's first evaluated frame.
+     * Composes the clip's own grade and any visible adjustment clips above its video row.
+     * Basic adjustment layers are timeline clips, so the same overlap rule is used by preview
+     * and export rather than silently exporting only the source clip's own controls.
      */
-    private fun effectiveAdjustmentParams(clip: TimelineClip): VideoAdjustmentParams =
-        GradeEvaluationEngine.evaluateClipGrade(clip, frame = clip.sourceIn.coerceAtLeast(0L))
+    private fun effectiveAdjustmentParams(
+        project: TimelineProject,
+        videoTrackIndex: Int,
+        clip: TimelineClip
+    ): VideoAdjustmentParams = GradeEvaluationEngine.evaluateClipWithAdjustmentLayers(
+        project = project,
+        clip = clip,
+        videoTrackIndex = videoTrackIndex,
+        clipGradeFrame = clip.sourceIn.coerceAtLeast(0L),
+        timelineFrame = clip.timelineStart
+    )
 
     private fun framesToUs(frames: Long, frameRate: Rational): Long {
         require(frames >= 0L && frameRate.numerator > 0 && frameRate.denominator > 0)

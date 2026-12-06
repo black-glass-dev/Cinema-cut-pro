@@ -1,13 +1,12 @@
 package com.example.timeline.engine
 
-import com.example.model.adjustments.AdjustmentStack
 import com.example.model.adjustments.VideoAdjustmentParams
 import com.example.timeline.core.TimelineClip
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.engine.preview.TimelineFrameResolver
 
 object GradeEvaluationEngine {
-    
+
     /**
      * Evaluates the complete grade at the given timeline frame.
      * Merges the clip grade with any applicable adjustment layers above it.
@@ -18,30 +17,30 @@ object GradeEvaluationEngine {
             return VideoAdjustmentParams.default()
         }
         val (clip, trackIndex) = topmost
+        return evaluateClipWithAdjustmentLayers(
+            project = project,
+            clip = clip,
+            videoTrackIndex = trackIndex,
+            clipGradeFrame = frame,
+            timelineFrame = frame
+        )
+    }
 
-        var currentParams = evaluateClipGrade(clip, frame)
-
-        // 5. Evaluate adjustment layers above clip
-        val adjustmentLayers = AdjustmentLayerResolver.resolveLayers(project, frame, trackIndex)
-        
+    /** Shared preview/export compositor for a source clip and adjustment clips above its row. */
+    fun evaluateClipWithAdjustmentLayers(
+        project: TimelineProject,
+        clip: TimelineClip,
+        videoTrackIndex: Int,
+        clipGradeFrame: Long,
+        timelineFrame: Long
+    ): VideoAdjustmentParams {
+        var currentParams = evaluateClipGrade(clip, clipGradeFrame)
+        val adjustmentLayers = AdjustmentLayerResolver.resolveLayers(project, timelineFrame, videoTrackIndex)
         for (layer in adjustmentLayers) {
-            // Evaluated layer params
-            val layerParams = layer.adjustments.evaluateParamsAtFrame(frame)
-            
-            // Create a temp stack to use merge method
-            val baseStack = AdjustmentStack(
-                stackId = "base",
-                targetType = com.example.model.adjustments.TargetType.CLIP,
-                targetId = "base",
-                params = currentParams
-            )
-            
-            val layerStack = layer.adjustments.copy(params = layerParams)
-            
-            // Merge rules: The base stack applies the layer stack
-            currentParams = baseStack.mergeWithAdjustmentLayer(layerStack)
+            val layerParams = layer.adjustments.evaluateParamsAtFrame(timelineFrame)
+            val baseStack = clip.adjustments.copy(params = currentParams)
+            currentParams = baseStack.mergeWithAdjustmentLayer(layer.adjustments.copy(params = layerParams))
         }
-        
         return currentParams
     }
 
@@ -85,4 +84,3 @@ object GradeEvaluationEngine {
         return currentParams
     }
 }
-

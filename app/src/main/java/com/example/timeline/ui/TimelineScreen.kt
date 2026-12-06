@@ -106,7 +106,17 @@ fun TimelineScreen(
                 onMoveTrack = { id, index -> viewModel.moveTrack(id, index) },
                 onTrackLockChange = { id, locked -> viewModel.lockTrack(id, locked) },
                 onTrackPin = { id, pinned -> viewModel.setLayerPinned(id, pinned) },
-                onMoveClipToMainLayer = { id -> viewModel.moveClipToMainLayer(id) }
+                onMoveClipToMainLayer = { id -> viewModel.moveClipToMainLayer(id) },
+                onEditAdjustment = { clipId ->
+                    val adjustment = uiState.project.tracks.asSequence().flatMap { it.clips.asSequence() }
+                        .firstOrNull { it.id == clipId && it.type == com.example.timeline.core.ClipType.ADJUSTMENT }
+                    if (adjustment != null) {
+                        viewModel.setPlayheadFrame(adjustment.timelineStart)
+                        editorViewModel.updatePlayheadFrame(adjustment.timelineStart)
+                        viewModel.selectClip(clipId)
+                        editorViewModel.openColorGradeFor(clipId)
+                    }
+                }
             )
 
             // Developer debug overlay hidden by default

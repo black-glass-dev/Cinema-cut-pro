@@ -21,6 +21,21 @@ class EditorViewModel : ViewModel() {
     private val _selectedClipId = MutableStateFlow<String?>(null)
     val selectedClipId: StateFlow<String?> = _selectedClipId.asStateFlow()
 
+    private val _editorTab = MutableStateFlow("Timeline")
+    val editorTab: StateFlow<String> = _editorTab.asStateFlow()
+
+    private val _colorGradeTargetClipId = MutableStateFlow<String?>(null)
+    val colorGradeTargetClipId: StateFlow<String?> = _colorGradeTargetClipId.asStateFlow()
+
+    fun setEditorTab(tab: String) {
+        _editorTab.value = tab
+    }
+
+    fun openColorGradeFor(clipId: String) {
+        _colorGradeTargetClipId.value = clipId
+        _editorTab.value = "Color"
+    }
+
     fun updatePlayheadFrame(frame: Long) {
         _playheadFrame.value = Math.max(0, frame)
     }

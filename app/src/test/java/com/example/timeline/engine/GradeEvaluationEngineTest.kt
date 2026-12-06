@@ -185,6 +185,83 @@ class GradeEvaluationEngineTest {
     }
 
     @Test
+    fun basicAdjustmentLayerOnTrackAboveMainLayerFlowsIntoPreviewGrade() {
+        val video = clip(
+            layers = ColorGradeLayerStack(layers = emptyList()),
+            adjustments = VideoAdjustmentParams.default().copy(exposureStops = 0.2f, sharpness = 0.15f)
+        )
+        val layerId = "basic-layer"
+        val layer = TimelineClip(
+            id = layerId,
+            trackId = "adjustment-track",
+            mediaId = "adjustment_layer_internal",
+            name = "Basic Adjustment",
+            sourceIn = 0L,
+            sourceOut = 100L,
+            timelineStart = 0L,
+            type = com.example.timeline.core.ClipType.ADJUSTMENT,
+            adjustments = AdjustmentStack(
+                stackId = "layer-stack",
+                targetType = TargetType.ADJUSTMENT_LAYER,
+                targetId = layerId,
+                params = AdjustmentStack("gamma", TargetType.CLIP, "gamma")
+                    .updateParam("gamma", 0.5f).params.copy(
+                        exposureStops = 0.4f,
+                        saturation = 1.3f
+                    )
+            )
+        )
+        val project = TimelineProject(
+            id = "project",
+            settings = ProjectSettings(projectId = "project", projectName = "Adjustment layer"),
+            tracks = listOf(
+                TimelineTrack("video", "Main Layer", TrackType.VIDEO, clips = listOf(video), isMainLayer = true),
+                TimelineTrack("adjustment-track", "Adjustment Layer", TrackType.ADJUSTMENT, clips = listOf(layer))
+            )
+        )
+
+        val result = GradeEvaluationEngine.evaluateFrame(project, 25L)
+
+        assertEquals(0.6f, result.exposureStops, 0.0001f)
+        assertEquals(1.3f, result.saturation, 0.0001f)
+        assertEquals(0.15f, result.sharpness, 0.0001f)
+        assertEquals(kotlin.math.sqrt(2.0).toFloat(), result.gamma.x, 0.0001f)
+    }
+
+    @Test
+    fun adjustmentLayerBelowMainVideoRowDoesNotAffectIt() {
+        val video = clip(layers = ColorGradeLayerStack(layers = emptyList()))
+        val layer = TimelineClip(
+            id = "lower-layer",
+            trackId = "adjustment-track",
+            mediaId = "adjustment_layer_internal",
+            name = "Basic Adjustment",
+            sourceIn = 0L,
+            sourceOut = 100L,
+            timelineStart = 0L,
+            type = com.example.timeline.core.ClipType.ADJUSTMENT,
+            adjustments = AdjustmentStack(
+                "lower-stack",
+                TargetType.ADJUSTMENT_LAYER,
+                "lower-layer",
+                params = VideoAdjustmentParams.default().copy(exposureStops = 1f)
+            )
+        )
+        val project = TimelineProject(
+            id = "project",
+            settings = ProjectSettings(projectId = "project", projectName = "Layer order"),
+            tracks = listOf(
+                TimelineTrack("adjustment-track", "Adjustment", TrackType.ADJUSTMENT, clips = listOf(layer)),
+                TimelineTrack("video", "Main", TrackType.VIDEO, clips = listOf(video), isMainLayer = true)
+            )
+        )
+
+        val result = GradeEvaluationEngine.evaluateFrame(project, 25L)
+
+        assertEquals(0f, result.exposureStops, 0.0001f)
+    }
+
+    @Test
     fun clipGradeComposerMatchesProjectEvaluationWithoutAdjustmentLayers() {
         val node = ColorGradeLayer(
             id = "node",

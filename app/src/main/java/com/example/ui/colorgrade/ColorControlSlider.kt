@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,7 +95,12 @@ fun ColorControlSlider(
                     .background(Color(0xFF2C2C30))
             ) {
                 val span = (range.endInclusive - range.start).coerceAtLeast(0.0001f)
-                val fraction = ((value - range.start) / span).coerceIn(0f, 1f)
+                val targetFraction = ((value - range.start) / span).coerceIn(0f, 1f)
+                val fraction by animateFloatAsState(
+                    targetValue = targetFraction,
+                    animationSpec = tween(durationMillis = 120),
+                    label = "color-adjustment-slider"
+                )
 
                 if (range.start < 0f && range.endInclusive > 0f) {
                     val center = (0f - range.start) / span

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.model.adjustments.AdjustmentStack
 import com.example.timeline.core.SnapshotCommand
+import com.example.timeline.core.mainLayerTrack
 import com.example.timeline.ui.TimelineViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.example.model.colorgrade.GradeAutosaveHook
@@ -14,6 +15,9 @@ import com.example.model.colorgrade.GradeKeyframeManager
 class ColorAdjustmentViewModel(
     private val timelineViewModel: TimelineViewModel
 ) : ViewModel() {
+    companion object {
+        const val BASIC_ADJUSTMENT_TARGET_KEY = "basicAdjustmentTargetClipId"
+    }
 
     private var dragStartProject: com.example.timeline.core.TimelineProject? = null
     private var dragStartClipId: String? = null
@@ -29,7 +33,7 @@ class ColorAdjustmentViewModel(
     fun applyEyedropperColor(r: Float, g: Float, b: Float) {
         val hsl = FloatArray(3)
         com.example.model.colorgrade.engine.ColorMath.rgb2hsl(r, g, b, hsl)
-        
+
         val state = timelineViewModel.uiState.value
         val clipId = state.selectedClipId ?: return
         val track = state.project.tracks.firstOrNull { t -> t.clips.any { c -> c.id == clipId } } ?: return
@@ -45,7 +49,7 @@ class ColorAdjustmentViewModel(
                 luminanceMin = (hsl[2] - 0.1f).coerceAtLeast(0f),
                 luminanceMax = (hsl[2] + 0.1f).coerceAtMost(1f)
             )
-            
+
             beginAdjustmentDrag()
             updateColorGradeLive(grade.copy(hslAdjustments = newHsl))
             endAdjustmentDrag("Eyedropper Sample")
@@ -53,11 +57,11 @@ class ColorAdjustmentViewModel(
         }
     }
 
-    fun beginAdjustmentDrag() {
+    fun beginAdjustmentDrag(targetClipId: String? = null) {
         if (dragInProgress.value) return
         val state = timelineViewModel.uiState.value
         dragStartProject = state.project
-        dragStartClipId = state.selectedClipId
+        dragStartClipId = targetClipId ?: state.selectedClipId
         dragInProgress.value = true
     }
 
@@ -140,7 +144,7 @@ class ColorAdjustmentViewModel(
         val presets = com.example.model.colorgrade.ColorGradePresetManager.presets.value.flatMap { it.presets }
         val preset = presets.find { it.presetId == presetId } ?: return
         val currentGrade = getSelectedClipGrade() ?: return
-        
+
         val newGrade = com.example.model.colorgrade.ColorGradeHelper.applyPreset(currentGrade, preset)
         beginAdjustmentDrag()
         updateColorGradeLive(newGrade)
@@ -172,11 +176,98 @@ class ColorAdjustmentViewModel(
         // Handled directly via UI state temporarily, but can be maintained here
     }
 
+    /**
+     * Returns an existing basic grade layer for this video clip or creates one on first edit.
+     * Adjustment lanes are kept above the video rows so preview/export resolve the same scope.
+     */
+    fun ensureBasicAdjustmentLayer(targetClipId: String): com.example.timeline.core.TimelineClip? {
+        val state = timelineViewModel.uiState.value
+        val project = state.project
+        val targetPair = project.tracks.withIndex().asSequence()
+            .filter { it.value.type == com.example.timeline.core.TrackType.VIDEO }
+            .flatMap { indexed -> indexed.value.clips.asSequence().map { indexed.value to it } }
+            .firstOrNull { (_, clip) -> clip.id == targetClipId && clip.type != com.example.timeline.core.ClipType.ADJUSTMENT }
+            ?: return null
+        val (_, targetClip) = targetPair
+        if (targetClip.duration <= 0L) return null
+
+        val mainTrack = project.mainLayerTrack() ?: return null
+        if (mainTrack.clips.none { it.isEnabled && it.type != com.example.timeline.core.ClipType.ADJUSTMENT }) return null
+
+        val existing = project.tracks.asSequence()
+            .filter { it.type == com.example.timeline.core.TrackType.ADJUSTMENT && it.isVisible }
+            .flatMap { it.clips.asSequence() }
+            .firstOrNull {
+                it.type == com.example.timeline.core.ClipType.ADJUSTMENT &&
+                    it.metadata[BASIC_ADJUSTMENT_TARGET_KEY] == targetClip.id
+            }
+        if (existing != null) return existing
+
+        val adjustmentTrack = project.tracks.firstOrNull { it.type == com.example.timeline.core.TrackType.ADJUSTMENT }
+        if (adjustmentTrack?.isLocked == true) return null
+        val track = adjustmentTrack ?: com.example.timeline.core.TimelineTrack(
+            name = "Adjustment Layer",
+            type = com.example.timeline.core.TrackType.ADJUSTMENT,
+            isVisible = true
+        )
+        val layerId = java.util.UUID.randomUUID().toString()
+        val layer = com.example.timeline.core.TimelineClip(
+            id = layerId,
+            trackId = track.id,
+            mediaId = "adjustment_layer_internal",
+            name = "Basic Adjustment",
+            sourceIn = 0L,
+            sourceOut = targetClip.duration,
+            timelineStart = targetClip.timelineStart,
+            type = com.example.timeline.core.ClipType.ADJUSTMENT,
+            metadata = mapOf(BASIC_ADJUSTMENT_TARGET_KEY to targetClip.id),
+            adjustments = AdjustmentStack(
+                stackId = "basic_adjustment_$layerId",
+                targetType = com.example.model.adjustments.TargetType.ADJUSTMENT_LAYER,
+                targetId = layerId
+            )
+        )
+        val updatedTrack = track.copy(clips = track.clips + layer, isVisible = true)
+        val newTracks = project.tracks.filterNot { it.id == track.id } + updatedTrack
+        timelineViewModel.updateStateWithoutHistory(project.copy(tracks = newTracks))
+        return layer
+    }
+
+    /** Mutates a grading-layer parameter live; the surrounding pointer gesture commits one undo step. */
+    fun updateAdjustmentLayerParamLive(layerClipId: String, parameterId: String, value: Float) {
+        val state = timelineViewModel.uiState.value
+        val newTracks = state.project.tracks.map { track ->
+            if (track.type != com.example.timeline.core.TrackType.ADJUSTMENT) return@map track
+            track.copy(clips = track.clips.map { clip ->
+                if (clip.id == layerClipId && clip.type == com.example.timeline.core.ClipType.ADJUSTMENT) {
+                    clip.copy(adjustments = clip.adjustments.updateParam(parameterId, value))
+                } else clip
+            })
+        }
+        val newProject = state.project.copy(tracks = newTracks)
+        if (newProject != state.project) timelineViewModel.updateStateWithoutHistory(newProject)
+    }
+
+    /** Resets one parameter on an adjustment layer without creating intermediate history entries. */
+    fun resetAdjustmentLayerParamLive(layerClipId: String, parameterId: String) {
+        val state = timelineViewModel.uiState.value
+        val newTracks = state.project.tracks.map { track ->
+            if (track.type != com.example.timeline.core.TrackType.ADJUSTMENT) return@map track
+            track.copy(clips = track.clips.map { clip ->
+                if (clip.id == layerClipId && clip.type == com.example.timeline.core.ClipType.ADJUSTMENT) {
+                    clip.copy(adjustments = clip.adjustments.resetParam(parameterId))
+                } else clip
+            })
+        }
+        val newProject = state.project.copy(tracks = newTracks)
+        if (newProject != state.project) timelineViewModel.updateStateWithoutHistory(newProject)
+    }
+
     fun createAdjustmentLayer() {
         val state = timelineViewModel.uiState.value
         val playheadFrame = timelineViewModel.playheadFrame.value
         val newClipId = java.util.UUID.randomUUID().toString()
-        
+
         val newClip = com.example.timeline.core.TimelineClip(
             id = newClipId,
             name = "Adjustment Layer",
@@ -188,7 +279,7 @@ class ColorAdjustmentViewModel(
             sourceOut = 100,
             adjustments = AdjustmentStack(java.util.UUID.randomUUID().toString(), com.example.model.adjustments.TargetType.CLIP, newClipId)
         )
-        
+
         var adjustmentTrack = state.project.tracks.find { it.type == com.example.timeline.core.TrackType.ADJUSTMENT }
         val newTracks = state.project.tracks.toMutableList()
         if (adjustmentTrack == null) {
@@ -206,7 +297,7 @@ class ColorAdjustmentViewModel(
             val updatedTrack = adjustmentTrack.copy(clips = adjustmentTrack.clips + updatedClip)
             newTracks[trackIndex] = updatedTrack
         }
-        
+
         val newProject = state.project.copy(tracks = newTracks)
         timelineViewModel.updateStateWithoutHistory(newProject) // or pushHistoryCommand based on design
     }
@@ -226,7 +317,7 @@ class ColorAdjustmentViewModel(
         val clipId = state.selectedClipId ?: return
         val track = state.project.tracks.firstOrNull { t -> t.clips.any { c -> c.id == clipId } } ?: return
         val clipIndex = track.clips.indexOfFirst { it.id == clipId }
-        
+
         if (clipIndex != -1) {
             val oldClip = track.clips[clipIndex]
             val newStack = oldClip.adjustments.updateParam(parameterId, value)
@@ -281,10 +372,10 @@ class ColorAdjustmentViewModel(
         val clipId = state.selectedClipId ?: return
         val track = state.project.tracks.firstOrNull { t -> t.clips.any { c -> c.id == clipId } } ?: return
         val clipIndex = track.clips.indexOfFirst { it.id == clipId }
-        
+
         if (clipIndex != -1) {
             val oldClip = track.clips[clipIndex]
-            
+
             // Node edits remain in the node stack. The clip-level grade and its mirrored shader
             // params are only updated when the regular (non-node) color panel is active.
             val newClip = if (colorLayerId == null) {
@@ -338,7 +429,7 @@ class ColorAdjustmentViewModel(
 
         if (clipIndex != -1) {
             val oldClip = track.clips[clipIndex]
-            
+
             // Helper to pull default value correctly
             val defaultValue = when(parameterId) {
                 "liftR", "liftG", "liftB" -> 0f
@@ -353,7 +444,7 @@ class ColorAdjustmentViewModel(
                 "redChannelMultiplier", "greenChannelMultiplier", "blueChannelMultiplier" -> 1f
                 else -> 0f // All other typical slider defaults are 0f
             }
-            
+
             val newStack = oldClip.adjustments.updateParam(parameterId, defaultValue)
             val newClip = oldClip.copy(adjustments = newStack)
             val newTracks = state.project.tracks.map {
@@ -368,7 +459,7 @@ class ColorAdjustmentViewModel(
             val newProject = state.project.copy(tracks = newTracks)
             timelineViewModel.updateStateWithoutHistory(newProject)
         }
-        
+
         endAdjustmentDrag(parameterId)
     }
 

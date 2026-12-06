@@ -34,6 +34,7 @@ data class AdjustmentStack(
             "blacks" -> params.copy(blacks = defaultParams.blacks)
             "fade" -> params.copy(fade = defaultParams.fade)
             "saturation" -> params.copy(saturation = defaultParams.saturation)
+            "gamma" -> params.copy(gamma = defaultParams.gamma)
             "vibrance" -> params.copy(vibrance = defaultParams.vibrance)
             "temperature" -> params.copy(temperature = defaultParams.temperature)
             "temperatureKelvin" -> params.copy(temperatureKelvin = defaultParams.temperatureKelvin)
@@ -61,10 +62,10 @@ data class AdjustmentStack(
             "rgbChannelMixer" -> params.copy(rgbChannelMixer = defaultParams.rgbChannelMixer)
             else -> params
         }
-        
+
         // Remove keyframes for this param as well when resetting
         val newKeyframes = keyframes.filter { it.parameterId != paramName }
-        
+
         return this.copy(
             params = newParams,
             keyframes = newKeyframes,
@@ -107,34 +108,55 @@ data class AdjustmentStack(
         // Evaluate blend of parameters. For simplified numeric properties, doing an additive or multiplicative blend
         // based on the properties.
         // For right now, returning layerStack params merged additively as an example mechanism
-        
+
         val alpha = layerStack.opacity
         if (alpha == 0f || !layerStack.enabled) return this.params
-        
-        return VideoAdjustmentParams(
-            exposureStops = this.params.exposureStops + (layerStack.params.exposureStops * alpha),
-            brightness = this.params.brightness + (layerStack.params.brightness * alpha),
-            contrast = this.params.contrast + (layerStack.params.contrast * alpha),
-            highlights = this.params.highlights + (layerStack.params.highlights * alpha),
-            shadows = this.params.shadows + (layerStack.params.shadows * alpha),
-            whites = this.params.whites + (layerStack.params.whites * alpha),
-            blacks = this.params.blacks + (layerStack.params.blacks * alpha),
-            fade = this.params.fade + (layerStack.params.fade * alpha),
-            saturation = this.params.saturation * (1f + ((layerStack.params.saturation - 1f) * alpha)),
-            vibrance = this.params.vibrance + (layerStack.params.vibrance * alpha),
-            temperature = this.params.temperature + (layerStack.params.temperature * alpha),
-            tint = this.params.tint + (layerStack.params.tint * alpha),
-            sharpness = this.params.sharpness + (layerStack.params.sharpness * alpha),
-            clarity = this.params.clarity + (layerStack.params.clarity * alpha),
-            structure = this.params.structure + (layerStack.params.structure * alpha),
-            dehaze = this.params.dehaze + (layerStack.params.dehaze * alpha),
-            vignetteAmount = this.params.vignetteAmount + (layerStack.params.vignetteAmount * alpha),
-            grainAmount = this.params.grainAmount + (layerStack.params.grainAmount * alpha),
-            // Multipliers
-            redChannelMultiplier = this.params.redChannelMultiplier * (1f + ((layerStack.params.redChannelMultiplier - 1f) * alpha)),
-            greenChannelMultiplier = this.params.greenChannelMultiplier * (1f + ((layerStack.params.greenChannelMultiplier - 1f) * alpha)),
-            blueChannelMultiplier = this.params.blueChannelMultiplier * (1f + ((layerStack.params.blueChannelMultiplier - 1f) * alpha)),
-            curves = blendCurves(this.params.curves, layerStack.params.curves, alpha)
+
+        val base = this.params
+        val overlay = layerStack.params
+        return base.copy(
+            exposureStops = base.exposureStops + (overlay.exposureStops * alpha),
+            brightness = base.brightness + (overlay.brightness * alpha),
+            contrast = base.contrast + (overlay.contrast * alpha),
+            highlights = base.highlights + (overlay.highlights * alpha),
+            shadows = base.shadows + (overlay.shadows * alpha),
+            whites = base.whites + (overlay.whites * alpha),
+            blacks = base.blacks + (overlay.blacks * alpha),
+            fade = base.fade + (overlay.fade * alpha),
+            saturation = base.saturation * (1f + ((overlay.saturation - 1f) * alpha)),
+            vibrance = base.vibrance + (overlay.vibrance * alpha),
+            temperature = base.temperature + (overlay.temperature * alpha),
+            tint = base.tint + (overlay.tint * alpha),
+            sharpness = base.sharpness + (overlay.sharpness * alpha),
+            clarity = base.clarity + (overlay.clarity * alpha),
+            structure = base.structure + (overlay.structure * alpha),
+            dehaze = base.dehaze + (overlay.dehaze * alpha),
+            vignetteAmount = base.vignetteAmount + (overlay.vignetteAmount * alpha),
+            grainAmount = base.grainAmount + (overlay.grainAmount * alpha),
+            lift = Vector3(
+                base.lift.x + overlay.lift.x * alpha,
+                base.lift.y + overlay.lift.y * alpha,
+                base.lift.z + overlay.lift.z * alpha
+            ),
+            gamma = Vector3(
+                base.gamma.x * (1f + (overlay.gamma.x - 1f) * alpha),
+                base.gamma.y * (1f + (overlay.gamma.y - 1f) * alpha),
+                base.gamma.z * (1f + (overlay.gamma.z - 1f) * alpha)
+            ),
+            gain = Vector3(
+                base.gain.x * (1f + (overlay.gain.x - 1f) * alpha),
+                base.gain.y * (1f + (overlay.gain.y - 1f) * alpha),
+                base.gain.z * (1f + (overlay.gain.z - 1f) * alpha)
+            ),
+            offsetWheel = Vector3(
+                base.offsetWheel.x + overlay.offsetWheel.x * alpha,
+                base.offsetWheel.y + overlay.offsetWheel.y * alpha,
+                base.offsetWheel.z + overlay.offsetWheel.z * alpha
+            ),
+            redChannelMultiplier = base.redChannelMultiplier * (1f + ((overlay.redChannelMultiplier - 1f) * alpha)),
+            greenChannelMultiplier = base.greenChannelMultiplier * (1f + ((overlay.greenChannelMultiplier - 1f) * alpha)),
+            blueChannelMultiplier = base.blueChannelMultiplier * (1f + ((overlay.blueChannelMultiplier - 1f) * alpha)),
+            curves = blendCurves(base.curves, overlay.curves, alpha)
         ).let { AdjustmentValidation.clampAll(it) }
     }
 
@@ -227,9 +249,9 @@ data class AdjustmentStack(
             } else {
                 val previous = sorted.last { it.frame <= frame }
                 val next = sorted.first { it.frame > frame }
-                
+
                 val progress = (frame - previous.frame).toFloat() / (next.frame - previous.frame).toFloat()
-                
+
                 // Linear interpolation for now
                 when (previous.interpolation) {
                     KeyframeInterpolation.HOLD -> previous.value
@@ -254,11 +276,11 @@ data class AdjustmentStack(
 
         return AdjustmentValidation.clampAll(currentParams)
     }
-    
+
     private fun interpolateLinear(start: Float, end: Float, progress: Float): Float {
         return start + (end - start) * progress
     }
-    
+
     private fun applyParamChange(params: VideoAdjustmentParams, paramId: String, value: Float): VideoAdjustmentParams {
         return when (paramId) {
             "exposureStops" -> params.copy(exposureStops = value)
@@ -270,6 +292,10 @@ data class AdjustmentStack(
             "blacks" -> params.copy(blacks = value)
             "fade" -> params.copy(fade = value)
             "saturation" -> params.copy(saturation = value)
+            "gamma" -> {
+                val factor = 2.0.pow(value.coerceIn(-1f, 1f).toDouble()).toFloat()
+                params.copy(gamma = Vector3(factor, factor, factor))
+            }
             "vibrance" -> params.copy(vibrance = value)
             "temperature" -> params.copy(temperature = value)
             "temperatureKelvin" -> params.copy(temperatureKelvin = value)

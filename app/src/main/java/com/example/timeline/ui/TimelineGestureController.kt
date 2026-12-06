@@ -152,9 +152,15 @@ object TimelineGestureController {
             is TimelineDragAction.TrimEnd -> {
                 val minimumEnd = Math.addExact(clip.timelineStart, 1L)
                 val asset = project.mediaAssets.firstOrNull { it.assetId == clip.mediaId }
-                val sourceEnd = asset?.metadata?.durationUs?.takeIf { it > 0L }?.let { durationUs ->
-                    TimelineFrameMath.framesFromMicroseconds(durationUs, project.settings.getFpsRational())
-                }?.takeIf { it > 0L } ?: clip.sourceOut
+                val isStillImage = asset?.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
+                    asset?.mimeType?.startsWith("image/") == true
+                val sourceEnd = if (isStillImage) {
+                    com.example.timeline.core.StillImageDurationPolicy.maximumFrames(project.settings.getFpsRational())
+                } else {
+                    asset?.metadata?.durationUs?.takeIf { it > 0L }?.let { durationUs ->
+                        TimelineFrameMath.framesFromMicroseconds(durationUs, project.settings.getFpsRational())
+                    }?.takeIf { it > 0L } ?: clip.sourceOut
+                }
                 val maxDuration = (sourceEnd - clip.sourceIn).coerceAtLeast(clip.duration)
                 val maximumEnd = try {
                     Math.addExact(clip.timelineStart, maxDuration)

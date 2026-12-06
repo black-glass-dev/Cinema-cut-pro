@@ -40,6 +40,7 @@ import com.example.timeline.core.TimelineFrameMath
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TimelineTrack
 import com.example.timeline.core.TrackType
+import com.example.timeline.core.StillImageDurationPolicy
 import com.example.timeline.core.renderDurationEndFrame
 import com.example.timeline.core.mainLayerTrack
 import com.example.timeline.core.transform.BlendMode
@@ -101,6 +102,17 @@ internal fun shouldIncludeEmbeddedAudio(
     trackMuted: Boolean,
     clipHasAudio: List<Boolean>
 ): Boolean = settings.includeAudio && !trackMuted && clipHasAudio.isNotEmpty() && clipHasAudio.all { it }
+
+/** Two track timelines can share one decoder/compositor input only when their active intervals do not overlap. */
+internal fun trackIntervalsCanShareRenderInput(
+    firstTrack: List<Pair<Long, Long>>,
+    secondTrack: List<Pair<Long, Long>>
+): Boolean {
+    if ((firstTrack + secondTrack).any { (start, end) -> start < 0L || end <= start }) return false
+    return firstTrack.none { (firstStart, firstEnd) ->
+        secondTrack.any { (secondStart, secondEnd) -> firstStart < secondEnd && secondStart < firstEnd }
+    }
+}
 
 internal fun isMedia3CompositorTransformSupported(
     transform: ClipTransform,
@@ -412,7 +424,14 @@ class Media3TransformerBackend internal constructor(
                     }
                 }
             } else null
-            val sequences = plan.tracks.mapIndexed { trackIndex, trackPlan ->
+            // Adjacent video rows with no overlapping clips can reuse one sequence/decoder input.
+            // This keeps dense image-layer timelines inside Media3/GL's practical input limits,
+            // especially for 4K projects, while preserving stacking order wherever clips overlap.
+            val compositionTracks = coalesceAdjacentNonOverlappingTracks(
+                tracks = plan.tracks,
+                preserveFirstTrack = plan.includeAudio
+            )
+            val sequences = compositionTracks.mapIndexed { trackIndex, trackPlan ->
                 val isAudioTrack = plan.includeAudio && trackIndex == 0
                 val sequenceBuilder = EditedMediaItemSequence.Builder(
                     if (isAudioTrack) {
@@ -532,7 +551,7 @@ class Media3TransformerBackend internal constructor(
             }
             // Media3 draws composition input 0 as the foreground. Reverse the base-to-top
             // project track list so the highest video layer is foreground and Main is the base.
-            val compositorTrackOrder = plan.tracks.asReversed()
+            val compositorTrackOrder = compositionTracks.asReversed()
             val compositorSettings = object : VideoCompositorSettings {
                 override fun getOutputSize(inputSizes: List<Size>): Size =
                     Size(job.settings.resolutionWidth, job.settings.resolutionHeight)
@@ -1061,9 +1080,15 @@ class Media3TransformerBackend internal constructor(
                     val (sourceInUs, sourceOutUs) = trimRange
                     val frameToleranceUs = TimelineFrameMath.microsecondsFromFrames(1L, projectFps)
                         ?.coerceAtLeast(1L)
+                    val availableDurationUs = if (isImage) {
+                        TimelineFrameMath.microsecondsFromFrames(
+                            StillImageDurationPolicy.maximumFrames(projectFps),
+                            projectFps
+                        ) ?: Long.MAX_VALUE
+                    } else asset.metadata.durationUs
                     val maximumSourceUs = frameToleranceUs?.let { tolerance ->
                         try {
-                            Math.addExact(asset.metadata.durationUs, tolerance)
+                            Math.addExact(availableDurationUs, tolerance)
                         } catch (_: ArithmeticException) {
                             Long.MAX_VALUE
                         }
@@ -1071,7 +1096,7 @@ class Media3TransformerBackend internal constructor(
                     if (frameToleranceUs == null || maximumSourceUs == null || sourceOutUs <= sourceInUs ||
                         sourceOutUs > maximumSourceUs
                     ) {
-                        errors += "A clip trim range is outside its imported video's duration."
+                        errors += "A clip trim range is outside the available source duration."
                     }
                 }
             }
@@ -1182,6 +1207,34 @@ class Media3TransformerBackend internal constructor(
             warnings += "Crossfades and other NLE transitions are not implemented by this export path."
         }
         return warnings
+    }
+
+    private fun coalesceAdjacentNonOverlappingTracks(
+        tracks: List<ExportVideoTrackPlan>,
+        preserveFirstTrack: Boolean
+    ): List<ExportVideoTrackPlan> {
+        val lanes = mutableListOf<ExportVideoTrackPlan>()
+        val laneIntervals = mutableListOf<List<Pair<Long, Long>>>()
+        tracks.forEachIndexed { index, track ->
+            val intervals = track.clips.map { clip ->
+                clip.timelineStartFrame to Math.addExact(clip.timelineStartFrame, clip.timelineDurationFrames)
+            }
+            val previousLane = lanes.lastOrNull()
+            val previousIntervals = laneIntervals.lastOrNull()
+            val primaryLaneMustStaySeparate = preserveFirstTrack && index > 0 && lanes.size == 1
+            if (previousLane != null && previousIntervals != null && !primaryLaneMustStaySeparate &&
+                trackIntervalsCanShareRenderInput(previousIntervals, intervals)
+            ) {
+                lanes[lanes.lastIndex] = previousLane.copy(
+                    clips = (previousLane.clips + track.clips).sortedBy { it.timelineStartFrame }
+                )
+                laneIntervals[laneIntervals.lastIndex] = previousIntervals + intervals
+            } else {
+                lanes += track
+                laneIntervals += intervals
+            }
+        }
+        return lanes
     }
 
     private fun createPlanOrThrow(settings: ExportSettings, project: TimelineProject): ExportPlan {

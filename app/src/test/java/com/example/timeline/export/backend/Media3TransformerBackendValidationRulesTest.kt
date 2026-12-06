@@ -9,6 +9,15 @@ import org.junit.Test
 
 class Media3TransformerBackendValidationRulesTest {
     @Test
+    fun exportTracksCanShareAnInputOnlyWhenTheirTimelineIntervalsDoNotOverlap() {
+        assertTrue(trackIntervalsCanShareRenderInput(listOf(0L to 144L), listOf(144L to 288L)))
+        assertTrue(trackIntervalsCanShareRenderInput(listOf(0L to 100L), listOf(120L to 200L)))
+        assertFalse(trackIntervalsCanShareRenderInput(listOf(0L to 150L), listOf(144L to 288L)))
+        assertFalse(trackIntervalsCanShareRenderInput(listOf(10L to 10L), listOf(20L to 40L)))
+        assertFalse(trackIntervalsCanShareRenderInput(listOf(0L to 20L), listOf(0L to 20L)))
+    }
+
+    @Test
     fun staticScaleOpacityAndInFramePositionAreExportableButUnsupportedGeometryIsRejected() {
         assertTrue(isMedia3CompositorTransformSupported(ClipTransform.defaultTransform()))
         assertTrue(

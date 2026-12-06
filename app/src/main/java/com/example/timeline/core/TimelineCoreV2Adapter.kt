@@ -569,6 +569,11 @@ object TimelineCoreV2Adapter {
             throw AdapterFailure(ERROR_INVALID_ARGUMENT)
         }
         val asset = project.mediaAssets.firstOrNull { it.assetId == clip.mediaId }
+        val isStillImage = asset?.assetType == com.example.timeline.media.MediaAssetType.IMAGE ||
+            asset?.mimeType?.startsWith("image/") == true
+        if (isStillImage) {
+            return StillImageDurationPolicy.maximumFrames(project.settings.getFpsRational())
+        }
         val durationUs = asset?.metadata?.durationUs ?: 0L
         if (durationUs <= 0L) {
             if (requireKnownMediaBounds) throw AdapterFailure(ERROR_INVALID_ARGUMENT)

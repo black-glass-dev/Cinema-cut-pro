@@ -7,6 +7,9 @@ import com.example.timeline.core.TimelineClip
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.core.TimelineTrack
 import com.example.timeline.core.TrackType
+import com.example.timeline.media.MediaAsset
+import com.example.timeline.media.MediaAssetType
+import com.example.timeline.media.MediaMetadata
 import com.example.timeline.engine.native.v2.NativeTimelineCoreV2
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -114,6 +117,60 @@ class TimelineGestureControllerTest {
         assertEquals(104L, TimelineGestureController.clampTrimTarget(TimelineDragAction.TrimStart(clip, 10L), Long.MAX_VALUE, project))
         assertEquals(11L, TimelineGestureController.clampTrimTarget(TimelineDragAction.TrimEnd(clip, 105L), Long.MIN_VALUE, project))
         assertEquals(105L, TimelineGestureController.clampTrimTarget(TimelineDragAction.TrimEnd(clip, 105L), Long.MAX_VALUE, project))
+    }
+
+    @Test
+    fun stillImageTrimCanExtendBeyondItsSixSecondDefault() {
+        val clip = TimelineClip(
+            id = "still",
+            trackId = "video-track",
+            mediaId = "image",
+            name = "still.jpg",
+            sourceIn = 0L,
+            sourceOut = 6L * 24L,
+            timelineStart = 0L
+        )
+        val asset = MediaAsset(
+            projectId = "project",
+            displayName = "still.jpg",
+            originalUriString = "file:///still.jpg",
+            persistedUriPermission = true,
+            mimeType = "image/jpeg",
+            fileSizeBytes = 1L,
+            importedAt = 0L,
+            modifiedAt = 0L,
+            assetType = MediaAssetType.IMAGE,
+            metadata = MediaMetadata(
+                durationUs = 6_000_000L,
+                durationFramesInSourceRate = 0L,
+                containerFormat = "JPEG",
+                bitrate = 0L,
+                width = 1920,
+                height = 1080,
+                rotationDegrees = 0,
+                pixelAspectRatio = 1f,
+                videoStreams = emptyList(),
+                audioStreams = emptyList(),
+                hasVideo = false,
+                hasAudio = false,
+                isVariableFrameRate = false,
+                estimatedFrameRate = null,
+                exactFrameRate = null,
+                timecodeStart = null,
+                creationTime = null
+            )
+        )
+        val project = TimelineProject(
+            id = "project",
+            settings = ProjectSettings(projectId = "project", projectName = "Still duration"),
+            tracks = listOf(TimelineTrack("video-track", "Video 1", TrackType.VIDEO, clips = listOf(clip))),
+            mediaAssets = listOf(asset)
+        )
+
+        assertEquals(
+            8L * 24L,
+            TimelineGestureController.clampTrimTarget(TimelineDragAction.TrimEnd(clip, 8L * 24L), 8L * 24L, project)
+        )
     }
 
     @Test

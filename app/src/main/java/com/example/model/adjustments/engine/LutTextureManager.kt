@@ -7,6 +7,7 @@ import java.nio.ByteOrder
 
 /** Drain stale GLES errors without allowing a broken driver/context to hang the render thread. */
 internal fun drainGlErrors(getError: () -> Int, maxReads: Int = 32): Int {
+    require(maxReads > 0) { "maxReads must be positive" }
     var reads = 0
     var lastError = GLES30.GL_NO_ERROR
     while (reads < maxReads) {
@@ -28,10 +29,6 @@ class LutTextureManager {
         val key = "${data.contentSha256}:${data.size}:${data.domainMin.contentHashCode()}:${data.domainMax.contentHashCode()}:${data.is1D}:float"
         if (cacheKey == key && texture != 0) return texture
         deleteTexture()
-        cacheKey = key
-        val ids = IntArray(1)
-        GLES30.glGenTextures(1, ids, 0)
-        texture = ids[0]
         textureTarget = if (data.is1D) GLES30.GL_TEXTURE_2D else GLES30.GL_TEXTURE_3D
         val size = data.size
         val values = if (data.is1D) data.oneDimensionalData!! else data.cubeData
@@ -44,9 +41,17 @@ class LutTextureManager {
             rgba[i * 4 + 2] = values[i * 3 + 2]; rgba[i * 4 + 3] = 1f
         }
         val buffer = ByteBuffer.allocateDirect(rgba.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(rgba); position(0) }
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        texture = ids[0]
+        if (texture == 0) error("OpenGL failed to allocate a LUT texture.")
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
         GLES30.glBindTexture(textureTarget, texture)
-        drainGlErrors { GLES30.glGetError() }
+        val staleErrors = drainGlErrors({ GLES30.glGetError() })
+        if (staleErrors != GLES30.GL_NO_ERROR) {
+            deleteTexture()
+            error("OpenGL error queue did not clear before LUT upload (last error 0x${staleErrors.toString(16)}); texture was deleted.")
+        }
         fun upload(format: Int) {
             buffer.position(0)
             if (data.is1D) GLES30.glTexImage2D(textureTarget, 0, format, size, 1, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, buffer)
@@ -56,7 +61,11 @@ class LutTextureManager {
         upload(internalFormat)
         var uploadError = GLES30.glGetError()
         if (uploadError != GLES30.GL_NO_ERROR) {
-            drainGlErrors { GLES30.glGetError() }
+            val remainingErrors = drainGlErrors({ GLES30.glGetError() })
+            if (remainingErrors != GLES30.GL_NO_ERROR) {
+                deleteTexture()
+                error("OpenGL error queue did not clear after RGBA32F LUT upload failure (last error 0x${remainingErrors.toString(16)}); texture was deleted.")
+            }
             internalFormat = GLES30.GL_RGBA16F
             upload(internalFormat)
             uploadError = GLES30.glGetError()
@@ -68,9 +77,18 @@ class LutTextureManager {
         if (!data.is1D) GLES30.glTexParameteri(textureTarget, GLES30.GL_TEXTURE_WRAP_R, GLES30.GL_CLAMP_TO_EDGE)
         var parameterError = GLES30.glGetError()
         if (parameterError != GLES30.GL_NO_ERROR) {
-            drainGlErrors { GLES30.glGetError() }
+            val drained = drainGlErrors({ GLES30.glGetError() })
+            if (drained != GLES30.GL_NO_ERROR) {
+                deleteTexture()
+                error("OpenGL error queue did not clear after LUT texture parameter failure (last error 0x${drained.toString(16)}).")
+            }
         }
-        check(uploadError == GLES30.GL_NO_ERROR && parameterError == GLES30.GL_NO_ERROR) { "Float LUT texture upload failed (0x${uploadError.toString(16)}, params 0x${parameterError.toString(16)})" }
+        if (uploadError != GLES30.GL_NO_ERROR || parameterError != GLES30.GL_NO_ERROR) {
+            val failedTexture = texture
+            deleteTexture()
+            error("Float LUT texture upload failed (0x${uploadError.toString(16)}, params 0x${parameterError.toString(16)}); texture $failedTexture was deleted.")
+        }
+        cacheKey = key
         return texture
     }
     fun target(): Int = textureTarget

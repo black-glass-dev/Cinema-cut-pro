@@ -101,6 +101,7 @@ object AdjustmentShaderSource {
         
         // LUT
         uniform int uLutEnabled;
+        uniform int uLutPlacement; // 0=input/direct space, 1=post-CST display space
         uniform float uLutIntensity;
         uniform float uLutSize;
         uniform sampler3D uLutTexture;
@@ -262,8 +263,8 @@ object AdjustmentShaderSource {
           return c;
         }
         vec3 toneMapFilmic(vec3 color) {
-            vec3 x = max(vec3(0.0), color - 0.004);
-            return (x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06);
+            vec3 x = max(color, vec3(0.0));
+            return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
         }
 
         vec3 toneMapSimple(vec3 color) {
@@ -556,7 +557,7 @@ object AdjustmentShaderSource {
             rgb = mixRgb * vec3(uChannelMultiplierR, uChannelMultiplierG, uChannelMultiplierB) + vec3(uChannelOffsetR, uChannelOffsetG, uChannelOffsetB);
             
             // Apply 3D LUT
-            if (uLutEnabled == 1) {
+            if (uLutEnabled == 1 && uLutPlacement == 0) {
                 vec3 lutColor = sampleAs3DTexture(rgb, uLutSize);
                 rgb = mix(rgb, lutColor, uLutIntensity);
             }
@@ -610,11 +611,15 @@ object AdjustmentShaderSource {
                 else if (uToneMappingMode == 2) rgb = toneMapFilmic(rgb);
                 else if (uToneMappingMode == 3) rgb = toneMapHighlightRolloff(rgb,uHighlightRolloff);
                 rgb = clamp(rgb,0.0,1.0);
-                rgb = uInputLogType == 0 ? pow(rgb,vec3(1.0/2.2)) : vec3(encBt709(rgb.r),encBt709(rgb.g),encBt709(rgb.b));
+                if (uInputLogType != 0) rgb = vec3(encBt709(rgb.r),encBt709(rgb.g),encBt709(rgb.b));
             } else if (uOutputColorSpace == 2) {
                 rgb=clamp(vec3(encHlg(rgb.r),encHlg(rgb.g),encHlg(rgb.b)),0.0,1.0);
             } else if (uOutputColorSpace == 3) {
                 rgb=clamp(vec3(encPq(rgb.r),encPq(rgb.g),encPq(rgb.b)),0.0,1.0);
+            }
+            if (uLutEnabled == 1 && uLutPlacement == 1) {
+                vec3 lutColor = sampleAs3DTexture(rgb, uLutSize);
+                rgb = mix(rgb, lutColor, uLutIntensity);
             }
 
             // Fuse sharpening into the color pass. The four-tap cross kernel avoids an

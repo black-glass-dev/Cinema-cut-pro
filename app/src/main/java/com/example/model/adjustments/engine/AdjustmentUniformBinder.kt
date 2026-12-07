@@ -23,6 +23,17 @@ object AdjustmentUniformBinder {
         com.example.model.adjustments.ColorSpaceProfile.DCI_P3 -> 2
         com.example.model.adjustments.ColorSpaceProfile.ACES_AP0 -> 3
         com.example.model.adjustments.ColorSpaceProfile.ACES_AP1 -> 4
+        com.example.model.adjustments.ColorSpaceProfile.APPLE_WIDE_GAMUT -> 6
+        com.example.model.adjustments.ColorSpaceProfile.CANON_CINEMA_GAMUT -> 7
+        com.example.model.adjustments.ColorSpaceProfile.ARRI_WIDE_GAMUT_3 -> 8
+        com.example.model.adjustments.ColorSpaceProfile.ARRI_WIDE_GAMUT_4 -> 9
+        com.example.model.adjustments.ColorSpaceProfile.SONY_SGAMUT3 -> 10
+        com.example.model.adjustments.ColorSpaceProfile.SONY_SGAMUT3_CINE -> 11
+        com.example.model.adjustments.ColorSpaceProfile.FUJI_FGAMUT -> 12
+        com.example.model.adjustments.ColorSpaceProfile.DJI_DGAMUT -> 14
+        com.example.model.adjustments.ColorSpaceProfile.RED_WIDE_GAMUT_RGB -> 15
+        com.example.model.adjustments.ColorSpaceProfile.BLACKMAGIC_WIDE_GAMUT -> 16
+        com.example.model.adjustments.ColorSpaceProfile.DAVINCI_WIDE_GAMUT -> 17
         else -> 0
     }
     private fun bindMatrix(gl: GlProgram, prefix: String, m: FloatArray, enabled: Boolean) {
@@ -72,13 +83,21 @@ object AdjustmentUniformBinder {
         }
         glProgram.safeInt("uToneMappingMode", toneMapInt)
         glProgram.safeFloat("uHighlightRolloff", params.highlightRolloff)
-        val srcPrimaries = when (params.inputLogProfile) {
-            com.example.model.adjustments.LogProfile.SLOG2, com.example.model.adjustments.LogProfile.SLOG3 -> 10
-            com.example.model.adjustments.LogProfile.CLOG, com.example.model.adjustments.LogProfile.CLOG2, com.example.model.adjustments.LogProfile.CLOG3 -> 7
-            com.example.model.adjustments.LogProfile.LOGC -> 8
-            com.example.model.adjustments.LogProfile.DLOG -> 14
-            com.example.model.adjustments.LogProfile.BMD_FILM -> 16
-            else -> ColorSpaceProfilePrimaries(params.inputColorSpace)
+        val srcPrimaries = if (params.inputColorSpace != com.example.model.adjustments.ColorSpaceProfile.REC_709) {
+            ColorSpaceProfilePrimaries(params.inputColorSpace)
+        } else {
+            when (params.inputLogProfile) {
+                com.example.model.adjustments.LogProfile.SLOG3 -> 11
+                com.example.model.adjustments.LogProfile.SLOG2 -> 10
+                com.example.model.adjustments.LogProfile.CLOG,
+                com.example.model.adjustments.LogProfile.CLOG2,
+                com.example.model.adjustments.LogProfile.CLOG3 -> 7
+                com.example.model.adjustments.LogProfile.LOGC -> 8
+                com.example.model.adjustments.LogProfile.DLOG,
+                com.example.model.adjustments.LogProfile.DLOG_M -> 14
+                com.example.model.adjustments.LogProfile.BMD_FILM -> 16
+                else -> ColorSpaceProfilePrimaries(params.inputColorSpace)
+            }
         }
         val dstPrimaries = ColorSpaceProfilePrimaries(params.outputColorSpace)
         val bypassMatrices = params.inputLogProfile == com.example.model.adjustments.LogProfile.NONE && params.inputColorSpace == com.example.model.adjustments.ColorSpaceProfile.REC_709 && params.outputColorSpace == com.example.model.adjustments.ColorSpaceProfile.REC_709
@@ -86,6 +105,7 @@ object AdjustmentUniformBinder {
         bindMatrix(glProgram,"In",inMatrix,!bypassMatrices && srcPrimaries!=17 && NativeColorEngine.isAvailable)
         bindMatrix(glProgram,"Out",outMatrix,!bypassMatrices && dstPrimaries!=17 && NativeColorEngine.isAvailable)
         val lut = params.lutId?.let { com.example.model.colorgrade.lut.LutRepository.getCachedData(it) }
+        glProgram.safeInt("uLutPlacement", if (params.inputLogProfile != com.example.model.adjustments.LogProfile.NONE && params.inputLogProfile != com.example.model.adjustments.LogProfile.DLOG_M) 1 else 0)
         val min = lut?.domainMin ?: floatArrayOf(0f,0f,0f); val max = lut?.domainMax ?: floatArrayOf(1f,1f,1f)
         glProgram.safeFloat("uLutDomainMinR",min[0]); glProgram.safeFloat("uLutDomainMinG",min[1]); glProgram.safeFloat("uLutDomainMinB",min[2])
         glProgram.safeFloat("uLutDomainMaxR",max[0]); glProgram.safeFloat("uLutDomainMaxG",max[1]); glProgram.safeFloat("uLutDomainMaxB",max[2])

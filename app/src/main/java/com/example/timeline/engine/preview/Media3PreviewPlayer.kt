@@ -8,7 +8,6 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.VideoFrameProcessor
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.example.diagnostics.CrashDiagnostics
@@ -85,6 +84,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     private var timeTrackerJob: kotlinx.coroutines.Job? = null
     private var pausedGradeRefreshJob: kotlinx.coroutines.Job? = null
     private var pausedGradeRefreshPending = false
+    private var hasIssuedPausedGradeRefresh = false
     private var lastPausedGradeRefreshMs = 0L
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
@@ -365,19 +365,20 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         pausedGradeRefreshJob?.cancel()
         pausedGradeRefreshJob = null
         pausedGradeRefreshPending = false
+        hasIssuedPausedGradeRefresh = false
     }
 
-    /**
-     * A grade update does not need to change the playhead. The custom Media3 renderer enables the
-     * replayable frame cache required by REDRAW, so the held frame can safely pass through the
-     * latest effect uniforms while playback is paused.
-     */
+    /** Refresh the paused frame with a same-position public seek; throttle rapid slider updates. */
     private fun requestPausedGradeRefresh() {
+        val wasPending = pausedGradeRefreshPending
         pausedGradeRefreshPending = true
-        if (exoPlayer.isPlaying || released.get()) return
+        if (exoPlayer.isPlaying || !videoEffectsActive || exoPlayer.playbackState != Player.STATE_READY || released.get()) return
 
         val now = android.os.SystemClock.elapsedRealtime()
-        val waitMs = (33L - (now - lastPausedGradeRefreshMs)).coerceAtLeast(0L)
+        val firstRefresh = !hasIssuedPausedGradeRefresh
+        hasIssuedPausedGradeRefresh = true
+        val waitMs = if (firstRefresh || !wasPending && now - lastPausedGradeRefreshMs >= 80L) 0L
+            else (80L - (now - lastPausedGradeRefreshMs)).coerceAtLeast(0L)
         pausedGradeRefreshJob?.cancel()
         pausedGradeRefreshJob = null
 
@@ -387,7 +388,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
                 exoPlayer.playbackState == Player.STATE_READY
             ) {
                 try {
-                    exoPlayer.setVideoEffects(VideoFrameProcessor.REDRAW)
+                    exoPlayer.seekTo(exoPlayer.currentPosition.coerceAtLeast(0L))
                     pausedGradeRefreshPending = false
                     lastPausedGradeRefreshMs = android.os.SystemClock.elapsedRealtime()
                 } catch (error: Exception) {
@@ -426,9 +427,8 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         if (!wasActive && videoEffectsActive && !exoPlayer.isPlaying &&
             exoPlayer.playbackState == Player.STATE_READY
         ) {
-            // Changing the effect list while paused does not reliably redraw the held decoder
-            // frame on every Media3/device combination. A same-position seek forces one frame
-            // through the now-attached graph; later slider changes use the existing REDRAW path.
+            // Changing the effect list while paused may not redraw the held decoder frame.
+            // A same-position seek forces a frame through the newly attached effects graph.
             cancelPausedGradeRefresh()
             val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             exoPlayer.seekTo(positionMs)

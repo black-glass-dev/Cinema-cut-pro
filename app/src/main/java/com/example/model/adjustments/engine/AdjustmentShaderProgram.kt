@@ -27,7 +27,6 @@ class AdjustmentShaderProgram(
     private var outputSize: Size = Size(0, 0)
     private var curveTextureId = 0
     private var dummyLut3dTexId = 0
-    private var lutUniformLocation = Int.MIN_VALUE
     private var uploadedCurves: CurveParams? = null
     var activePrecisionTier: PrecisionTier = PrecisionTier.SDR8_FALLBACK
         private set
@@ -48,6 +47,8 @@ class AdjustmentShaderProgram(
         val supportsFloat = version.contains("OpenGL ES 3.2") || extensions.contains("GL_EXT_color_buffer_float")
         val texture = IntArray(1)
         val framebuffer = IntArray(1)
+        val previousFramebuffer = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_FRAMEBUFFER_BINDING, previousFramebuffer, 0)
         GLES30.glGenTextures(1, texture, 0)
         GLES30.glGenFramebuffers(1, framebuffer, 0)
         try {
@@ -68,7 +69,7 @@ class AdjustmentShaderProgram(
             }
             _latestPrecisionTier.value = activePrecisionTier
         } finally {
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, previousFramebuffer[0])
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
             GLES30.glDeleteFramebuffers(1, framebuffer, 0)
             GLES30.glDeleteTextures(1, texture, 0)
@@ -81,6 +82,7 @@ class AdjustmentShaderProgram(
             val ids = IntArray(1)
             GLES30.glGenTextures(1, ids, 0)
             dummyLut3dTexId = ids[0]
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, dummyLut3dTexId)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
@@ -97,7 +99,9 @@ class AdjustmentShaderProgram(
     init {
         try {
             glProgram = GlProgram(AdjustmentShaderSource.VERTEX_SHADER, AdjustmentShaderSource.FRAGMENT_SHADER)
+            _lastShaderError.value = null
         } catch (e: Exception) {
+            _lastShaderError.value = "Shader initialization failed: ${e.message ?: e.javaClass.simpleName}"
             throw RuntimeException("Failed to compile shader", e)
         }
     }
@@ -109,19 +113,17 @@ class AdjustmentShaderProgram(
     }
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
-        val glProgram = this.glProgram ?: throw VideoFrameProcessingException("Shader not initialized")
+        val glProgram = this.glProgram ?: run {
+            val error = "Shader not initialized"
+            _lastShaderError.value = error
+            throw VideoFrameProcessingException(error)
+        }
         
         var lut3dTexture = 0
         try {
             glProgram.use()
-            if (lutUniformLocation == Int.MIN_VALUE) {
-                val current = IntArray(1)
-                GLES30.glGetIntegerv(GLES30.GL_CURRENT_PROGRAM, current, 0)
-                lutUniformLocation = GLES30.glGetUniformLocation(current[0], "uLutTexture")
-            }
             glProgram.setSamplerTexIdUniform("texSampler", inputTexId, 0)
-            
-            
+
             val params = frameParamsProvider?.invoke(presentationTimeUs) ?: provider()
             val gradeEnabled = params.hasActivePreviewEffect()
             glProgram.setIntUniform("uGradeEnabled", if (gradeEnabled) 1 else 0)
@@ -149,12 +151,16 @@ class AdjustmentShaderProgram(
                     glProgram.setIntUniform("uLutEnabled", 0)
                 }
 
-                // LUT upload may leave a different texture bound on the current GL unit; bind the
-                // curve texture afterward so unit 2 remains correct when both effects are active.
-                if (curveMask != 0) {
-                    val curveTexture = ensureCurveTexture(params.curves)
-                    glProgram.setSamplerTexIdUniform("uCurveTexture", curveTexture, 2)
-                }
+                if (curveMask != 0) ensureCurveTexture(params.curves)
+            }
+
+            val activeLut3dTex = if (lut3dTexture != 0) lut3dTexture else ensureDummyLut3d()
+            val activeCurveTex = if (curveTextureId != 0) curveTextureId else inputTexId
+            if (glProgram.getUniformLocation("uLutTexture") >= 0) {
+                glProgram.setSamplerTexIdUniform("uLutTexture", activeLut3dTex, 1)
+            }
+            if (glProgram.getUniformLocation("uCurveTexture") >= 0) {
+                glProgram.setSamplerTexIdUniform("uCurveTexture", activeCurveTex, 2)
             }
 
             glProgram.setBufferAttribute("aFramePosition", AdjustmentShaderGeometry.FRAME_POSITION_VERTICES, 4)
@@ -162,12 +168,15 @@ class AdjustmentShaderProgram(
 
             glProgram.bindAttributesAndUniforms()
             GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, if (lut3dTexture != 0) lut3dTexture else ensureDummyLut3d())
-            if (lutUniformLocation >= 0) GLES30.glUniform1i(lutUniformLocation, 1)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, activeLut3dTex)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             checkGlError()
+            _lastShaderError.value = null
         } catch (e: Exception) {
+            _lastShaderError.value = "Frame shader error: ${e.message ?: e.javaClass.simpleName}"
             throw VideoFrameProcessingException("Error adjusting video frame", e)
         }
     }

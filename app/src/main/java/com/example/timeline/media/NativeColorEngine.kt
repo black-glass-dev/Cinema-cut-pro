@@ -14,5 +14,6 @@ object NativeColorEngine {
     external fun nativeComputeColorMatrix(srcPrimaries: Int, dstPrimaries: Int): FloatArray?
     external fun nativeParseCubeLut(path: String): ByteArray?
     external fun nativeBakeCubeLut3d(data: ByteArray, size: Int): FloatArray?
+    external fun nativeBakeGradeLut3d(size: Int, inputTransfer: Int, srcPrimaries: Int, dstPrimaries: Int, outputTransfer: Int, exposureGain: Float, brightness: Float, contrast: Float, toneMappingMode: Int, highlightRolloff: Float): FloatArray?
     external fun nativeAnalyzeScopes(rgba: FloatArray, width: Int, height: Int): FloatArray?
 }

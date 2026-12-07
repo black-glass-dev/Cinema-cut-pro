@@ -194,44 +194,73 @@ object AdjustmentShaderSource {
         uniform int uOutputColorSpace; // 0=Rec709, 1=Rec2020, 2=HLG
         uniform int uToneMappingMode; // 0=None, 1=Simple, 2=Filmic, 3=Highlight Rolloff
         uniform float uHighlightRolloff;
+        uniform float uInMat00; uniform float uInMat01; uniform float uInMat02;
+        uniform float uInMat10; uniform float uInMat11; uniform float uInMat12;
+        uniform float uInMat20; uniform float uInMat21; uniform float uInMat22;
+        uniform float uOutMat00; uniform float uOutMat01; uniform float uOutMat02;
+        uniform float uOutMat10; uniform float uOutMat11; uniform float uOutMat12;
+        uniform float uOutMat20; uniform float uOutMat21; uniform float uOutMat22;
+        uniform int uInMatEnabled; uniform int uOutMatEnabled;
+        uniform float uLutDomainMinR; uniform float uLutDomainMinG; uniform float uLutDomainMinB;
+        uniform float uLutDomainMaxR; uniform float uLutDomainMaxG; uniform float uLutDomainMaxB;
         
         float luminance(vec3 color) {
             return dot(color, vec3(0.2126, 0.7152, 0.0722));
         }
 
-        // Color Management Helpers
-        highp vec3 decodeSLog3(highp vec3 c) {
-            highp vec3 cv = c * 1023.0;
-            highp vec3 toe = (cv - 95.0) * (0.01125 / (171.2102946929 - 95.0));
-            highp vec3 logv = 0.19 * pow(vec3(10.0), (cv - 420.0) / 261.5) - 0.01;
-            return mix(toe, logv, step(vec3(171.2102946929), cv));
+        highp float exp10f(highp float x) { return exp2(x * 3.321928094887362); }
+        highp float decBt709(highp float v) { return v < 0.081 ? v / 4.5 : pow(max((v + 0.099) / 1.099, 0.0), 1.0 / 0.45); }
+        highp float encBt709(highp float x) { x=max(x,0.0); return x<0.018?4.5*x:1.099*pow(x,0.45)-0.099; }
+        highp float decHlg(highp float v) { return v<=0.5?(v*v)/3.0:(exp((v-0.55991073)/0.17883277)+0.28466892)/12.0; }
+        highp float encHlg(highp float e) { e=max(e,0.0); return e<=0.0833333333333333?sqrt(3.0*e):0.17883277*log(max(12.0*e-0.28466892,1e-6))+0.55991073; }
+        highp float decPq(highp float v) { highp float np=pow(max(v,0.0),1.0/78.84375); return pow(max(np-0.8359375,0.0)/max(18.8515625-18.6875*np,1e-6),1.0/0.1593017578); }
+        highp float encPq(highp float y) { highp float ym=pow(max(y,0.0),0.1593017578); return pow(max((0.8359375+18.8515625*ym)/(1.0+18.6875*ym),0.0),78.84375); }
+        highp float decSLog3(highp float v) { highp float cv=v*1023.0; return cv<171.2102946929?(cv-95.0)*0.01125/(171.2102946929-95.0):0.19*exp10f((cv-420.0)/261.5)-0.01; }
+        highp float decSLog2(highp float v) { highp float u=(v-64.0/1023.0)/(876.0/1023.0); return (u<0.030001222851889?(u-0.030001222851889)/3.53881278538813:219.0*(exp10f((u-0.646596)/0.432699)-0.037584)/155.0)*0.9; }
+        highp float decVLog(highp float v) { return v<0.181?(v-0.125)/5.6:exp10f((v-0.598206)/0.241514)-0.00873; }
+        highp float decCLog1(highp float v) { highp float ire=(v*1023.0-64.0)/876.0; return (ire<0.0730597?-(exp10f((0.0730597-ire)/0.529136)-1.0)/10.1596:(exp10f((ire-0.0730597)/0.529136)-1.0)/10.1596)*0.9; }
+        highp float decCLog2(highp float v) { return (v<0.092864125?-(exp10f((0.092864125-v)/0.24136077)-1.0)/87.099375:(exp10f((v-0.092864125)/0.24136077)-1.0)/87.099375)*0.9; }
+        highp float decCLog3(highp float v) { if(v<0.097465473)return -(exp10f((0.12783901-v)/0.36726845)-1.0)/14.98325*0.9; if(v<=0.15277891)return ((v-0.12512219)/1.9754798)*0.9; return (exp10f((v-0.12240537)/0.36726845)-1.0)/14.98325*0.9; }
+        highp float decLogC3(highp float v) { return v<0.149657834?(v-0.092809)/5.367655:(exp10f((v-0.385537)/0.247190)-0.052272)/5.555556; }
+        highp float decLogC4(highp float v) { return v<0.0?v*0.1135972086-0.0180569961:(exp2(14.0*(v-0.092864125)/0.907135875+6.0)-64.0)/2231.826309068; }
+        highp float decAppleLog(highp float v) { return v<=0.0?-0.05641088:(v<0.208555316?sqrt(v/47.28711236)-0.05641088:exp2((v-0.69336945)/0.08550479)-0.00964052); }
+        highp float decFLog(highp float v) { return v<0.1005377752?(v-0.092864)/8.735631:(exp10f((v-0.790453)/0.344676)-0.009468)/0.555556; }
+        highp float decFLog2(highp float v) { return v<0.100686685370811?(v-0.092864)/8.799461:(exp10f((v-0.384316)/0.245281)-0.064829)/5.555556; }
+        highp float decNLog(highp float v) { if(v>452.0/1023.0)return exp((v-619.0/1023.0)/(150.0/1023.0)); highp float t=v/(650.0/1023.0); return t*t*t-0.0075; }
+        highp float decDLog(highp float v) { return v<=0.14?(v-0.0929)/6.025:(exp10f((v-0.584555)/0.256663)-0.0108)/0.9892; }
+        highp float decLog3G10(highp float v) { return v<0.0?v/15.1927-0.01:(exp10f(v/0.224282)-1.0)/155.975327-0.01; }
+        highp float decBmdGen5(highp float v) { return v<0.133883783?(v-0.092465753)/8.283605932:exp((v-0.530013339)/0.086928761)-0.005494072; }
+        highp float decDi(highp float v) { return v<=0.02740668?v/10.44426855:exp2(v/0.07329248-7.0)-0.0075; }
+        highp float decAcescct(highp float v) { return v<=0.155251142?(v-0.072905534)/10.540237742:exp2(v*17.52-9.72); }
+        highp vec3 decodeInput(highp vec3 c) {
+          if(uInputLogType==1)return vec3(decSLog3(c.r),decSLog3(c.g),decSLog3(c.b));
+          if(uInputLogType==2)return vec3(decCLog1(c.r),decCLog1(c.g),decCLog1(c.b));
+          if(uInputLogType==3)return vec3(decVLog(c.r),decVLog(c.g),decVLog(c.b));
+          if(uInputLogType==4)return vec3(decBt709(c.r),decBt709(c.g),decBt709(c.b));
+          if(uInputLogType==5)return vec3(decSLog2(c.r),decSLog2(c.g),decSLog2(c.b));
+          if(uInputLogType==6)return vec3(decCLog2(c.r),decCLog2(c.g),decCLog2(c.b));
+          if(uInputLogType==7)return vec3(decCLog3(c.r),decCLog3(c.g),decCLog3(c.b));
+          if(uInputLogType==8)return vec3(decLogC3(c.r),decLogC3(c.g),decLogC3(c.b));
+          if(uInputLogType==9)return vec3(decNLog(c.r),decNLog(c.g),decNLog(c.b));
+          if(uInputLogType==10)return vec3(decDLog(c.r),decDLog(c.g),decDLog(c.b));
+          if(uInputLogType==11)return vec3(decBmdGen5(c.r),decBmdGen5(c.g),decBmdGen5(c.b));
+          if(uInputLogType==12)return vec3(decHlg(c.r),decHlg(c.g),decHlg(c.b));
+          if(uInputLogType==13)return vec3(decPq(c.r),decPq(c.g),decPq(c.b));
+          if(uInputLogType==14)return vec3(decAppleLog(c.r),decAppleLog(c.g),decAppleLog(c.b));
+          if(uInputLogType==15)return vec3(decLogC4(c.r),decLogC4(c.g),decLogC4(c.b));
+          if(uInputLogType==16)return vec3(decFLog(c.r),decFLog(c.g),decFLog(c.b));
+          if(uInputLogType==17)return vec3(decFLog2(c.r),decFLog2(c.g),decFLog2(c.b));
+          if(uInputLogType==18)return vec3(decLog3G10(c.r),decLog3G10(c.g),decLog3G10(c.b));
+          if(uInputLogType==19)return vec3(decDi(c.r),decDi(c.g),decDi(c.b));
+          if(uInputLogType==20)return vec3(decAcescct(c.r),decAcescct(c.g),decAcescct(c.b));
+          return c;
         }
-
-        highp vec3 decodeCLog(highp vec3 c) {
-            highp vec3 ire = (c * 1023.0 - 64.0) / 876.0;
-            highp vec3 low = -(pow(vec3(10.0), (0.0730597 - ire) / 0.529136) - 1.0) / 10.1596;
-            highp vec3 high = (pow(vec3(10.0), (ire - 0.0730597) / 0.529136) - 1.0) / 10.1596;
-            return mix(low, high, step(vec3(0.0730597), ire)) * 0.9;
+        highp vec3 encodeOutput(highp vec3 c, int transferId) {
+          if(transferId==2)return vec3(encBt709(c.r),encBt709(c.g),encBt709(c.b));
+          if(transferId==12)return vec3(encHlg(c.r),encHlg(c.g),encHlg(c.b));
+          if(transferId==13)return vec3(encPq(c.r),encPq(c.g),encPq(c.b));
+          return c;
         }
-        highp vec3 decodeVLog(highp vec3 c) {
-            highp vec3 low = (c - 0.125) / 5.6;
-            highp vec3 high = pow(vec3(10.0), (c - 0.598206) / 0.241514) - 0.00873;
-            return mix(low, high, step(vec3(0.181), c));
-        }
-        highp vec3 decodeBt709(highp vec3 c) {
-            highp vec3 low = c / 4.5;
-            highp vec3 high = pow((c + 0.099) / 1.099, vec3(1.0 / 0.45));
-            return mix(low, high, step(vec3(0.081), c));
-        }
-        highp vec3 decodeHlg(highp vec3 c) {
-            const highp float a = 0.17883277;
-            const highp float b = 1.0 - 4.0 * a;
-            const highp float k = 0.55991073;
-            highp vec3 low = c * c / 3.0;
-            highp vec3 high = (exp((c - k) / a) + b) / 12.0;
-            return mix(low, high, step(vec3(0.5), c));
-        }
-
         vec3 toneMapFilmic(vec3 color) {
             vec3 x = max(vec3(0.0), color - 0.004);
             return (x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06);
@@ -275,7 +304,11 @@ object AdjustmentShaderSource {
         }
 
         vec3 sampleAs3DTexture(vec3 c, float size) {
-            vec3 p = c * (size - 1.0);
+            vec3 dMin = vec3(uLutDomainMinR, uLutDomainMinG, uLutDomainMinB);
+            vec3 dMax = vec3(uLutDomainMaxR, uLutDomainMaxG, uLutDomainMaxB);
+            vec3 span = max(dMax - dMin, vec3(1e-6));
+            vec3 norm = clamp((c - dMin) / span, 0.0, 1.0);
+            vec3 p = norm * (size - 1.0);
             ivec3 i = ivec3(floor(p));
             vec3 f = fract(p);
             ivec3 hi = ivec3(int(size) - 1);
@@ -321,12 +354,10 @@ object AdjustmentShaderSource {
             }
             vec3 rgb = color.rgb;
             
-            // 1. Input Transform (LOG to Linear)
-            if (uInputLogType == 1) { rgb = decodeSLog3(rgb); }
-            else if (uInputLogType == 2) { rgb = decodeCLog(rgb); }
-            else if (uInputLogType == 3) { rgb = decodeVLog(rgb); }
-            else if (uInputLogType == 4) { rgb = pow(rgb, vec3(2.4)); } // Mock Rec2020 to Linear
-            // Else assume already linear or Rec709
+            rgb = decodeInput(rgb);
+            if (uInMatEnabled == 1) {
+                rgb = vec3(dot(rgb,vec3(uInMat00,uInMat01,uInMat02)),dot(rgb,vec3(uInMat10,uInMat11,uInMat12)),dot(rgb,vec3(uInMat20,uInMat21,uInMat22)));
+            }
 
             // Save original normalized linear/Rec709 color for skin tone protection
             vec3 originalRgb = rgb;
@@ -388,7 +419,7 @@ object AdjustmentShaderSource {
             // Preserve HDR and scene-referred values through grading; clamp only final SDR output.
 
             if (uHueCurvesEnabled == 1 || uSaturationCurvesEnabled == 1) {
-                vec3 curveHsl = rgb2hsl(clamp(rgb, 0.0, 1.0));
+                vec3 curveHsl = rgb2hsl(rgb);
                 float neutralCurveValue = 128.0 / 255.0;
                 if (uHueCurvesEnabled == 1) {
                     vec4 hueCurves = texture(uCurveTexture, vec2(curveTextureX(curveHsl.x), 0.5));
@@ -454,10 +485,12 @@ object AdjustmentShaderSource {
             sShift = mix(getHslSat(idx), getHslSat(idxNext), f);
             lShift = mix(getHslLum(idx), getHslLum(idxNext), f);
 
-            hsl.x = fract(hsl.x + hShift);
-            hsl.y = clamp(hsl.y + sShift, 0.0, 1.0);
-            hsl.z = clamp(hsl.z + lShift, 0.0, 1.0);
-            rgb = hsl2rgb(hsl);
+            if (abs(hShift) > 1e-5 || abs(sShift) > 1e-5 || abs(lShift) > 1e-5) {
+                hsl.x = fract(hsl.x + hShift);
+                hsl.y = clamp(hsl.y + sShift, 0.0, 1.0);
+                hsl.z = clamp(hsl.z + lShift, 0.0, 1.0);
+                rgb = hsl2rgb(hsl);
+            }
 
             // HSL Qualifier
             if (uQualEnabled == 1 || uQualShowMatte == 1) {
@@ -569,20 +602,19 @@ object AdjustmentShaderSource {
                 rgb += vec3(noise * uGrainAmount * 0.2);
             }
             
-            // Output Tone Mapping
-            if (uOutputColorSpace == 0) { // Rec.709 Target
-                if (uToneMappingMode == 1) { rgb = toneMapSimple(rgb); }
-                else if (uToneMappingMode == 2) { rgb = toneMapFilmic(rgb); }
-                else if (uToneMappingMode == 3) { rgb = toneMapHighlightRolloff(rgb, uHighlightRolloff); }
-                else { /* preserve open-domain working RGB until output conversion */ }
-                rgb = pow(max(rgb, vec3(0.0)), vec3(1.0 / 2.4));
-            } else if (uOutputColorSpace == 1) { // Rec.2020 target 
-                // Skip tone mapping if the target is wide/HDR but we can output it.
-                // In actual HDR, we'd apply PQ or HLG transfer function here.
-            } else if (uOutputColorSpace == 2) { // HLG Target
-                highp vec3 hlg = sqrt(3.0 * max(rgb, vec3(0.0)));
-                highp vec3 high = 0.17883277 * log(12.0 * max(rgb, vec3(1.0 / 12.0)) - (1.0 - 4.0 * 0.17883277)) + 0.55991073;
-                rgb = mix(hlg, high, step(vec3(1.0 / 12.0), rgb));
+            if (uOutMatEnabled == 1) {
+                rgb = vec3(dot(rgb,vec3(uOutMat00,uOutMat01,uOutMat02)),dot(rgb,vec3(uOutMat10,uOutMat11,uOutMat12)),dot(rgb,vec3(uOutMat20,uOutMat21,uOutMat22)));
+            }
+            if (uOutputColorSpace == 0) {
+                if (uToneMappingMode == 1) rgb = toneMapSimple(rgb);
+                else if (uToneMappingMode == 2) rgb = toneMapFilmic(rgb);
+                else if (uToneMappingMode == 3) rgb = toneMapHighlightRolloff(rgb,uHighlightRolloff);
+                rgb = clamp(rgb,0.0,1.0);
+                rgb = uInputLogType == 0 ? pow(rgb,vec3(1.0/2.2)) : vec3(encBt709(rgb.r),encBt709(rgb.g),encBt709(rgb.b));
+            } else if (uOutputColorSpace == 2) {
+                rgb=clamp(vec3(encHlg(rgb.r),encHlg(rgb.g),encHlg(rgb.b)),0.0,1.0);
+            } else if (uOutputColorSpace == 3) {
+                rgb=clamp(vec3(encPq(rgb.r),encPq(rgb.g),encPq(rgb.b)),0.0,1.0);
             }
 
             // Fuse sharpening into the color pass. The four-tap cross kernel avoids an

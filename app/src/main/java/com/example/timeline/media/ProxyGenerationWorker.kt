@@ -73,8 +73,8 @@ class ProxyGenerationWorker(
                             val transfer = if (format.containsKey(android.media.MediaFormat.KEY_COLOR_TRANSFER))
                                 format.getInteger(android.media.MediaFormat.KEY_COLOR_TRANSFER) else 0
                             val tenBit = android.os.Build.VERSION.SDK_INT >= 29 &&
-                                format.containsKey(android.media.MediaFormat.KEY_BIT_DEPTH) &&
-                                format.getInteger(android.media.MediaFormat.KEY_BIT_DEPTH) > 8
+                                format.containsKey("bit-depth") &&
+                                format.getInteger("bit-depth") > 8
                             tenBit to (transfer == android.media.MediaFormat.COLOR_TRANSFER_HLG ||
                                 transfer == android.media.MediaFormat.COLOR_TRANSFER_ST2084)
                         }

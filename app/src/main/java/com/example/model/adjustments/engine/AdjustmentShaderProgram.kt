@@ -37,6 +37,8 @@ class AdjustmentShaderProgram(
     companion object {
         private val _latestPrecisionTier = MutableStateFlow<PrecisionTier?>(null)
         val latestPrecisionTier: StateFlow<PrecisionTier?> = _latestPrecisionTier.asStateFlow()
+        private val _lastShaderError = MutableStateFlow<String?>(null)
+        val lastShaderError: StateFlow<String?> = _lastShaderError.asStateFlow()
     }
 
     private fun probePrecisionTier() {

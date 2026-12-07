@@ -137,7 +137,13 @@ jobs:
 
       - name: Verify color engine C++23 suite and static contracts
         id: verify_color_engine
+        env:
+          ANDROID_HOME: ''
+          ANDROID_SDK_ROOT: ''
         run: bash tools/verify_color_engine.sh
+
+      - name: Run Android lint
+        run: ./gradlew :app:lintDebug --no-daemon
 
       - name: Surface Android lint report details
         if: ${{ failure() && steps.verify_color_engine.outcome == 'failure' }}

@@ -19,7 +19,12 @@ internal fun resolveExportVideoProfile(codec: ExportCodec, bitDepth: Int, hdr: B
 internal fun requiresAssignedInputLut(profile: com.example.model.adjustments.LogProfile, lutId: String?): Boolean =
     profile == com.example.model.adjustments.LogProfile.DLOG_M && lutId.isNullOrBlank()
 
-internal fun hasProvableMain10SurfaceSupport(api: Int, main10: Boolean, abgr2101010: Boolean): Boolean =
-    api >= 31 && main10 && abgr2101010
+internal fun hasProvableMain10SurfaceSupport(
+    api: Int,
+    main10: Boolean,
+    abgr2101010: Boolean,
+    yuvP010: Boolean = false,
+    surfaceInput: Boolean = false
+): Boolean = api >= 29 && main10 && (abgr2101010 || yuvP010 || surfaceInput)
 internal fun hasProvableHdrSupport(api: Int, main10: Boolean, abgr2101010: Boolean, hdrEditing: Boolean): Boolean =
     api >= 33 && main10 && abgr2101010 && hdrEditing

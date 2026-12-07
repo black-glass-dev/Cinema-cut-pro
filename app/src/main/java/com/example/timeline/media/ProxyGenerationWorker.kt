@@ -60,9 +60,35 @@ class ProxyGenerationWorker(
         
         val sourceWidth = inputData.getInt(KEY_SOURCE_WIDTH, 1920)
         val sourceHeight = inputData.getInt(KEY_SOURCE_HEIGHT, 1080)
-        val maxDimension = inputData.getInt(KEY_MAX_DIMENSION, 1280).coerceIn(240, 3840)
+        val requestedMaxDimension = inputData.getInt(KEY_MAX_DIMENSION, 1280).coerceIn(240, 3840)
         val hasAudio = inputData.getBoolean(KEY_HAS_AUDIO, true)
-        val sourceIsHdr = inputData.getBoolean(KEY_SOURCE_HDR, false)
+        val sourceColorInfo = runCatching {
+            android.media.MediaExtractor().run {
+                try {
+                    setDataSource(applicationContext, sourceUri, null)
+                    (0 until trackCount).asSequence()
+                        .map { getTrackFormat(it) }
+                        .firstOrNull { it.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+                        ?.let { format ->
+                            val transfer = if (format.containsKey(android.media.MediaFormat.KEY_COLOR_TRANSFER))
+                                format.getInteger(android.media.MediaFormat.KEY_COLOR_TRANSFER) else 0
+                            val tenBit = android.os.Build.VERSION.SDK_INT >= 29 &&
+                                format.containsKey(android.media.MediaFormat.KEY_BIT_DEPTH) &&
+                                format.getInteger(android.media.MediaFormat.KEY_BIT_DEPTH) > 8
+                            tenBit to (transfer == android.media.MediaFormat.COLOR_TRANSFER_HLG ||
+                                transfer == android.media.MediaFormat.COLOR_TRANSFER_ST2084)
+                        }
+                } finally {
+                    release()
+                }
+            }
+        }.getOrNull()
+        val isTenBitSource = sourceColorInfo?.first == true
+        val sourceIsHdr = inputData.getBoolean(KEY_SOURCE_HDR, false) || sourceColorInfo?.second == true
+        // Avoid stressing decoder/compositor paths that often reject 4K 10-bit/log intermediates;
+        // proxies are disposable working media, so keep high-resolution/high-depth inputs to 720p/1080p-class sizes.
+        val maxDimension = if (isTenBitSource || sourceIsHdr || sourceWidth >= 3840 || sourceHeight >= 2160)
+            requestedMaxDimension.coerceAtMost(1280) else requestedMaxDimension
         
         val settings = ProxySettings(
             sourceWidth = sourceWidth,

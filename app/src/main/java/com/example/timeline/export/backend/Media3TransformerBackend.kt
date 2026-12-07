@@ -245,7 +245,7 @@ class Media3TransformerBackend internal constructor(
         supportsVideoComposition = true,
         supportsProRes = false,
         supportsAV1 = false,
-        supports10Bit = runCatching { colorCapabilityProbe.probe(appContext).let { hasProvableMain10SurfaceSupport(Build.VERSION.SDK_INT, it.hevcMain10, it.abgr2101010) } }.getOrDefault(false),
+        supports10Bit = runCatching { colorCapabilityProbe.probe(appContext).let { hasProvableMain10SurfaceSupport(Build.VERSION.SDK_INT, it.hevcMain10, it.abgr2101010, it.yuvP010, it.surfaceInput) } }.getOrDefault(false),
         supportsBatch = true,
         supportsCancel = true
     )
@@ -759,7 +759,9 @@ class Media3TransformerBackend internal constructor(
                     elapsedMs = System.currentTimeMillis() - startedAtMs,
                     estimatedRemainingMs = 0L,
                     currentStage = "Export failed",
-                    errorMessage = describeTransformerFailure(failure)
+                    errorMessage = if (job.settings.bitDepth == 10) {
+                        "Requested HEVC Main10 encode failed; no 10-to-8-bit fallback was attempted. ${describeTransformerFailure(failure)}"
+                    } else describeTransformerFailure(failure)
                 )
             )
         } finally {
@@ -912,8 +914,9 @@ class Media3TransformerBackend internal constructor(
         if (profile == null) errors += "Unsupported export profile. Choose AVC 8-bit Rec.709, HEVC 8-bit Rec.709, HEVC Main10 10-bit SDR, HLG, or HDR10 PQ."
         val deviceColor = runCatching { colorCapabilityProbe.probe(appContext) }.getOrNull()
         if (settings.bitDepth == 10) {
-            if (deviceColor == null || !hasProvableMain10SurfaceSupport(Build.VERSION.SDK_INT, deviceColor.hevcMain10, deviceColor.abgr2101010)) {
-                errors += "10-bit HEVC is unavailable: Android 12+ and a hardware Main10 encoder with 10-bit surface input are required. No 10-to-8-bit fallback (or silent downgrade) is allowed."
+            if (deviceColor == null || !hasProvableMain10SurfaceSupport(Build.VERSION.SDK_INT, deviceColor.hevcMain10, deviceColor.abgr2101010, deviceColor.yuvP010, deviceColor.surfaceInput)) {
+                val cap = deviceColor
+                errors += "10-bit HEVC Main10 surface support is not proven (API ${Build.VERSION.SDK_INT}, encoder=${cap?.hardwareHevcEncoderName ?: "none"}, Main10=${cap?.hevcMain10 ?: false}, ABGR10=${cap?.abgr2101010 ?: false}, P010=${cap?.yuvP010 ?: false}, Surface=${cap?.surfaceInput ?: false}); refusing 10-to-8-bit fallback."
             }
             if (settings.exportHDR && (deviceColor == null || !hasProvableHdrSupport(Build.VERSION.SDK_INT, deviceColor.hevcMain10, deviceColor.abgr2101010, deviceColor.hdrEditing))) errors += "HDR export requires Android 13+ and proven HEVC HDR-editing / 10-bit surface support."
             if (settings.colorOutput == com.example.timeline.export.model.ExportColorSettings.ColorOutput.PQ && deviceColor?.hevcMain10Hdr10 != true) errors += "This device cannot prove HEVC Main10 HDR10 encoding support."

@@ -40,14 +40,20 @@ object LutRepository {
         val files = directory.listFiles { file -> file.isFile && file.name.endsWith(".cube") }
         files?.forEach { file ->
             val id = file.name.removePrefix("lut_").removeSuffix(".cube")
-            if (id.isNotEmpty() && !luts.containsKey(id)) {
-                luts[id] = LutEntry(
-                    id = id,
-                    name = file.nameWithoutExtension.removePrefix("lut_"),
-                    path = file.absolutePath,
-                    size = 0,
-                    category = "Imported"
-                )
+            if (id.isNotEmpty()) {
+                if (!luts.containsKey(id)) {
+                    luts[id] = LutEntry(
+                        id = id,
+                        name = file.nameWithoutExtension.removePrefix("lut_"),
+                        path = file.absolutePath,
+                        size = 0,
+                        category = "Imported"
+                    )
+                }
+                // Warm persisted LUT payloads after process restart so the render-thread cache
+                // lookup succeeds immediately when a previously selected LUT is restored.
+                val data = runCatching { file.bufferedReader().use(CubeLutParser::parse) }.getOrNull()?.getOrNull()
+                if (data != null) lutDataCache[id] = data
             }
         }
         isInitialized = true
@@ -114,6 +120,11 @@ object LutRepository {
         }
     }
     
+    suspend fun ensureLoaded(context: Context, id: String): LutData? {
+        initialize(context)
+        return loadLutData(id)
+    }
+
     suspend fun loadLutData(id: String): LutData? = withContext(Dispatchers.IO) {
         lutDataCache[id]?.let { return@withContext it }
         val entry = luts[id] ?: return@withContext null

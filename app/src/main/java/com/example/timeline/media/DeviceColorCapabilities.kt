@@ -4,11 +4,15 @@ import android.content.Context
 import android.opengl.GLES20
 import android.os.Build
 import android.view.Display
+import com.example.model.adjustments.engine.AdjustmentShaderProgram
 
  data class DeviceColorCapabilitySnapshot(
     val glesVersion: String?, val colorBufferFloat: Boolean, val textureFloatLinear: Boolean,
     val displayHdr: Boolean, val hevcMain10: Boolean, val hevcMain10Hdr10: Boolean,
-    val abgr2101010: Boolean, val hdrEditing: Boolean
+    val abgr2101010: Boolean, val hdrEditing: Boolean,
+    val yuvP010: Boolean = false,
+    val surfaceInput: Boolean = false,
+    val hardwareHevcEncoderName: String? = null
 )
 
 fun interface DeviceColorCapabilityProbe { fun probe(context: Context): DeviceColorCapabilitySnapshot }
@@ -17,20 +21,54 @@ class DeviceColorCapabilities : DeviceColorCapabilityProbe {
     override fun probe(context: Context): DeviceColorCapabilitySnapshot {
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val gl = activityManager?.deviceConfigurationInfo?.glEsVersion
-        val extensions = runCatching { GLES20.glGetString(GLES20.GL_EXTENSIONS).orEmpty() }.getOrDefault("")
+        val extensions = runCatching { GLES20.glGetString(GLES20.GL_EXTENSIONS) }.getOrNull()
+        val colorBufferFloat = extensions?.contains("GL_EXT_color_buffer_float")
+            ?: (AdjustmentShaderProgram.latestPrecisionTier.value == AdjustmentShaderProgram.PrecisionTier.FP32)
+        val textureFloatLinear = extensions?.contains("GL_OES_texture_float_linear") ?: false
         val display = if (Build.VERSION.SDK_INT >= 23) {
             val manager = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
             manager?.getDisplay(Display.DEFAULT_DISPLAY)
         } else null
         val hdr = if (Build.VERSION.SDK_INT >= 26) display?.isHdr == true else false
         val codecs = if (Build.VERSION.SDK_INT >= 21) android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos else emptyArray()
-        val capabilities = codecs.filter { it.isEncoder }.flatMap { info ->
-            runCatching { info.getCapabilitiesForType("video/hevc").let { listOf(info.name to it) } }.getOrDefault(emptyList())
+        val allHevcEncoders = codecs.filter { info ->
+            info.isEncoder && info.supportedTypes.any { it.equals(android.media.MediaFormat.MIMETYPE_VIDEO_HEVC, true) }
+        }.mapNotNull { info ->
+            runCatching { info to info.getCapabilitiesForType(android.media.MediaFormat.MIMETYPE_VIDEO_HEVC) }.getOrNull()
         }
-        val profile10 = Build.VERSION.SDK_INT >= 24 && capabilities.any { (_, c) -> c.profileLevels.any { it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 } }
-        val hdr10 = Build.VERSION.SDK_INT >= 29 && capabilities.any { (_, c) -> c.profileLevels.any { it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 } }
-        val abgr = Build.VERSION.SDK_INT >= 29 && capabilities.any { (_, c) -> c.colorFormats.contains(android.media.MediaCodecInfo.CodecCapabilities.COLOR_Format32bitABGR2101010) }
-        val hdrEdit = Build.VERSION.SDK_INT >= 33 && capabilities.any { (_, c) -> c.isFeatureSupported(android.media.MediaCodecInfo.CodecCapabilities.FEATURE_HdrEditing) }
-        return DeviceColorCapabilitySnapshot(gl, extensions.contains("GL_EXT_color_buffer_float"), extensions.contains("GL_OES_texture_float_linear"), hdr, profile10, hdr10, abgr, hdrEdit)
+        fun isHardware(info: android.media.MediaCodecInfo): Boolean = if (Build.VERSION.SDK_INT >= 29) {
+            !info.isSoftwareOnly
+        } else {
+            !info.name.startsWith("c2.android.", ignoreCase = true) &&
+                !info.name.startsWith("OMX.google.", ignoreCase = true)
+        }
+        val hardware = allHevcEncoders.filter { (info, _) -> isHardware(info) }
+        // Prefer the actual hardware encoder(s), but expose capabilities from any HEVC encoder
+        // when the device has no hardware option rather than claiming none were probed.
+        val candidates = hardware.ifEmpty { allHevcEncoders }
+        val profile10 = Build.VERSION.SDK_INT >= 24 && candidates.any { (_, c) ->
+            c.profileLevels.any { it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 }
+        }
+        val hdr10 = Build.VERSION.SDK_INT >= 29 && candidates.any { (_, c) ->
+            c.profileLevels.any { it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 }
+        }
+        val abgr = Build.VERSION.SDK_INT >= 33 && candidates.any { (_, c) ->
+            c.colorFormats.contains(android.media.MediaCodecInfo.CodecCapabilities.COLOR_Format32bitABGR2101010)
+        }
+        val p010 = Build.VERSION.SDK_INT >= 33 && candidates.any { (_, c) ->
+            c.colorFormats.contains(android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010)
+        }
+        val surface = candidates.any { (_, c) ->
+            c.colorFormats.contains(android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+        }
+        val hdrEdit = Build.VERSION.SDK_INT >= 33 && candidates.any { (_, c) ->
+            c.isFeatureSupported(android.media.MediaCodecInfo.CodecCapabilities.FEATURE_HdrEditing)
+        }
+        return DeviceColorCapabilitySnapshot(
+            gl, colorBufferFloat, textureFloatLinear, hdr, profile10, hdr10, abgr, hdrEdit,
+            yuvP010 = p010,
+            surfaceInput = surface,
+            hardwareHevcEncoderName = hardware.firstOrNull()?.first?.name
+        )
     }
 }

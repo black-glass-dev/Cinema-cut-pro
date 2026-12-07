@@ -28,11 +28,16 @@ class ExportVideoProfileTest {
 
     @Test fun main10AndHdrAreFailClosedOnDeviceCapabilityAndOs() {
         assertTrue(hasProvableMain10SurfaceSupport(31, true, true))
-        assertFalse(hasProvableMain10SurfaceSupport(30, true, true))
+        assertFalse(hasProvableMain10SurfaceSupport(28, true, true))
         assertFalse(hasProvableMain10SurfaceSupport(33, false, true))
         assertFalse(hasProvableMain10SurfaceSupport(33, true, false))
+        assertTrue(hasProvableMain10SurfaceSupport(29, true, false, yuvP010 = true))
+        assertTrue(hasProvableMain10SurfaceSupport(29, true, false, surfaceInput = true))
+        assertFalse(hasProvableMain10SurfaceSupport(28, true, false, yuvP010 = true))
+        assertFalse(hasProvableMain10SurfaceSupport(29, true, false))
         assertTrue(hasProvableHdrSupport(33, true, true, true))
         assertFalse(hasProvableHdrSupport(32, true, true, true))
         assertFalse(hasProvableHdrSupport(33, true, true, false))
+        assertFalse(hasProvableHdrSupport(33, true, false, true))
     }
 }

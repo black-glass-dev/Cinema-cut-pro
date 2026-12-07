@@ -32,6 +32,8 @@ val buildFfmpegAndroid by tasks.registering(Exec::class) {
   workingDir(rootProject.projectDir)
   commandLine("bash", rootProject.file("tools/build_ffmpeg_android.sh").absolutePath)
   environment("FFMPEG_BUILD_JOBS", providers.gradleProperty("ffmpegBuildJobs").orElse("2").get())
+  // Keep every FFmpeg shared object compatible with Android 15+ 16 KiB page-size devices.
+  environment("LDFLAGS", "-Wl,-z,max-page-size=16384")
   inputs.file(rootProject.file("tools/build_ffmpeg_android.sh"))
   inputs.property("ffmpegSourceRevision", "1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7")
   outputs.files(ffmpegBuildOutputFiles)

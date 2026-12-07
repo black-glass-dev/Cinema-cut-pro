@@ -25,7 +25,10 @@ data class VideoStreamInfo(
     val softwareDecodeSupported: Boolean,
     val requiresProxy: Boolean,
     val requiresTranscode: Boolean,
-    val decoderSupportUnknown: Boolean = false
+    val decoderSupportUnknown: Boolean = false,
+    val detectionConfidence: String? = null,
+    val detectionEvidence: String? = null,
+    val requiresInputLut: Boolean = false
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

@@ -28,9 +28,9 @@ class DeviceColorCapabilities : DeviceColorCapabilityProbe {
             runCatching { info.getCapabilitiesForType("video/hevc").let { listOf(info.name to it) } }.getOrDefault(emptyList())
         }
         val profile10 = Build.VERSION.SDK_INT >= 24 && capabilities.any { (_, c) -> c.profileLevels.any { it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 } }
-        val hdr10 = Build.VERSION.SDK_INT >= 24 && capabilities.any { (_, c) -> c.profileLevels.any { it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 } }
+        val hdr10 = Build.VERSION.SDK_INT >= 29 && capabilities.any { (_, c) -> c.profileLevels.any { it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 } }
         val abgr = Build.VERSION.SDK_INT >= 29 && capabilities.any { (_, c) -> c.colorFormats.contains(android.media.MediaCodecInfo.CodecCapabilities.COLOR_Format32bitABGR2101010) }
-        val hdrEdit = Build.VERSION.SDK_INT >= 31 && capabilities.any { (_, c) -> c.isFeatureSupported(android.media.MediaCodecInfo.CodecCapabilities.FEATURE_HdrEditing) }
+        val hdrEdit = Build.VERSION.SDK_INT >= 33 && capabilities.any { (_, c) -> c.isFeatureSupported(android.media.MediaCodecInfo.CodecCapabilities.FEATURE_HdrEditing) }
         return DeviceColorCapabilitySnapshot(gl, extensions.contains("GL_EXT_color_buffer_float"), extensions.contains("GL_OES_texture_float_linear"), hdr, profile10, hdr10, abgr, hdrEdit)
     }
 }

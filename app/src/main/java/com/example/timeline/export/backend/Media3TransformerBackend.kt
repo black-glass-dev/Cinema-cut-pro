@@ -58,6 +58,9 @@ import com.example.timeline.export.model.ExportValidationResult
 import com.example.timeline.media.FrameRate
 import com.example.timeline.media.MediaAsset
 import com.example.timeline.media.MotionCamRawFormat
+import com.example.timeline.media.DeviceColorCapabilities
+import com.example.timeline.media.DeviceColorCapabilityProbe
+import com.example.timeline.media.NativeColorEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -168,7 +171,8 @@ internal interface Media3CodecSupportProbe {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class Media3TransformerBackend internal constructor(
     context: Context,
-    private val codecSupportProbe: Media3CodecSupportProbe = AndroidMedia3CodecSupportProbe
+    private val codecSupportProbe: Media3CodecSupportProbe = AndroidMedia3CodecSupportProbe,
+    private val colorCapabilityProbe: DeviceColorCapabilityProbe = DeviceColorCapabilities()
 ) : ExportBackend {
     override val backendType: ExportBackendType = ExportBackendType.MEDIA3_TRANSFORMER
 
@@ -234,14 +238,14 @@ class Media3TransformerBackend internal constructor(
         maxResolutionWidth = 3840,
         maxResolutionHeight = 2160,
         maxFps = 120f,
-        supportsHDR = false,
+        supportsHDR = runCatching { colorCapabilityProbe.probe(appContext).let { hasProvableHdrSupport(Build.VERSION.SDK_INT, it.hevcMain10, it.abgr2101010, it.hdrEditing) } }.getOrDefault(false),
         supportsAlpha = false,
         supportsAudioMix = false,
         // Multiple synchronized visible video sequences are composed; upper layers can overlay base video.
         supportsVideoComposition = true,
         supportsProRes = false,
         supportsAV1 = false,
-        supports10Bit = false,
+        supports10Bit = runCatching { colorCapabilityProbe.probe(appContext).let { hasProvableMain10SurfaceSupport(Build.VERSION.SDK_INT, it.hevcMain10, it.abgr2101010) } }.getOrDefault(false),
         supportsBatch = true,
         supportsCancel = true
     )
@@ -629,8 +633,10 @@ class Media3TransformerBackend internal constructor(
                         .build()
                 }
             }
+            val outputProfile = resolveExportVideoProfile(job.settings)
+                ?: error("Unsupported codec / bit-depth / color profile combination.")
             val composition = Composition.Builder(sequences.asReversed())
-                .setHdrMode(hdrModeForExport(plan.hasHdrInput))
+                .setHdrMode(if (outputProfile == ExportVideoProfile.HEVC_10_HLG_2020 || outputProfile == ExportVideoProfile.HEVC_10_HDR10_PQ_2020) Composition.HDR_MODE_KEEP_HDR else hdrModeForExport(plan.hasHdrInput))
                 .setVideoCompositorSettings(compositorSettings)
                 .build()
 
@@ -640,13 +646,25 @@ class Media3TransformerBackend internal constructor(
                 ExportSettings.BitrateMode.VBR -> android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
                 ExportSettings.BitrateMode.CRF -> error("CRF bitrate mode is not supported by this Android encoder adapter.")
             }
-            val videoEncoderSettings = VideoEncoderSettings.Builder()
+            val requestedCodecProfile = when (outputProfile) {
+                ExportVideoProfile.AVC_8_SDR_709 -> MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
+                ExportVideoProfile.HEVC_8_SDR_709 -> MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+                ExportVideoProfile.HEVC_10_HLG_2020, ExportVideoProfile.HEVC_10_SDR_MAIN10 -> MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10
+                ExportVideoProfile.HEVC_10_HDR10_PQ_2020 -> if (Build.VERSION.SDK_INT >= 29) MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 else error("HDR10 Main10 profile requires Android 10 or newer")
+            }
+            val videoEncoderSettingsBuilder = VideoEncoderSettings.Builder()
                 .setBitrate(job.settings.videoBitrate)
                 .setBitrateMode(videoBitrateMode)
                 .setiFrameIntervalSeconds(job.settings.keyframeInterval.toFloat())
-                .build()
+            val profileSetter = videoEncoderSettingsBuilder.javaClass.methods.firstOrNull {
+                it.name == "setProfile" && it.parameterTypes.size == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType
+            }
+            if (job.settings.bitDepth == 10 && profileSetter == null) error("This Media3 runtime cannot request an explicit HEVC Main10 profile; 10-bit export is disabled.")
+            profileSetter?.invoke(videoEncoderSettingsBuilder, requestedCodecProfile)
+            val videoEncoderSettings = videoEncoderSettingsBuilder.build()
             val encoderFactoryBuilder = DefaultEncoderFactory.Builder(appContext)
                 .setRequestedVideoEncoderSettings(videoEncoderSettings)
+                .setEnableFallback(outputProfile == ExportVideoProfile.AVC_8_SDR_709 || outputProfile == ExportVideoProfile.HEVC_8_SDR_709)
             if (plan.includeAudio) {
                 encoderFactoryBuilder.setRequestedAudioEncoderSettings(
                     AudioEncoderSettings.Builder().setBitrate(job.settings.audioBitrate).build()
@@ -667,7 +685,7 @@ class Media3TransformerBackend internal constructor(
 
             val transformer = withContext(Dispatchers.Main.immediate) {
                 val builtTransformer = Transformer.Builder(appContext)
-                    .setVideoMimeType(MimeTypes.VIDEO_H264)
+                    .setVideoMimeType(if (outputProfile == ExportVideoProfile.AVC_8_SDR_709) MimeTypes.VIDEO_H264 else MimeTypes.VIDEO_H265)
                     .apply {
                         if (plan.includeAudio) setAudioMimeType(MimeTypes.AUDIO_AAC)
                     }
@@ -715,7 +733,7 @@ class Media3TransformerBackend internal constructor(
             if (!outputFile.isFile || outputFile.length() <= 0L) {
                 error("Media3 completed without producing a non-empty MP4 file.")
             }
-            verifyPlayableMp4(outputFile, plan.includeAudio)
+            verifyPlayableMp4(outputFile, plan.includeAudio, job.settings, outputProfile)
 
             succeeded = true
             onProgress(
@@ -778,7 +796,7 @@ class Media3TransformerBackend internal constructor(
         projectRef = null
     }
 
-    private fun verifyPlayableMp4(outputFile: File, expectAudio: Boolean) {
+    private fun verifyPlayableMp4(outputFile: File, expectAudio: Boolean, settings: ExportSettings, profile: ExportVideoProfile) {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(outputFile.absolutePath)
@@ -790,6 +808,35 @@ class Media3TransformerBackend internal constructor(
                 "Media3 reported success, but the MP4 does not contain exactly one readable video track."
             }
             val videoFormat = videoFormats.single()
+            val expectedMime = if (profile == ExportVideoProfile.AVC_8_SDR_709) "video/avc" else "video/hevc"
+            check(videoFormat.getString(MediaFormat.KEY_MIME) == expectedMime) { "Exported codec does not match requested $expectedMime profile." }
+            if (settings.bitDepth == 8) {
+                val requestedProfile = if (profile == ExportVideoProfile.AVC_8_SDR_709) MediaCodecInfo.CodecProfileLevel.AVCProfileHigh else MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+                if (videoFormat.containsKey(MediaFormat.KEY_PROFILE)) check(videoFormat.getInteger(MediaFormat.KEY_PROFILE) == requestedProfile) { "Exported MP4 codec profile does not match the requested 8-bit profile." }
+            }
+            if (settings.bitDepth == 10) {
+                val codecProfile = if (videoFormat.containsKey(MediaFormat.KEY_PROFILE)) videoFormat.getInteger(MediaFormat.KEY_PROFILE) else 0
+                val expectedProfile = when (profile) {
+                    ExportVideoProfile.HEVC_10_HDR10_PQ_2020 -> if (Build.VERSION.SDK_INT >= 29) MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 else 0
+                    else -> if (Build.VERSION.SDK_INT >= 24) MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 else 0
+                }
+                val profileMatches = expectedProfile != 0 && codecProfile == expectedProfile
+                check(profileMatches) { "The MP4 did not reopen as the requested HEVC Main10 profile; refusing silent bit-depth downgrade." }
+            }
+            val nativeTags = if (NativeColorEngine.isAvailable) runCatching { org.json.JSONObject(NativeColorEngine.nativeProbeFile(outputFile.absolutePath) ?: "{}") }.getOrNull() else null
+            val expectedTransfer = when (profile) { ExportVideoProfile.HEVC_10_HLG_2020 -> 18; ExportVideoProfile.HEVC_10_HDR10_PQ_2020 -> 16; else -> 1 }
+            if (nativeTags != null && nativeTags.has("transfer")) {
+                check(nativeTags.optInt("transfer") == expectedTransfer) { "Exported MP4 CICP transfer tag does not match the requested color profile." }
+                val expectedPrimaries = if (settings.colorOutput == com.example.timeline.export.model.ExportColorSettings.ColorOutput.Rec709) 1 else 9
+                check(nativeTags.optInt("primaries") == expectedPrimaries) { "Exported MP4 CICP primaries tag does not match the requested color profile." }
+            } else if (Build.VERSION.SDK_INT >= 24 && videoFormat.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+                val expectedAndroidTransfer = when (profile) { ExportVideoProfile.HEVC_10_HLG_2020 -> MediaFormat.COLOR_TRANSFER_HLG; ExportVideoProfile.HEVC_10_HDR10_PQ_2020 -> MediaFormat.COLOR_TRANSFER_ST2084; else -> MediaFormat.COLOR_TRANSFER_SDR_VIDEO }
+                check(videoFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER) == expectedAndroidTransfer) { "Exported MP4 MediaFormat transfer tag mismatch." }
+                if (videoFormat.containsKey(MediaFormat.KEY_COLOR_STANDARD)) {
+                    val expectedStandard = if (settings.colorOutput == com.example.timeline.export.model.ExportColorSettings.ColorOutput.Rec709) MediaFormat.COLOR_STANDARD_BT709 else MediaFormat.COLOR_STANDARD_BT2020
+                    check(videoFormat.getInteger(MediaFormat.KEY_COLOR_STANDARD) == expectedStandard) { "Exported MP4 MediaFormat primaries tag mismatch." }
+                }
+            }
             check(videoFormat.getInteger(MediaFormat.KEY_WIDTH) > 0 && videoFormat.getInteger(MediaFormat.KEY_HEIGHT) > 0) {
                 "The exported MP4 video track has invalid dimensions."
             }
@@ -863,9 +910,15 @@ class Media3TransformerBackend internal constructor(
 
         if (!capabilities.backendAvailable) errors += "Media3 Transformer is unavailable."
         if (settings.outputFileName.isBlank()) errors += "Enter a file name for the exported MP4."
-        if (settings.codec != ExportCodec.H264) errors += "This export path supports H.264 video only."
-        if (settings.bitDepth != 8) {
-            errors += "This Media3 adapter cannot guarantee a 10-bit Main10 bitstream; select 8-bit output. No 10-to-8-bit fallback is performed."
+        val profile = resolveExportVideoProfile(settings)
+        if (profile == null) errors += "Unsupported export profile. Choose AVC 8-bit Rec.709, HEVC 8-bit Rec.709, HEVC Main10 10-bit SDR, HLG, or HDR10 PQ."
+        val deviceColor = runCatching { colorCapabilityProbe.probe(appContext) }.getOrNull()
+        if (settings.bitDepth == 10) {
+            if (deviceColor == null || !hasProvableMain10SurfaceSupport(Build.VERSION.SDK_INT, deviceColor.hevcMain10, deviceColor.abgr2101010)) {
+                errors += "10-bit HEVC is unavailable: Android 12+ and a hardware Main10 encoder with 10-bit surface input are required. No 10-to-8-bit fallback (or silent downgrade) is allowed."
+            }
+            if (settings.exportHDR && (deviceColor == null || !hasProvableHdrSupport(Build.VERSION.SDK_INT, deviceColor.hevcMain10, deviceColor.abgr2101010, deviceColor.hdrEditing))) errors += "HDR export requires Android 13+ and proven HEVC HDR-editing / 10-bit surface support."
+            if (settings.colorOutput == com.example.timeline.export.model.ExportColorSettings.ColorOutput.PQ && deviceColor?.hevcMain10Hdr10 != true) errors += "This device cannot prove HEVC Main10 HDR10 encoding support."
         }
         if (settings.container != ExportContainer.MP4) errors += "This export path supports MP4 containers only."
         if (settings.resolutionWidth <= 0 || settings.resolutionHeight <= 0 ||
@@ -910,10 +963,8 @@ class Media3TransformerBackend internal constructor(
             errors += "This export path reads original media only; proxy selection is not implemented."
         }
         if (settings.renderAlpha) errors += "H.264 MP4 export does not support the requested alpha channel."
-        if (settings.exportHDR || settings.colorOutput != com.example.timeline.export.model.ExportColorSettings.ColorOutput.Rec709 ||
-            settings.toneMappingMode != com.example.timeline.export.model.ExportColorSettings.ToneMappingMode.STANDARD
-        ) {
-            errors += "This first export path supports Rec.709 SDR output only."
+        if (settings.toneMappingMode != com.example.timeline.export.model.ExportColorSettings.ToneMappingMode.STANDARD && !settings.exportHDR) {
+            errors += "Select the standard tone mapping mode for SDR output."
         }
         if (settings.includeWatermark) errors += "Watermark compositing is not supported by this export path yet."
         if (settings.includeAudio && settings.audioCodec != com.example.timeline.export.model.ExportAudioSettings.AudioCodec.AAC) {
@@ -944,6 +995,12 @@ class Media3TransformerBackend internal constructor(
         }
         if (activeClips.size != enabledVideoClips.size && enabledVideoClips.isNotEmpty()) {
             errors += "One or more active video clips are missing their imported media asset."
+        }
+        activeClips.forEach { item ->
+            val params = effectiveAdjustmentParams(project, project.tracks.indexOf(item.track), item.clip)
+            if (requiresAssignedInputLut(params.inputLogProfile, params.lutId)) {
+                errors += "${item.asset.displayName}: this LUT_REQUIRED camera Log profile needs an assigned .cube input LUT."
+            }
         }
 
         activeVideoTracks.forEach { track ->
@@ -978,11 +1035,8 @@ class Media3TransformerBackend internal constructor(
             errors += "Adjustment tracks may contain only adjustment-layer clips."
         }
 
-        if (project.settings.colorSpace !in setOf(ProjectColorSpace.REC_709, ProjectColorSpace.AUTOMATIC) ||
-            project.settings.workingColorSpace !in setOf(ProjectColorSpace.REC_709, ProjectColorSpace.AUTOMATIC) ||
-            project.settings.bitDepthPreference > 8
-        ) {
-            errors += "This export path supports an 8-bit Rec.709 SDR project only."
+        if (project.settings.colorSpace == ProjectColorSpace.LOG_MANAGED && settings.bitDepth != 10) {
+            errors += "Log-managed projects require 10-bit HEVC output to preserve precision."
         }
 
         val projectFps = project.settings.getFpsRational()

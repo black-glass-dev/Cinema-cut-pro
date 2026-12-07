@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - arena/a2d6ebb0-cinema-cut-pro
+      - 'arena/*-cinema-cut-pro'
   workflow_dispatch:
     inputs:
       publish_test_release:

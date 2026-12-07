@@ -1,5 +1,7 @@
 #include "media_color_prober.hpp"
 #include <array>
+#include <algorithm>
+#include <string_view>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -90,6 +92,29 @@ Result<MediaColorMetadata> probe_iso_bmff_color(std::span<const std::uint8_t> by
   if(bytes.size()<8||bytes.size()>kMaxInput) return {{},ColorError::size_limit};
   WalkState state; walk(bytes,0,bytes.size(),0,state);
   if(state.malformed) return {{},ColorError::malformed_input};
+  const auto contains=[&](std::string_view text) noexcept {
+    return text.size()<=bytes.size() && std::search(bytes.begin(),bytes.end(),text.begin(),text.end())!=bytes.end();
+  };
+  const auto mark=[&](LogProfile profile, ColorPrimaries gamut, const char* evidence, bool lut=false) noexcept {
+    state.meta.log_profile=profile; state.meta.log_primaries=gamut; state.meta.has_log_profile=true;
+    state.meta.requires_input_lut=lut; state.meta.log_confidence=DetectionConfidence::exact_container_tag;
+    std::strncpy(state.meta.evidence.data(),evidence,state.meta.evidence.size()-1);
+  };
+  const bool canon_uuid=contains(std::string_view("\x85\xc0\xb6\x87\x82\x0f\x11\xe0\x81\x11\xf4\xce\x46\x2b\x6a\x48",16));
+  if(canon_uuid&&contains("CNOP")) {
+    if(contains("CNLG")) mark(LogProfile::canon_log,ColorPrimaries::canon_cinema_gamut,"Canon UUID/CNOP/CNLG");
+    else if(contains("CNLC")) mark(LogProfile::canon_log3,ColorPrimaries::canon_cinema_gamut,"Canon UUID/CNOP/CNLC");
+    else mark(LogProfile::canon_log2,ColorPrimaries::canon_cinema_gamut,"Canon UUID/CNOP");
+  } else if(contains("CaptureGammaEquation")&&contains("S-Log3")) mark(LogProfile::sony_slog3,ColorPrimaries::sony_s_gamut3,"Sony NRTM CaptureGammaEquation S-Log3");
+  else if(contains("CaptureGammaEquation")&&contains("S-Log2")) mark(LogProfile::sony_slog2,ColorPrimaries::sony_s_gamut3,"Sony NRTM CaptureGammaEquation S-Log2");
+  else if(contains("D-Log M")) mark(LogProfile::dji_dlog_m,ColorPrimaries::custom,"DJI D-Log M marker",true);
+  else if(contains("Samsung Log")) mark(LogProfile::samsung_log,ColorPrimaries::custom,"Samsung Log marker",true);
+  else if(contains("F-Log2")) mark(LogProfile::fuji_flog2,ColorPrimaries::fuji_gamut_c,"F-Log2 metadata");
+  else if(contains("F-Log")) mark(LogProfile::fuji_flog,ColorPrimaries::fuji_gamut,"F-Log metadata");
+  else if(contains("D-Log")) mark(LogProfile::dji_dlog,ColorPrimaries::dji_gamut,"DJI D-Log metadata");
+  else if(contains("V-Log")) mark(LogProfile::panasonic_vlog,ColorPrimaries::custom,"Panasonic V-Log metadata");
+  else if(contains("Apple Log 2")) mark(LogProfile::apple_log2,ColorPrimaries::apple_wide_gamut,"Apple logs metadata");
+  else if(contains("Apple Log")) mark(LogProfile::apple_log,ColorPrimaries::rec2020,"Apple logs metadata");
   return {state.meta,ColorError::none};
 }
 }  // namespace cinema::color

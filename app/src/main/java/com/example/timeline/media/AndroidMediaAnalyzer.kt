@@ -154,6 +154,14 @@ class AndroidMediaAnalyzer(
                         )
                     } ?: VideoDecoderSupport(unknown = true)
 
+                    val nativeMetadata = if (NativeColorEngine.isAvailable) runCatching {
+                        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                            NativeColorEngine.nativeProbeFd(pfd.fd)?.let(::org.json.JSONObject)
+                        }
+                    }.getOrNull() else null
+                    val detectedProfile = nativeMetadata?.optString("detectedLogProfile")?.takeIf { it.isNotBlank() && it != "null" }
+                    val nativeBitDepth = nativeMetadata?.optInt("bitDepth", 0)?.takeIf { it > 0 }
+                    val nativeChroma = nativeMetadata?.optString("chromaSubsampling")?.takeIf { it.isNotBlank() }
                     videoStreams.add(
                         VideoStreamInfo(
                             codecName = trackMime.replace("video/", ""),
@@ -163,14 +171,17 @@ class AndroidMediaAnalyzer(
                             width = width,
                             height = height,
                             frameRate = streamFrameRate,
-                            bitDepth = null,
-                            chromaSubsampling = null,
+                            bitDepth = nativeBitDepth,
+                            chromaSubsampling = nativeChroma,
                             colorStandard = colorStandard,
                             colorTransfer = colorTransfer,
                             colorRange = if (format.containsKey(MediaFormat.KEY_COLOR_RANGE)) format.getInteger(MediaFormat.KEY_COLOR_RANGE) else null,
                             isHdr = isHdr,
-                            isLog = false,
-                            detectedLogProfile = null,
+                            isLog = detectedProfile != null,
+                            detectedLogProfile = detectedProfile,
+                            detectionConfidence = nativeMetadata?.optString("detectionConfidence")?.takeIf { it.isNotBlank() },
+                            detectionEvidence = nativeMetadata?.optString("detectionEvidence")?.takeIf { it.isNotBlank() },
+                            requiresInputLut = nativeMetadata?.optBoolean("requiresInputLut", false) ?: false,
                             hardwareDecodeSupported = decoderSupport.hardware,
                             softwareDecodeSupported = decoderSupport.software,
                             requiresProxy = decoderSupport.available && !decoderSupport.hardware,

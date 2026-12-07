@@ -212,6 +212,20 @@ for name, signature in registered.items():
         notes.append(f"JNI descriptor not fully mapped for {name}; manual review required")
 if registered:
     notes.append(f"JNI registration lexical cross-check: {len(registered)} registered method names")
+# The color bridge uses exported JNI names rather than RegisterNatives; keep declarations and
+# exported entry points in sync without treating this lexical check as a native link test.
+color_jni = cpp_root / "color_engine/color_engine_jni.cpp"
+if color_jni.exists():
+    jni_text = read(color_jni)
+    required_color_methods = {"nativeProbeFile", "nativeProbeFd", "nativeComputeColorMatrix",
+                              "nativeParseCubeLut", "nativeBakeCubeLut3d", "nativeAnalyzeScopes"}
+    for name in sorted(required_color_methods):
+        symbol = "Java_com_example_timeline_media_NativeColorEngine_" + name
+        if name not in external:
+            fail(f"JNI color method missing Kotlin external declaration: {name}")
+        if symbol not in jni_text:
+            fail(f"JNI color method missing exported implementation: {name}")
+    notes.append(f"Color JNI exported signature cross-check: {len(required_color_methods)} methods")
 
 workflow = read(ROOT / ".github/workflows/android-test-apk.yml")
 if "run: bash tools/verify_color_engine.sh" not in workflow:

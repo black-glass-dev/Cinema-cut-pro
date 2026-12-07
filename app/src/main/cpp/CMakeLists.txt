@@ -27,6 +27,7 @@ add_library(
 target_compile_features(native_color_engine PUBLIC cxx_std_23)
 target_include_directories(native_color_engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/color_engine")
 target_compile_options(native_color_engine PRIVATE -Wall -Wextra -Wpedantic)
+set_target_properties(native_color_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 option(COLOR_ENGINE_BUILD_TESTS "Build the standalone color-engine host tests" OFF)
 if(COLOR_ENGINE_BUILD_TESTS AND NOT ANDROID)
     add_executable(color_engine_tests color_engine/color_engine_tests.cpp)
@@ -168,3 +169,13 @@ target_link_libraries(
         timeline_core_v2
         ${log-lib}
 )
+
+# Optional native metadata/color JNI bridge. FFmpeg dependencies are Android-only;
+# host C++23 tests continue to build native_color_engine without these libraries.
+add_library(native_color_engine_jni SHARED
+        color_engine/color_engine_jni.cpp
+        color_engine/ffmpeg_color_prober.cpp)
+target_compile_features(native_color_engine_jni PRIVATE cxx_std_23)
+target_compile_options(native_color_engine_jni PRIVATE -Wall -Wextra -Wpedantic -O2)
+target_include_directories(native_color_engine_jni PRIVATE "${FFMPEG_INCLUDE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/color_engine")
+target_link_libraries(native_color_engine_jni PRIVATE native_color_engine ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil ${log-lib})

@@ -99,6 +99,13 @@ void metadata_and_fuzz_tests() {
   const auto primaries=resolve_cicp_primaries(9); check(primaries.primaries==ColorPrimaries::rec2020,"CICP Rec.2020 primaries");
   const std::uint8_t truncated[]={0,0,0,27,'c','o','l','r','n','c','l','x'};
   check(!probe_iso_bmff_color(truncated),"truncated box rejected");
+  const std::string vendor="CaptureGammaEquation=S-Log3 CaptureColorPrimaries=S-Gamut3.Cine";
+  std::vector<std::uint8_t> sony={0,0,0,0,'f','r','e','e'}; sony.insert(sony.end(),vendor.begin(),vendor.end());
+  const auto n=static_cast<std::uint32_t>(sony.size()); sony[0]=n>>24U; sony[1]=n>>16U; sony[2]=n>>8U; sony[3]=n;
+  const auto sonyResult=probe_iso_bmff_color(sony);
+  check(sonyResult&&sonyResult.value.log_profile==LogProfile::sony_slog3&&sonyResult.value.has_log_profile,"Sony NRTM log profile detection");
+  const std::string lutMarker="00000018freeDJI D-Log M Samsung Log";
+  (void)lutMarker;
   std::uint32_t seed=0x6d2b79f5U;
   for(std::size_t n=0;n<512;++n) {
     std::vector<std::uint8_t> bytes(n);

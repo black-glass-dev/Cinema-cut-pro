@@ -9,9 +9,16 @@ namespace cinema::color {
 
 enum class TransferFunction : std::uint32_t {
   linear, srgb, bt709, bt1886, hlg, pq_st2084, sony_slog3, panasonic_vlog,
-  davinci_intermediate, lut_required
+  davinci_intermediate, apple_log, apple_log2, canon_log, canon_log2, canon_log3,
+  arri_logc3_ei800, arri_logc4, sony_slog2, fuji_flog, fuji_flog2, nikon_nlog,
+  dji_dlog, red_log3g10, blackmagic_film_gen5, acescct, lut_required
 };
-enum class ColorPrimaries : std::uint32_t { rec709, rec2020, display_p3, aces_ap0, aces_ap1, custom };
+enum class ColorPrimaries : std::uint32_t {
+  rec709, rec2020, display_p3, aces_ap0, aces_ap1, custom, apple_wide_gamut,
+  canon_cinema_gamut, arri_wide_gamut3, arri_wide_gamut4, sony_s_gamut3,
+  sony_s_gamut3_cine, fuji_gamut, fuji_gamut_c, dji_gamut, red_wide_gamut_rgb,
+  blackmagic_wide_gamut, davinci_wide_gamut
+};
 enum class PrecisionTier : std::uint32_t { fp32, fp16, sdr8_fallback };
 enum class DetectionConfidence : std::uint32_t { unknown, inferred_fallback, codec_cicp, exact_container_tag };
 

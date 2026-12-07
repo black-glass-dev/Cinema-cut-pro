@@ -11,6 +11,35 @@ Vec3 white_xyz(float x, float y) noexcept {
 }
 }  // namespace
 
+Result<Mat3> rgb_to_xyz_d65(Chromaticity r, Chromaticity g, Chromaticity b, Chromaticity w) noexcept {
+  const auto valid=[](Chromaticity c){ return std::isfinite(c.x)&&std::isfinite(c.y)&&std::fabs(c.y)>1.0e-6F; };
+  if(!valid(r)||!valid(g)||!valid(b)||!valid(w)) return {{},ColorError::invalid_argument};
+  const Mat3 prim{{r.x/r.y,g.x/g.y,b.x/b.y, 1.0F,1.0F,1.0F,
+                   (1-r.x-r.y)/r.y,(1-g.x-g.y)/g.y,(1-b.x-b.y)/b.y}};
+  const auto inv=inverse(prim); if(!inv) return {{},inv.error};
+  const Vec3 white{w.x/w.y,1.0F,(1.0F-w.x-w.y)/w.y};
+  const Vec3 scales=inv.value.apply(white);
+  Mat3 out=prim;
+  for(int row=0;row<3;++row) { out.v[row*3]*=scales.r; out.v[row*3+1]*=scales.g; out.v[row*3+2]*=scales.b; }
+  return {out,ColorError::none};
+}
+Result<Mat3> rgb_to_xyz_d65(ColorPrimaries p) noexcept {
+  switch(p) {
+    case ColorPrimaries::apple_wide_gamut: return rgb_to_xyz_d65({.725F,.301F},{.221F,.814F},{.068F,-.076F});
+    case ColorPrimaries::davinci_wide_gamut: return rgb_to_xyz_d65({.8000F,.3130F},{.1682F,.9877F},{.0790F,-.1155F});
+    case ColorPrimaries::rec709: return {rec709_to_xyz_d65(),ColorError::none};
+    case ColorPrimaries::rec2020: return {rec2020_to_xyz_d65(),ColorError::none};
+    case ColorPrimaries::display_p3: return rgb_to_xyz_d65({.680F,.320F},{.265F,.690F},{.150F,.060F});
+    default: return {{},ColorError::unsupported_profile};
+  }
+}
+Result<Mat3> primaries_to_primaries(ColorPrimaries source, ColorPrimaries destination) noexcept {
+  const auto a=rgb_to_xyz_d65(source), b=rgb_to_xyz_d65(destination);
+  if(!a) return {{},a.error};
+  if(!b) return {{},b.error};
+  const auto bi=inverse(b.value); if(!bi) return {{},bi.error};
+  return {multiply(bi.value,a.value),ColorError::none};
+}
 Mat3 rec709_to_xyz_d65() noexcept { return {{0.4123908F, 0.3575843F, 0.1804808F, 0.2126390F, 0.7151687F, 0.0721923F, 0.0193308F, 0.1191948F, 0.9505322F}}; }
 Mat3 rec2020_to_xyz_d65() noexcept { return {{0.6369580F, 0.1446169F, 0.1688810F, 0.2627002F, 0.6779981F, 0.0593017F, 0.0000000F, 0.0280727F, 1.0609851F}}; }
 Result<Mat3> inverse(Mat3 m) noexcept {

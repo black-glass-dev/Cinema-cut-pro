@@ -3,6 +3,11 @@
 
 namespace cinema::color {
 
+struct Chromaticity { float x; float y; };
+[[nodiscard]] Result<Mat3> rgb_to_xyz_d65(Chromaticity red, Chromaticity green, Chromaticity blue,
+                                         Chromaticity white = {0.3127F, 0.3290F}) noexcept;
+[[nodiscard]] Result<Mat3> rgb_to_xyz_d65(ColorPrimaries primaries) noexcept;
+[[nodiscard]] Result<Mat3> primaries_to_primaries(ColorPrimaries source, ColorPrimaries destination) noexcept;
 [[nodiscard]] Mat3 rec709_to_xyz_d65() noexcept;
 [[nodiscard]] Mat3 rec2020_to_xyz_d65() noexcept;
 [[nodiscard]] Mat3 xyz_d65_to_rec709() noexcept;

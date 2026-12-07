@@ -101,6 +101,12 @@ Result<float> encode(TransferFunction t, float x) noexcept {
     case TransferFunction::sony_slog3: return {encode_sony_slog3(x), ColorError::none};
     case TransferFunction::panasonic_vlog: return {encode_panasonic_vlog(x), ColorError::none};
     case TransferFunction::davinci_intermediate: return {encode_davinci_intermediate(x), ColorError::none};
+    case TransferFunction::apple_log: case TransferFunction::apple_log2:
+    case TransferFunction::canon_log: case TransferFunction::canon_log2: case TransferFunction::canon_log3:
+    case TransferFunction::arri_logc3_ei800: case TransferFunction::arri_logc4:
+    case TransferFunction::sony_slog2: case TransferFunction::fuji_flog: case TransferFunction::fuji_flog2:
+    case TransferFunction::nikon_nlog: case TransferFunction::dji_dlog: case TransferFunction::red_log3g10:
+    case TransferFunction::blackmagic_film_gen5: case TransferFunction::acescct:
     case TransferFunction::lut_required: return {{}, ColorError::unsupported_profile};
   }
   return {{}, ColorError::unsupported_profile};
@@ -117,6 +123,12 @@ Result<float> decode(TransferFunction t, float x) noexcept {
     case TransferFunction::sony_slog3: return {decode_sony_slog3(x), ColorError::none};
     case TransferFunction::panasonic_vlog: return {decode_panasonic_vlog(x), ColorError::none};
     case TransferFunction::davinci_intermediate: return {decode_davinci_intermediate(x), ColorError::none};
+    case TransferFunction::apple_log: case TransferFunction::apple_log2:
+    case TransferFunction::canon_log: case TransferFunction::canon_log2: case TransferFunction::canon_log3:
+    case TransferFunction::arri_logc3_ei800: case TransferFunction::arri_logc4:
+    case TransferFunction::sony_slog2: case TransferFunction::fuji_flog: case TransferFunction::fuji_flog2:
+    case TransferFunction::nikon_nlog: case TransferFunction::dji_dlog: case TransferFunction::red_log3g10:
+    case TransferFunction::blackmagic_film_gen5: case TransferFunction::acescct:
     case TransferFunction::lut_required: return {{}, ColorError::unsupported_profile};
   }
   return {{}, ColorError::unsupported_profile};

@@ -38,6 +38,18 @@ void transfer_tests() {
   check(encode_srgb(1.25F)>1.0F,"open-domain superwhite sRGB");
 }
 void matrix_tests() {
+  const auto awg=rgb_to_xyz_d65(ColorPrimaries::apple_wide_gamut);
+  const auto dwg=rgb_to_xyz_d65(ColorPrimaries::davinci_wide_gamut);
+  check(static_cast<bool>(awg)&&static_cast<bool>(dwg),"vendor gamut matrix construction");
+  if(awg&&dwg) {
+    for(const auto* m:{&awg.value,&dwg.value}) {
+      check(near(m->v[3]+m->v[4]+m->v[5],1.0F,1e-5F),"D65 Y row sum");
+    }
+    const auto roundtrip=primaries_to_primaries(ColorPrimaries::apple_wide_gamut,ColorPrimaries::davinci_wide_gamut);
+    const auto back=primaries_to_primaries(ColorPrimaries::davinci_wide_gamut,ColorPrimaries::apple_wide_gamut);
+    check(roundtrip&&back,"vendor gamut conversion matrices");
+    if(roundtrip&&back) { const auto id=multiply(back.value,roundtrip.value); for(int i=0;i<9;++i) check(near(id.v[i],(i%4==0)?1.0F:0.0F,1e-5F),"gamut matrix round-trip"); }
+  }
   const auto m=rec709_to_xyz_d65();
   for(Vec3 n: {Vec3{1,1,1},Vec3{0.18F,0.18F,0.18F},Vec3{4,4,4}}) { const auto xyz=m.apply(n); const auto rgb=xyz_d65_to_rec709().apply(xyz); check(near(rgb.r,n.r)&&near(rgb.g,n.g)&&near(rgb.b,n.b),"D65 neutral/matrix inverse"); }
   const auto adapt=bradford_adaptation(0.3127F,0.3290F,0.3127F,0.3290F);

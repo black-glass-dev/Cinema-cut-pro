@@ -656,11 +656,9 @@ class Media3TransformerBackend internal constructor(
                 .setBitrate(job.settings.videoBitrate)
                 .setBitrateMode(videoBitrateMode)
                 .setiFrameIntervalSeconds(job.settings.keyframeInterval.toFloat())
-            val profileSetter = videoEncoderSettingsBuilder.javaClass.methods.firstOrNull {
-                it.name == "setProfile" && it.parameterTypes.size == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType
+            if (outputProfile != ExportVideoProfile.AVC_8_SDR_709) {
+                videoEncoderSettingsBuilder.setEncodingProfileLevel(requestedCodecProfile, VideoEncoderSettings.NO_VALUE)
             }
-            if (job.settings.bitDepth == 10 && profileSetter == null) error("This Media3 runtime cannot request an explicit HEVC Main10 profile; 10-bit export is disabled.")
-            profileSetter?.invoke(videoEncoderSettingsBuilder, requestedCodecProfile)
             val videoEncoderSettings = videoEncoderSettingsBuilder.build()
             val encoderFactoryBuilder = DefaultEncoderFactory.Builder(appContext)
                 .setRequestedVideoEncoderSettings(videoEncoderSettings)
@@ -810,7 +808,7 @@ class Media3TransformerBackend internal constructor(
             val videoFormat = videoFormats.single()
             val expectedMime = if (profile == ExportVideoProfile.AVC_8_SDR_709) "video/avc" else "video/hevc"
             check(videoFormat.getString(MediaFormat.KEY_MIME) == expectedMime) { "Exported codec does not match requested $expectedMime profile." }
-            if (settings.bitDepth == 8) {
+            if (settings.bitDepth == 8 && profile != ExportVideoProfile.AVC_8_SDR_709) {
                 val requestedProfile = if (profile == ExportVideoProfile.AVC_8_SDR_709) MediaCodecInfo.CodecProfileLevel.AVCProfileHigh else MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
                 if (videoFormat.containsKey(MediaFormat.KEY_PROFILE)) check(videoFormat.getInteger(MediaFormat.KEY_PROFILE) == requestedProfile) { "Exported MP4 codec profile does not match the requested 8-bit profile." }
             }
@@ -824,8 +822,8 @@ class Media3TransformerBackend internal constructor(
                 check(profileMatches) { "The MP4 did not reopen as the requested HEVC Main10 profile; refusing silent bit-depth downgrade." }
             }
             val nativeTags = if (NativeColorEngine.isAvailable) runCatching { org.json.JSONObject(NativeColorEngine.nativeProbeFile(outputFile.absolutePath) ?: "{}") }.getOrNull() else null
-            val expectedTransfer = when (profile) { ExportVideoProfile.HEVC_10_HLG_2020 -> 18; ExportVideoProfile.HEVC_10_HDR10_PQ_2020 -> 16; else -> 1 }
-            if (nativeTags != null && nativeTags.has("transfer")) {
+            val expectedTransfer = when (profile) { ExportVideoProfile.HEVC_10_HLG_2020 -> 18; ExportVideoProfile.HEVC_10_HDR10_PQ_2020 -> 16; ExportVideoProfile.AVC_8_SDR_709, ExportVideoProfile.HEVC_8_SDR_709, ExportVideoProfile.HEVC_10_SDR_MAIN10 -> 1; else -> 0 }
+            if (nativeTags != null && expectedTransfer != 0 && nativeTags.has("transfer")) {
                 check(nativeTags.optInt("transfer") == expectedTransfer) { "Exported MP4 CICP transfer tag does not match the requested color profile." }
                 val expectedPrimaries = if (settings.colorOutput == com.example.timeline.export.model.ExportColorSettings.ColorOutput.Rec709) 1 else 9
                 check(nativeTags.optInt("primaries") == expectedPrimaries) { "Exported MP4 CICP primaries tag does not match the requested color profile." }
@@ -1113,9 +1111,6 @@ class Media3TransformerBackend internal constructor(
             // HDR/log video track. Its explicit bridge develops those samples to 8-bit SDR before
             // Media3 sees them, so the ordinary encoded-video transfer checks do not apply here.
             if (!isMcraw) {
-                if (asset.metadata.videoStreams.any { it.isLog }) {
-                    errors += "Log-encoded source video is not supported by this Rec.709 export path; convert the source to SDR first."
-                }
                 if (asset.metadata.videoStreams.any { it.isHdr } && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                     errors += "HDR-to-SDR export requires Android 10 or newer on this Media3 path."
                 }
@@ -1140,6 +1135,11 @@ class Media3TransformerBackend internal constructor(
             }
             val videoTrackIndex = project.tracks.indexOfFirst { it.id == track.id }
             val effectiveAdjustmentParams = effectiveAdjustmentParams(project, videoTrackIndex, clip)
+            if (!isMcraw && asset.metadata.videoStreams.any { it.isLog } &&
+                effectiveAdjustmentParams.inputLogProfile == com.example.model.adjustments.LogProfile.NONE
+            ) {
+                errors += "Log-encoded source video requires an assigned input Log profile before export."
+            }
             if (clip.adjustments.enabled) {
                 errors += Media3ClipAdjustmentSupport.validationErrors(
                     clip.adjustments.copy(params = effectiveAdjustmentParams)
@@ -1258,14 +1258,16 @@ class Media3TransformerBackend internal constructor(
 
     private fun collectValidationWarnings(settings: ExportSettings, project: TimelineProject): List<String> {
         val warnings = mutableListOf<String>()
+        val codecLabel = if (settings.codec == ExportCodec.H265) "H.265 (HEVC)" else "H.264"
+        val outputDepth = "${settings.bitDepth}-bit"
         val anyVideoEncoder = codecSupportProbe.hasVideoEncoder(settings, requireHardware = false)
         val hardwareVideoEncoder = codecSupportProbe.hasVideoEncoder(settings, requireHardware = true)
         if (settings.useHardwareEncoder && anyVideoEncoder && !hardwareVideoEncoder) {
-            warnings += "No matching hardware H.264 encoder was detected; Media3 may use a compatible software encoder, which can be slower."
+            warnings += "No matching hardware $codecLabel encoder was detected; Media3 may use a compatible software encoder, which can be slower."
         } else if (settings.useHardwareEncoder && hardwareVideoEncoder) {
-            warnings += "Media3 selects the Android H.264 encoder; hardware acceleration remains best-effort."
+            warnings += "Media3 selects the Android $codecLabel encoder; hardware acceleration remains best-effort."
         } else if (!settings.useHardwareEncoder && anyVideoEncoder) {
-            warnings += "Media3 still selects the compatible Android H.264 encoder; this setting cannot force software-only encoding."
+            warnings += "Media3 still selects the compatible Android $codecLabel encoder; this setting cannot force software-only encoding."
         }
         val activeAssets = project.tracks
             .filter { it.type == TrackType.VIDEO && it.isVisible }
@@ -1274,18 +1276,20 @@ class Media3TransformerBackend internal constructor(
         if (activeAssets.any { it.metadata.exactFrameRate == null && it.metadata.estimatedFrameRate != null }) {
             warnings += "One or more source frame rates are estimated from import metadata; verify they are constant-frame-rate."
         }
-        if (activeAssets.any { asset -> asset.metadata.videoStreams.any { it.isHdr } }) {
-            warnings += "HDR source footage will be tone-mapped to Rec.709 SDR; the exported H.264 file will not preserve HDR."
+        if (activeAssets.any { asset -> asset.metadata.videoStreams.any { it.isHdr } } &&
+            settings.codec == ExportCodec.H264 && settings.bitDepth == 8 && !settings.exportHDR
+        ) {
+            warnings += "HDR source footage will be tone-mapped to Rec.709 SDR; the exported $codecLabel $outputDepth file will not preserve HDR."
         }
         if (activeAssets.any { MotionCamRawFormat.isMcrawAsset(it) }) {
-            warnings += "MotionCam RAW is developed by the app's lightweight Bayer renderer to 8-bit SDR before H.264 encoding; this is not a full camera ISP render or a 10-bit RAW-preserving export."
+            warnings += "MotionCam RAW is developed by the app's lightweight Bayer renderer to 8-bit SDR before $codecLabel encoding; this is not a full camera ISP render or a 10-bit RAW-preserving export."
         }
         if (activeAssets.any { asset ->
                 !MotionCamRawFormat.isMcrawAsset(asset) &&
                     asset.metadata.videoStreams.any { (it.bitDepth ?: 8) > 8 && !it.isHdr }
             }
         ) {
-            warnings += "Greater-than-8-bit SDR input will be converted to 8-bit H.264 output."
+            warnings += "Greater-than-8-bit SDR input will be converted to $outputDepth $codecLabel output."
         }
         val mainTrack = project.mainLayerTrack()
         val visibleVideoTracks = project.tracks.filter { track ->
@@ -1495,6 +1499,7 @@ class Media3TransformerBackend internal constructor(
 }
 
 private data class VideoEncoderQuery(
+    val mimeType: String,
     val width: Int,
     val height: Int,
     val frameRate: Float,
@@ -1518,7 +1523,9 @@ private object AndroidMedia3CodecSupportProbe : Media3CodecSupportProbe {
             ExportSettings.BitrateMode.VBR,
             ExportSettings.BitrateMode.CRF -> MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
         }
+        val mimeType = if (settings.codec == ExportCodec.H265) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
         val query = VideoEncoderQuery(
+            mimeType = mimeType,
             width = settings.resolutionWidth,
             height = settings.resolutionHeight,
             frameRate = settings.frameRate.floatValue,
@@ -1531,9 +1538,9 @@ private object AndroidMedia3CodecSupportProbe : Media3CodecSupportProbe {
                 MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.any { codecInfo ->
                     codecInfo.isEncoder &&
                         (!query.requireHardware || isHardwareAcceleratedEncoder(codecInfo)) &&
-                        codecInfo.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } &&
+                        codecInfo.supportedTypes.any { it.equals(query.mimeType, true) } &&
                         runCatching {
-                            val capabilities = codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                            val capabilities = codecInfo.getCapabilitiesForType(query.mimeType)
                             val video = capabilities.videoCapabilities ?: return@runCatching false
                             val encoder = capabilities.encoderCapabilities ?: return@runCatching false
                             video.areSizeAndRateSupported(

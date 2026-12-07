@@ -69,7 +69,7 @@ fun ColorTransformPanel(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 LogProfile.entries.forEach { profile ->
                     SelectChip(profile.displayName, profile == params.inputLogProfile) {
-                        onUpdateParams("Input Log Profile") { it.copy(inputLogProfile = profile, inputLogType = if (profile == LogProfile.NONE) "None" else profile.displayName) }
+                        onUpdateParams("Input Log Profile") { it.copy(inputLogProfile = profile, inputLogType = "None") }
                     }
                 }
             }

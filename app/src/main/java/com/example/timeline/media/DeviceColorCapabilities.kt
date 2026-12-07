@@ -24,7 +24,7 @@ class DeviceColorCapabilities : DeviceColorCapabilityProbe {
         } else null
         val hdr = if (Build.VERSION.SDK_INT >= 26) display?.isHdr == true else false
         val codecs = if (Build.VERSION.SDK_INT >= 21) android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos else emptyArray()
-        val capabilities = codecs.flatMap { info ->
+        val capabilities = codecs.filter { it.isEncoder }.flatMap { info ->
             runCatching { info.getCapabilitiesForType("video/hevc").let { listOf(info.name to it) } }.getOrDefault(emptyList())
         }
         val profile10 = Build.VERSION.SDK_INT >= 24 && capabilities.any { (_, c) -> c.profileLevels.any { it.profile == android.media.MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 } }

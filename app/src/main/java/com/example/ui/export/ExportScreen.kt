@@ -23,6 +23,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -47,6 +48,10 @@ import com.example.timeline.core.TimelineProject
 import com.example.timeline.export.BatchExportManager
 import com.example.timeline.export.model.normalizeExportFileBaseName
 import com.example.timeline.export.service.ExportState
+import com.example.timeline.export.model.ExportCodec
+import com.example.timeline.export.model.ExportColorSettings
+import com.example.timeline.media.DeviceColorCapabilities
+import com.example.timeline.media.DeviceColorCapabilitySnapshot
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -74,6 +79,7 @@ fun ExportScreen(
     viewModel: ExportSettingsViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val colorCaps = remember(context) { runCatching { DeviceColorCapabilities().probe(context) }.getOrElse { DeviceColorCapabilitySnapshot(null, false, false, false, false, false, false, false) } }
     val compactHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
     val uiState by viewModel.uiState.collectAsState()
     val exportState by BatchExportManager.exportState.collectAsState()
@@ -214,15 +220,34 @@ fun ExportScreen(
                                 shape = MaterialTheme.shapes.medium
                             ) {
                                 Column(modifier = Modifier.padding(16.dp)) {
-                                    Text("H.264 · MP4 · 8-bit SDR", fontWeight = FontWeight.Bold)
+                                    val codecLabel = if (settings.codec == ExportCodec.H265) "H.265 (HEVC)" else "H.264 (AVC)"
+                                    val colorLabel = when (settings.colorOutput) {
+                                        ExportColorSettings.ColorOutput.Rec709 -> "Rec.709 SDR"
+                                        ExportColorSettings.ColorOutput.Rec2020 -> "Rec.2020 SDR"
+                                        ExportColorSettings.ColorOutput.HLG -> "HLG HDR"
+                                        ExportColorSettings.ColorOutput.PQ -> "HDR10 PQ"
+                                    }
+                                    Text("$codecLabel · MP4 · ${settings.bitDepth}-bit · $colorLabel", fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        "Standard video export. Codec and container are fixed to the formats currently supported by this export path.",
+                                        "Selected export codec, bit depth, and color profile.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
+                            ExportCodecPanel(
+                                settings = settings,
+                                capabilities = colorCaps,
+                                onSettingsChanged = { updated -> viewModel.updateSettings { updated } }
+                            )
+                            HorizontalDivider()
+                            ExportColorPanel(
+                                settings = settings,
+                                capabilities = colorCaps,
+                                onSettingsChanged = { updated -> viewModel.updateSettings { updated } }
+                            )
+                            HorizontalDivider()
                             ExportOutputPanel(
                                 settings = settings,
                                 onSettingsChanged = { updated -> viewModel.updateSettings { updated } },

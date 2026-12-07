@@ -1,6 +1,7 @@
 #include "transfer_functions.hpp"
 
 #include <cmath>
+#include <algorithm>
 #include <limits>
 
 namespace cinema::color {
@@ -12,7 +13,7 @@ constexpr float kPqC2 = 2413.0F / 128.0F;
 constexpr float kPqC3 = 2392.0F / 128.0F;
 constexpr float kHlgA = 0.17883277F;
 constexpr float kHlgB = 1.0F - 4.0F * kHlgA;
-constexpr float kHlgC = 0.5F - kHlgA * std::log(4.0F * kHlgA);
+constexpr float kHlgC = 0.55991073F;
 constexpr float kDiA = 0.0075F;
 constexpr float kDiB = 7.0F;
 constexpr float kDiC = 0.07329248F;

@@ -8,7 +8,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.SeekParameters
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.example.diagnostics.CrashDiagnostics
@@ -429,10 +429,10 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
                         // distant keyframe. Repeated slider refreshes then restart a long decode
                         // before a graded frame reaches the surface. Keep the same source and
                         // playback position, but force this one refresh to target the held frame.
-                        exoPlayer.seekParameters = SeekParameters.EXACT
+                        exoPlayer.setSeekParameters(SeekParameters.EXACT)
                         exoPlayer.seekTo(positionMs)
                     } finally {
-                        exoPlayer.seekParameters = previousSeekParameters
+                        exoPlayer.setSeekParameters(previousSeekParameters)
                     }
                     pausedGradeRefreshPending = false
                     lastPausedGradeRefreshMs = android.os.SystemClock.elapsedRealtime()

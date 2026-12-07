@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.timeline.ui.TimelineViewModel
+import java.util.Locale
 
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.ViewModelProvider
@@ -312,7 +313,7 @@ fun ParamSlider(
             val displayValue = if (parameterId == "saturation") {
                 "${kotlin.math.round(value * 100f).toInt()}%"
             } else {
-                String.format("%.2f", value)
+                String.format(Locale.US, "%.2f", value)
             }
             Text(displayValue, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
         }

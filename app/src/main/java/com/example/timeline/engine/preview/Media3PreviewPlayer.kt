@@ -8,6 +8,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.SeekParameters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.example.diagnostics.CrashDiagnostics
@@ -15,11 +16,13 @@ import com.example.model.adjustments.VideoAdjustmentParams
 import com.example.model.adjustments.engine.VideoEffectGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -83,6 +86,8 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
 
     private var timeTrackerJob: kotlinx.coroutines.Job? = null
     private var pausedGradeRefreshJob: kotlinx.coroutines.Job? = null
+    private var lutWarmJob: Job? = null
+    private var lutWarmId: String? = null
     private var pausedGradeRefreshPending = false
     private var hasIssuedPausedGradeRefresh = false
     private var lastPausedGradeRefreshMs = 0L
@@ -220,6 +225,35 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         // current Media3 releases; seeking/replaying through that pipeline can throw
         // "Replaying when enableReplayableCache is set to false" for imported local videos.
         // Attach the GPU effect graph only when the user actually enables a preview effect.
+    }
+
+    /** Warm persisted LUT data off the UI/GL thread before expecting the shader cache lookup to succeed. */
+    private fun warmLutForPreview(params: VideoAdjustmentParams) {
+        val lutId = params.lutId?.takeIf(String::isNotBlank)
+        if (lutId == lutWarmId) return
+        lutWarmId = lutId
+        lutWarmJob?.cancel()
+        lutWarmJob = null
+        if (lutId == null || released.get()) return
+
+        lutWarmJob = scope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                com.example.model.colorgrade.lut.LutRepository.ensureLoaded(appContext, lutId)
+            }
+            withContext(Dispatchers.Main.immediate) {
+                if (released.get() || lutWarmId != lutId || latestEvaluatedParams.lutId != lutId) return@withContext
+                if (result.getOrNull() == null) {
+                    if (com.example.BuildConfig.DEBUG) {
+                        android.util.Log.e("Media3PreviewPlayer", "Could not load selected preview LUT id=$lutId", result.exceptionOrNull())
+                    }
+                    return@withContext
+                }
+                // The current held frame may have rendered before the async cache warm completed.
+                if (!exoPlayer.isPlaying && videoEffectsActive && exoPlayer.playbackState == Player.STATE_READY) {
+                    requestPausedGradeRefresh()
+                }
+            }
+        }
     }
 
     private fun updateVideoEffects(uriString: String, mimeType: String?, params: VideoAdjustmentParams?) {
@@ -377,8 +411,8 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         val now = android.os.SystemClock.elapsedRealtime()
         val firstRefresh = !hasIssuedPausedGradeRefresh
         hasIssuedPausedGradeRefresh = true
-        val waitMs = if (firstRefresh || !wasPending && now - lastPausedGradeRefreshMs >= 80L) 0L
-            else (80L - (now - lastPausedGradeRefreshMs)).coerceAtLeast(0L)
+        val waitMs = if (!wasPending && now - lastPausedGradeRefreshMs >= 80L) 0L
+            else pausedGradeRefreshDelayMs(firstRefresh, now - lastPausedGradeRefreshMs)
         pausedGradeRefreshJob?.cancel()
         pausedGradeRefreshJob = null
 
@@ -388,9 +422,23 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
                 exoPlayer.playbackState == Player.STATE_READY
             ) {
                 try {
-                    exoPlayer.seekTo(exoPlayer.currentPosition.coerceAtLeast(0L))
+                    val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val previousSeekParameters = exoPlayer.seekParameters
+                    try {
+                        // The default CLOSEST_SYNC policy can jump a paused 4K source back to a
+                        // distant keyframe. Repeated slider refreshes then restart a long decode
+                        // before a graded frame reaches the surface. Keep the same source and
+                        // playback position, but force this one refresh to target the held frame.
+                        exoPlayer.seekParameters = SeekParameters.EXACT
+                        exoPlayer.seekTo(positionMs)
+                    } finally {
+                        exoPlayer.seekParameters = previousSeekParameters
+                    }
                     pausedGradeRefreshPending = false
                     lastPausedGradeRefreshMs = android.os.SystemClock.elapsedRealtime()
+                    if (com.example.BuildConfig.DEBUG) {
+                        android.util.Log.d("Media3PreviewPlayer", "Issued paused-grade exact refresh at ${positionMs}ms")
+                    }
                 } catch (error: Exception) {
                     val uri = currentUri
                     if (uri != null) {
@@ -439,6 +487,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     override fun updatePreviewGrade(evaluatedParams: VideoAdjustmentParams) {
         if (released.get()) return
         latestEvaluatedParams = evaluatedParams
+        warmLutForPreview(evaluatedParams)
         val uri = currentUri ?: return
         updateVideoEffects(uri, currentMimeType, evaluatedParams)
         if (!exoPlayer.isPlaying && videoEffectsActive && exoPlayer.playbackState == Player.STATE_READY) {
@@ -458,6 +507,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         if (released.get()) return
         val safePositionMs = sourcePositionMs.coerceAtLeast(0L)
         latestEvaluatedParams = evaluatedParams ?: VideoAdjustmentParams.default()
+        warmLutForPreview(latestEvaluatedParams)
         val normalizedMimeType = mimeType?.substringBefore(';')?.trim()?.takeIf(String::isNotBlank)
         if (com.example.BuildConfig.DEBUG) {
             android.util.Log.d("PLAYER_MEDIA3", "Loading ${normalizedMimeType ?: "unknown media"} at $safePositionMs ms; proxy=$useProxy")
@@ -546,6 +596,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         effectFailureFallbackSource = null
         // Keep the player pipeline unchanged between media items; see updateVideoEffects().
         effectGraph.setParams(VideoAdjustmentParams.default())
+        warmLutForPreview(VideoAdjustmentParams.default())
         _currentError.value = null
         _currentPlaybackFailure.value = null
         _firstFrameRendered.value = false

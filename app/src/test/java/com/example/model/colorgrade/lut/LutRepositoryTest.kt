@@ -19,7 +19,11 @@ import java.io.File
 class LutRepositoryTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
-    private fun writeLutFile(id: String, content: String = "TITLE test\nLUT_3D_SIZE 2\n"): File {
+    private fun writeLutFile(
+        id: String,
+        content: String = "TITLE \"Studio Film Look\"\nLUT_3D_SIZE 2\n" +
+            List(8) { "0.0 0.0 0.0" }.joinToString("\n", postfix = "\n")
+    ): File {
         val directory = File(context.filesDir, "luts").apply { mkdirs() }
         return File(directory, "lut_$id.cube").apply { writeText(content) }
     }
@@ -36,6 +40,27 @@ class LutRepositoryTest {
             val entry = entries.singleOrNull { it.id == "persisted-1" }
             assertNotNull("Persisted LUT file must be re-registered after restart", entry)
             assertEquals(file.absolutePath, entry?.path)
+            assertEquals("Studio Film Look", entry?.name)
+            assertEquals(2, entry?.size)
+            assertEquals(false, entry?.is1D)
+            assertNotNull("Persisted payload must be warmed for first-frame LUT rendering", LutRepository.getCachedData("persisted-1"))
+        }
+    }
+
+    @Test
+    fun initializeRestoresOneDimensionalLutMetadata() {
+        LutRepository.resetForTests()
+        writeLutFile(
+            "persisted-1d",
+            "TITLE \"Neutral Curve\"\nLUT_1D_SIZE 2\n0.0 0.0 0.0\n1.0 1.0 1.0\n"
+        )
+
+        kotlinx.coroutines.runBlocking {
+            LutRepository.initialize(context)
+            val entry = LutRepository.getLuts().single { it.id == "persisted-1d" }
+            assertEquals("Neutral Curve", entry.name)
+            assertEquals(2, entry.size)
+            assertTrue(entry.is1D)
         }
     }
 

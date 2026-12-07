@@ -38,6 +38,15 @@ internal fun shouldGenerateAdaptiveProxy(
         metrics.droppedFramesInLastReport >= MIN_DROPPED_FRAMES_PER_WINDOW
 }
 
+internal fun pausedGradeRefreshDelayMs(
+    firstRefresh: Boolean,
+    elapsedSincePreviousRefreshMs: Long,
+    minimumIntervalMs: Long = 80L
+): Long {
+    if (firstRefresh) return 0L
+    return (minimumIntervalMs - elapsedSincePreviousRefreshMs).coerceAtLeast(0L)
+}
+
 internal fun shouldSeekPreviewPosition(
     positionDeltaMs: Long,
     isPlaying: Boolean,

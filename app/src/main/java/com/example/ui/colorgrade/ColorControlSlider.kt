@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,6 +22,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -81,7 +87,7 @@ fun ColorControlSlider(
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(18.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(label, color = Color(0xFF949CAB), fontSize = 10.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
@@ -97,11 +103,30 @@ fun ColorControlSlider(
                 style = TextStyle(fontFeatureSettings = "tnum"),
                 modifier = Modifier.pointerInput(label) { detectTapGestures(onDoubleTap = { reset() }) }
             )
+            TextButton(
+                onClick = reset,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.heightIn(min = 40.dp)
+            ) { Text("Reset", fontSize = 10.sp) }
         }
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp)
+                .height(40.dp)
+                .semantics {
+                    contentDescription = "$label slider"
+                    progressBarRangeInfo = ProgressBarRangeInfo(visualValue, range)
+                    setProgress { requested ->
+                        if (!requested.isFinite()) false else {
+                            val next = requested.coerceIn(range)
+                            latestOnDragStart.value()
+                            latestOnValueChange.value(next)
+                            latestOnDragEnd.value()
+                            modified = true
+                            true
+                        }
+                    }
+                }
                 .pointerInput(range, label) {
                     detectHorizontalDragGestures(
                         onDragStart = {

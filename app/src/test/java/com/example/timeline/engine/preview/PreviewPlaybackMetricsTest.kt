@@ -1,6 +1,7 @@
 package com.example.timeline.engine.preview
 
 import com.example.timeline.media.ProxyStatus
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,6 +29,14 @@ class PreviewPlaybackMetricsTest {
         proxyPlaybackFailure = proxyPlaybackFailure,
         metrics = playbackMetrics
     )
+
+    @Test
+    fun pausedGradeRefreshIsImmediateInitiallyAndCoalescesRapidUpdates() {
+        assertEquals(0L, pausedGradeRefreshDelayMs(firstRefresh = true, elapsedSincePreviousRefreshMs = 0L))
+        assertEquals(80L, pausedGradeRefreshDelayMs(firstRefresh = false, elapsedSincePreviousRefreshMs = 0L))
+        assertEquals(17L, pausedGradeRefreshDelayMs(firstRefresh = false, elapsedSincePreviousRefreshMs = 63L))
+        assertEquals(0L, pausedGradeRefreshDelayMs(firstRefresh = false, elapsedSincePreviousRefreshMs = 80L))
+    }
 
     @Test
     fun repeatedDropsInSmoothPlaybackRequestOneAdaptiveProxy() {

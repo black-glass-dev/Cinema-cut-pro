@@ -160,7 +160,14 @@ fun LutCard(entry: LutEntry?, isSelected: Boolean, onClick: () -> Unit, onDelete
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(entry?.name ?: "None", color = if (isSelected) Color(0xFFF2F4F8) else Color(0xFFB8C0CC), fontSize = 9.5.sp, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (entry != null) Text("${entry.size}³", color = Color(0xFF7E8796), fontSize = 8.sp)
+            if (entry != null) Text(
+                when {
+                    entry.size <= 0 -> "Metadata unavailable"
+                    entry.is1D -> "1D · ${entry.size} samples"
+                    else -> "3D · ${entry.size}³"
+                },
+                color = Color(0xFF7E8796), fontSize = 8.sp
+            )
         }
         if (isSelected) Box(Modifier.padding(end = 3.dp).size(5.dp).clip(CircleShape).background(Color(0xFF0A84FF)))
         if (onDelete != null) IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {

@@ -13,7 +13,8 @@ data class LutEntry(
     val name: String,
     val path: String, // Internal storage path
     val size: Int,
-    val category: String = "Imported"
+    val category: String = "Imported",
+    val is1D: Boolean = false
 )
 
 object LutRepository {
@@ -41,18 +42,21 @@ object LutRepository {
         files?.forEach { file ->
             val id = file.name.removePrefix("lut_").removeSuffix(".cube")
             if (id.isNotEmpty()) {
-                if (!luts.containsKey(id)) {
-                    luts[id] = LutEntry(
-                        id = id,
-                        name = file.nameWithoutExtension.removePrefix("lut_"),
-                        path = file.absolutePath,
-                        size = 0,
-                        category = "Imported"
-                    )
-                }
+                // Re-read the persisted .cube metadata instead of exposing the storage UUID or
+                // a placeholder 0³ size after process restart.
+                val data = runCatching { file.bufferedReader().use(CubeLutParser::parse) }.getOrNull()?.getOrNull()
+                val existing = luts[id]
+                luts[id] = LutEntry(
+                    id = id,
+                    name = data?.title?.takeIf(String::isNotBlank) ?: existing?.name
+                        ?: file.nameWithoutExtension.removePrefix("lut_"),
+                    path = file.absolutePath,
+                    size = data?.size ?: existing?.size ?: 0,
+                    category = existing?.category ?: "Imported",
+                    is1D = data?.is1D ?: existing?.is1D ?: false
+                )
                 // Warm persisted LUT payloads after process restart so the render-thread cache
                 // lookup succeeds immediately when a previously selected LUT is restored.
-                val data = runCatching { file.bufferedReader().use(CubeLutParser::parse) }.getOrNull()?.getOrNull()
                 if (data != null) lutDataCache[id] = data
             }
         }
@@ -109,7 +113,8 @@ object LutRepository {
                 name = lutData.title.ifEmpty { "Custom LUT" },
                 path = destFile.absolutePath,
                 size = lutData.size,
-                category = "Imported"
+                category = "Imported",
+                is1D = lutData.is1D
             )
             
             luts[id] = entry

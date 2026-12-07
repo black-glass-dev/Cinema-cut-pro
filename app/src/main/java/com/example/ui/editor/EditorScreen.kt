@@ -1,5 +1,9 @@
 package com.example.ui.editor
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -19,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -28,6 +33,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import com.example.ui.theme.EditorColors
 import com.example.timeline.engine.preview.TimelinePreviewController
 import com.example.timeline.ui.TimelineViewModel
 import com.example.ui.ColorAdjustmentViewModel
@@ -57,8 +64,11 @@ fun EditorScreen(
     }
     var viewportWeight by rememberSaveable { mutableFloatStateOf(0.4f) }
     var editorHeightPx by remember { mutableFloatStateOf(1f) }
+    var dividerDragging by remember { mutableStateOf(false) }
+    val dividerWidth by animateDpAsState(if (dividerDragging) 38.dp else 32.dp, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow), label = "editor-divider-width")
+    val dividerColor by animateColorAsState(if (dividerDragging) Color(0xFF707A8A) else Color(0xFF48505E), label = "editor-divider-color")
 
-    Column(modifier = modifier.fillMaxSize().onGloballyPositioned { coordinates ->
+    Column(modifier = modifier.fillMaxSize().background(EditorColors.BackgroundDark).onGloballyPositioned { coordinates ->
         editorHeightPx = coordinates.size.height.toFloat().coerceAtLeast(1f)
     }) {
         PlaybackAwareVideoViewport(
@@ -78,22 +88,24 @@ fun EditorScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .height(14.dp)
+                .background(EditorColors.BackgroundDark)
                 .draggable(
                     orientation = Orientation.Vertical,
                     state = rememberDraggableState { delta ->
                         viewportWeight = (viewportWeight + delta / editorHeightPx).coerceIn(0.24f, 0.76f)
-                    }
+                    },
+                    onDragStarted = { dividerDragging = true },
+                    onDragStopped = { dividerDragging = false }
                 )
                 .semantics { contentDescription = "Drag up or down to resize the preview and timeline" },
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .width(44.dp)
-                    .height(4.dp)
-                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f), RoundedCornerShape(2.dp))
+                    .width(dividerWidth)
+                    .height(3.dp)
+                    .background(dividerColor.copy(alpha = if (dividerDragging) 0.86f else 0.58f), RoundedCornerShape(2.dp))
             )
         }
 

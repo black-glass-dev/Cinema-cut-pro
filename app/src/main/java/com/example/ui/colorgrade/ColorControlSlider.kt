@@ -1,22 +1,34 @@
 package com.example.ui.colorgrade
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 @Composable
@@ -31,7 +43,10 @@ fun ColorControlSlider(
     modifier: Modifier = Modifier,
     valueFormatter: ((Float) -> String)? = null
 ) {
+    var dragging by remember { mutableStateOf(false) }
+    var modified by remember(label) { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(value) }
+    val haptics = LocalHapticFeedback.current
     val latestValue = rememberUpdatedState(value)
     val latestRange = rememberUpdatedState(range)
     val latestOnValueChange = rememberUpdatedState(onValueChange)
@@ -39,103 +54,120 @@ fun ColorControlSlider(
     val latestOnDragStart = rememberUpdatedState(onDragStart)
     val latestOnDragEnd = rememberUpdatedState(onDragEnd)
     val latestFormatter = rememberUpdatedState(valueFormatter)
+    val trackHeight by animateDpAsState(
+        if (dragging) 5.dp else 3.dp,
+        spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow),
+        label = "slider-track-height"
+    )
+    val thumbSize by animateDpAsState(
+        if (dragging) 14.dp else 11.dp,
+        spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow),
+        label = "slider-thumb-size"
+    )
+    val span = (range.endInclusive - range.start).coerceAtLeast(0.000001f)
+    val visualValue = if (dragging) dragValue else value
+    val targetFraction = ((visualValue - range.start) / span).coerceIn(0f, 1f)
+    val fraction by animateFloatAsState(targetFraction, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow), label = "slider-fill")
+    val displayValue = latestFormatter.value?.invoke(value) ?: if (range.start < 0f) {
+        ((value / max(abs(range.start), abs(range.endInclusive))) * 100f).roundToInt().toString()
+    } else {
+        (((value - range.start) / span) * 100f).roundToInt().toString()
+    }
+    val reset = {
+        latestOnReset.value()
+        modified = false
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth().height(18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            val displayVal = latestFormatter.value?.invoke(value) ?: if (range.start < 0f) {
-                ((value / range.endInclusive) * 100).roundToInt().toString()
-            } else {
-                ((value - range.start) / (range.endInclusive - range.start) * 100).roundToInt().toString()
+            Text(label, color = Color(0xFF949CAB), fontSize = 10.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            if (modified) {
+                Box(Modifier.padding(end = 5.dp).size(5.dp).clip(CircleShape).background(Color(0xFF0A84FF)))
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Reset",
-                    color = Color.LightGray,
-                    fontSize = 10.sp,
-                    modifier = Modifier
-                        .clickable(onClick = { latestOnReset.value() })
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-                Text(displayVal, color = Color.White, fontSize = 11.sp)
-            }
+            Text(
+                text = displayValue,
+                color = if (modified) Color(0xFFDCEBFF) else Color(0xFF949CAB),
+                fontSize = 10.5.sp,
+                fontWeight = if (modified) FontWeight.Medium else FontWeight.Normal,
+                textAlign = TextAlign.End,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                modifier = Modifier.pointerInput(label) { detectTapGestures(onDoubleTap = { reset() }) }
+            )
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .pointerInput(Unit) {
+                .height(28.dp)
+                .pointerInput(range, label) {
                     detectHorizontalDragGestures(
                         onDragStart = {
+                            dragging = true
                             dragValue = latestValue.value
+                            modified = true
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             latestOnDragStart.value()
                         },
-                        onDragEnd = { latestOnDragEnd.value() },
-                        onDragCancel = { latestOnDragEnd.value() }
+                        onDragEnd = {
+                            dragging = false
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnDragEnd.value()
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnDragEnd.value()
+                        }
                     ) { change, dragAmount ->
                         change.consume()
+                        val oldValue = dragValue
                         val currentRange = latestRange.value
-                        val sensitivity = (currentRange.endInclusive - currentRange.start) / 500f
+                        val sensitivity = (currentRange.endInclusive - currentRange.start) / size.width.coerceAtLeast(1)
                         dragValue = (dragValue + dragAmount * sensitivity).coerceIn(currentRange)
+                        if (currentRange.start < 0f && ((oldValue < 0f && dragValue >= 0f) || (oldValue > 0f && dragValue <= 0f))) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        modified = true
                         latestOnValueChange.value(dragValue)
                     }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(16.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF2C2C30))
-            ) {
-                val span = (range.endInclusive - range.start).coerceAtLeast(0.0001f)
-                val targetFraction = ((value - range.start) / span).coerceIn(0f, 1f)
-                val fraction by animateFloatAsState(
-                    targetValue = targetFraction,
-                    animationSpec = tween(durationMillis = 120),
-                    label = "color-adjustment-slider"
-                )
-
-                if (range.start < 0f && range.endInclusive > 0f) {
-                    val center = (0f - range.start) / span
-                    val width = kotlin.math.abs(fraction - center)
-                    val start = minOf(fraction, center)
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        Spacer(modifier = Modifier.weight(start.coerceAtLeast(0.001f)))
-                        Box(
-                            modifier = Modifier
-                                .weight(width.coerceAtLeast(0.001f))
-                                .fillMaxHeight()
-                                .background(Color.Gray)
-                        )
-                        val remaining = 1f - (start + width)
-                        Spacer(modifier = Modifier.weight(remaining.coerceAtLeast(0.001f)))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .width(2.dp)
-                            .background(Color.White)
-                            .align(Alignment.Center)
-                    )
-                } else {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(fraction.coerceAtLeast(0.001f))
-                                .fillMaxHeight()
-                                .background(Color.Gray)
-                        )
-                        Spacer(modifier = Modifier.weight((1f - fraction).coerceAtLeast(0.001f)))
-                    }
                 }
+                .pointerInput(label) { detectTapGestures(onDoubleTap = { reset() }) },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            val trackWidth = maxWidth
+            val bipolar = range.start < 0f && range.endInclusive > 0f
+            val centerFraction = if (bipolar) ((0f - range.start) / span).coerceIn(0f, 1f) else 0f
+            Box(
+                Modifier.fillMaxWidth().height(trackHeight).clip(RoundedCornerShape(50)).background(Color(0xFF262B35))
+            )
+            val fillStart = if (bipolar) min(fraction, centerFraction) else 0f
+            val fillEnd = if (bipolar) max(fraction, centerFraction) else fraction
+            Box(
+                Modifier
+                    .offset(x = trackWidth * fillStart)
+                    .width((trackWidth * (fillEnd - fillStart)).coerceAtLeast(0.dp))
+                    .height(trackHeight)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF0A84FF))
+            )
+            if (bipolar) {
+                Box(
+                    Modifier.offset(x = trackWidth * centerFraction - 0.5.dp)
+                        .width(1.dp).height(9.dp).align(Alignment.CenterStart)
+                        .background(Color(0xFF606876))
+                )
             }
+            Box(
+                Modifier.offset(x = (trackWidth * fraction - thumbSize / 2).coerceIn(0.dp, (trackWidth - thumbSize).coerceAtLeast(0.dp)))
+                    .size(thumbSize)
+                    .shadow(2.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(Color(0xFFF5F7FA))
+                    .border(1.dp, Color(0xFF252A33), CircleShape)
+            )
         }
     }
 }

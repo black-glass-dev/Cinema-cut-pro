@@ -8,12 +8,12 @@ import com.example.model.adjustments.VideoAdjustmentParams
 interface GpuVideoFrameProcessor {
     fun setup(context: Context)
     fun release()
-    @androidx.media3.common.util.UnstableApi
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun getMedia3Effects(): List<Effect>
     fun setParams(params: VideoAdjustmentParams)
 }
 
-@androidx.media3.common.util.UnstableApi
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class Media3GpuVideoFrameProcessor : GpuVideoFrameProcessor {
     private var colorEffect: VideoAdjustmentEffect? = null
 

@@ -6,7 +6,7 @@ import androidx.media3.effect.GlShaderProgram
 import com.example.model.adjustments.VideoAdjustmentParams
 import java.util.concurrent.atomic.AtomicReference
 
-@androidx.media3.common.util.UnstableApi
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class VideoAdjustmentEffect(
     currentParams: VideoAdjustmentParams = VideoAdjustmentParams.default(),
     private val frameParamsProvider: ((presentationTimeUs: Long) -> VideoAdjustmentParams)? = null

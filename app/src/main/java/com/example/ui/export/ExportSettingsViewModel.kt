@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-@androidx.media3.common.util.UnstableApi
 class ExportSettingsViewModel(application: Application) : AndroidViewModel(application) {
 
     private val backendFactory = ExportBackendFactory(application)

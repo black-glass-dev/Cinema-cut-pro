@@ -22,7 +22,6 @@ import com.example.timeline.media.ProxyStatus
 import com.example.timeline.ui.TimelineViewModel
 import kotlinx.coroutines.launch
 
-@androidx.media3.common.util.UnstableApi
 @Composable
 fun CleanVideoCanvas(
     controller: TimelinePreviewController,

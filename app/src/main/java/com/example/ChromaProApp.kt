@@ -94,7 +94,6 @@ private fun WorkflowLabel(mode: LayerSystemMode) {
     }
 }
 
-@androidx.media3.common.util.UnstableApi
 @Composable
 fun ChromaProApp() {
     val appContext = LocalContext.current.applicationContext

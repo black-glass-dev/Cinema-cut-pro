@@ -35,7 +35,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** FFmpeg decodes video; the existing Media3 stack is retained for source-audio playback. */
-@androidx.media3.common.util.UnstableApi
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class FfmpegNativePreviewEngine(context: Context) : PreviewEngine {
     override val engineType = PreviewEngineType.FFMPEG_NATIVE
 

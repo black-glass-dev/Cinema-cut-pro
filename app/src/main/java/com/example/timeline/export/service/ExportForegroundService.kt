@@ -12,7 +12,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import com.example.timeline.export.BatchExportManager
 
-@androidx.media3.common.util.UnstableApi
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class ExportForegroundService : Service() {
     private val scope = CoroutineScope(Dispatchers.IO)
     private var job: Job? = null

@@ -11,7 +11,7 @@ import com.example.model.colorgrade.CurveParams
 import java.nio.ByteBuffer
 import kotlin.math.pow
 
-@androidx.media3.common.util.UnstableApi
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class AdjustmentShaderProgram(
     context: Context,
     useHdr: Boolean,

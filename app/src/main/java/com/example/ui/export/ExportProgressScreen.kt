@@ -20,7 +20,6 @@ import com.example.timeline.export.BatchExportManager
 import com.example.timeline.export.service.ExportState
 
 @OptIn(ExperimentalMaterial3Api::class)
-@androidx.media3.common.util.UnstableApi
 @Composable
 fun ExportProgressScreen(
     exportState: ExportState,

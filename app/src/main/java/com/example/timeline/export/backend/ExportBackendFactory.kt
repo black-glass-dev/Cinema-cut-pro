@@ -4,7 +4,6 @@ import android.content.Context
 import com.example.timeline.export.model.ExportBackendType
 
 /** Creates only backends that actually produce a valid media file. */
-@androidx.media3.common.util.UnstableApi
 class ExportBackendFactory(private val context: Context) {
 
     /**

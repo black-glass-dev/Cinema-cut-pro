@@ -6,7 +6,7 @@ import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
 import com.example.model.adjustments.VideoAdjustmentParams
 
-@androidx.media3.common.util.UnstableApi
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class SharpenEffect(
     @Volatile var currentParams: VideoAdjustmentParams = VideoAdjustmentParams.default()
 ) : GlEffect {

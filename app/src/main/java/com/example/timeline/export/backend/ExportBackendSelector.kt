@@ -5,7 +5,6 @@ import com.example.timeline.export.model.ExportBackendType
 import com.example.timeline.export.model.ExportSettings
 
 /** Never selects a backend unless the backend both exists and validates the exact edit. */
-@androidx.media3.common.util.UnstableApi
 class ExportBackendSelector(private val factory: ExportBackendFactory) {
 
     fun selectOptimalBackend(settings: ExportSettings, project: TimelineProject): ExportBackend? {

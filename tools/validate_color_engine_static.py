@@ -111,6 +111,22 @@ for member in ("uExposureSaturation", "uOffsetOpacity", "uModes"):
 
 # Kotlin source package/class duplicate scan and local-import resolution. This is lexical only.
 kt_root = ROOT / "app/src/main/java"
+# Media3's @UnstableApi is itself an opt-in marker; placing it on an app declaration
+# propagates the opt-in requirement to callers. Contain it with AndroidX's non-propagating
+# @androidx.annotation.OptIn(UnstableApi::class) at the direct Media3 call sites instead.
+propagating_unstable = re.compile(
+    r"(?m)^\s*@(?:androidx\.media3\.common\.util\.)?UnstableApi\b"
+)
+media3_optin_import = re.compile(
+    r"(?m)^\s*import\s+androidx\.media3\.common\.util\.UnstableApi(?:\s+as\s+(\w+))?\s*$"
+)
+for path in kt_root.rglob("*.kt"):
+    text = read(path)
+    for match in propagating_unstable.finditer(text):
+        line = text.count("\n", 0, match.start()) + 1
+        fail(f"propagating Media3 @UnstableApi declaration: {path.relative_to(ROOT)}:{line}")
+    if media3_optin_import.search(text) and re.search(r"(?m)^\s*@UnstableApi\b", text):
+        fail(f"bare imported @UnstableApi can propagate lint opt-in: {path.relative_to(ROOT)}")
 classes: dict[str, Path] = {}
 packages: dict[Path, str] = {}
 for path in kt_root.rglob("*.kt"):

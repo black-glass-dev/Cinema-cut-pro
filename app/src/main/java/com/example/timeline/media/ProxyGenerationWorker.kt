@@ -9,7 +9,7 @@ import androidx.media3.transformer.ExportException
 import kotlinx.coroutines.CancellationException
 import java.io.File
 
-@androidx.media3.common.util.UnstableApi
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class ProxyGenerationWorker(
     appContext: Context,
     workerParams: WorkerParameters

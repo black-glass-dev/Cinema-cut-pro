@@ -9,7 +9,6 @@ import androidx.work.WorkManager
 import java.io.File
 import java.util.UUID
 
-@androidx.media3.common.util.UnstableApi
 class ImportWorkManager(private val context: Context) {
     private val workManager = WorkManager.getInstance(context)
 

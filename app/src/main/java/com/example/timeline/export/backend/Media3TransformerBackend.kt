@@ -15,7 +15,6 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.OverlaySettings
 import androidx.media3.common.VideoCompositorSettings
 import androidx.media3.common.util.Size
-import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.StaticOverlaySettings
@@ -153,7 +152,7 @@ internal fun isMedia3CompositorTransformSupported(
         transform.blendMode == BlendMode.NORMAL
 }
 
-@UnstableApi
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun hdrModeForExport(hasHdrInput: Boolean): Int = if (hasHdrInput) {
     Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL
 } else {
@@ -166,7 +165,7 @@ internal interface Media3CodecSupportProbe {
     fun hasMcrawIntermediateEncoder(width: Int, height: Int, frameRate: Float, bitrate: Int): Boolean = false
 }
 
-@UnstableApi
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class Media3TransformerBackend internal constructor(
     context: Context,
     private val codecSupportProbe: Media3CodecSupportProbe = AndroidMedia3CodecSupportProbe

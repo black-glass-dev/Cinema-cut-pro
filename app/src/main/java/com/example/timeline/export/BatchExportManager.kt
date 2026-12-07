@@ -20,7 +20,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 
-@androidx.media3.common.util.UnstableApi
 object BatchExportManager {
     data class QueuedExport(
         val project: TimelineProject,

@@ -200,21 +200,36 @@ object AdjustmentShaderSource {
         }
 
         // Color Management Helpers
-        vec3 decodeSLog3(vec3 c) {
-            // S-Log3 to Linear approximate; vector math avoids dynamic component indexing in GLES 2.
-            vec3 high = pow(vec3(10.0), (c - vec3(0.420)) / 0.2615) - vec3(0.01);
-            vec3 low = (c - vec3(0.0929)) / 5.05;
-            return mix(low, high, step(vec3(0.011), c));
+        highp vec3 decodeSLog3(highp vec3 c) {
+            highp vec3 cv = c * 1023.0;
+            highp vec3 toe = (cv - 95.0) * (0.01125 / (171.2102946929 - 95.0));
+            highp vec3 logv = 0.19 * pow(vec3(10.0), (cv - 420.0) / 261.5) - 0.01;
+            return mix(toe, logv, step(vec3(171.2102946929), cv));
         }
 
-        vec3 decodeCLog(vec3 c) {
-            // C-Log approximate
-            return pow(c, vec3(2.2)) * 1.2 - 0.1; // Simple mock
+        highp vec3 decodeCLog(highp vec3 c) {
+            highp vec3 ire = (c * 1023.0 - 64.0) / 876.0;
+            highp vec3 low = -(pow(vec3(10.0), (0.0730597 - ire) / 0.529136) - 1.0) / 10.1596;
+            highp vec3 high = (pow(vec3(10.0), (ire - 0.0730597) / 0.529136) - 1.0) / 10.1596;
+            return mix(low, high, step(vec3(0.0730597), ire)) * 0.9;
         }
-        
-        vec3 decodeVLog(vec3 c) {
-            // V-Log approximate
-            return pow(c, vec3(2.2)) * 1.1; // Simple mock
+        highp vec3 decodeVLog(highp vec3 c) {
+            highp vec3 low = (c - 0.125) / 5.6;
+            highp vec3 high = pow(vec3(10.0), (c - 0.598206) / 0.241514) - 0.00873;
+            return mix(low, high, step(vec3(0.181), c));
+        }
+        highp vec3 decodeBt709(highp vec3 c) {
+            highp vec3 low = c / 4.5;
+            highp vec3 high = pow((c + 0.099) / 1.099, vec3(1.0 / 0.45));
+            return mix(low, high, step(vec3(0.081), c));
+        }
+        highp vec3 decodeHlg(highp vec3 c) {
+            const highp float a = 0.17883277;
+            const highp float b = 1.0 - 4.0 * a;
+            const highp float k = 0.55991073;
+            highp vec3 low = c * c / 3.0;
+            highp vec3 high = (exp((c - k) / a) + b) / 12.0;
+            return mix(low, high, step(vec3(0.5), c));
         }
 
         vec3 toneMapFilmic(vec3 color) {
@@ -370,7 +385,7 @@ object AdjustmentShaderSource {
                 ).r;
                 if (lumaBeforeCurve > 0.001) rgb *= lumaAfterCurve / lumaBeforeCurve;
             }
-            rgb = clamp(rgb, 0.0, 1.0);
+            // Preserve HDR and scene-referred values through grading; clamp only final SDR output.
 
             if (uHueCurvesEnabled == 1 || uSaturationCurvesEnabled == 1) {
                 vec3 curveHsl = rgb2hsl(clamp(rgb, 0.0, 1.0));
@@ -559,15 +574,15 @@ object AdjustmentShaderSource {
                 if (uToneMappingMode == 1) { rgb = toneMapSimple(rgb); }
                 else if (uToneMappingMode == 2) { rgb = toneMapFilmic(rgb); }
                 else if (uToneMappingMode == 3) { rgb = toneMapHighlightRolloff(rgb, uHighlightRolloff); }
-                else { rgb = clamp(rgb, 0.0, 1.0); } // None - Hard Clip
-                
-                // Back to Gamma 2.4/2.2 for display
-                rgb = pow(clamp(rgb, 0.0, 1.0), vec3(1.0 / 2.2));
+                else { /* preserve open-domain working RGB until output conversion */ }
+                rgb = pow(max(rgb, vec3(0.0)), vec3(1.0 / 2.4));
             } else if (uOutputColorSpace == 1) { // Rec.2020 target 
                 // Skip tone mapping if the target is wide/HDR but we can output it.
                 // In actual HDR, we'd apply PQ or HLG transfer function here.
             } else if (uOutputColorSpace == 2) { // HLG Target
-                rgb = pow(clamp(rgb, 0.0, 1.0), vec3(0.5)); // extremely basic mock HLG transfer
+                highp vec3 hlg = sqrt(3.0 * max(rgb, vec3(0.0)));
+                highp vec3 high = 0.17883277 * log(12.0 * max(rgb, vec3(1.0 / 12.0)) - (1.0 - 4.0 * 0.17883277)) + 0.55991073;
+                rgb = mix(hlg, high, step(vec3(1.0 / 12.0), rgb));
             }
 
             // Fuse sharpening into the color pass. The four-tap cross kernel avoids an
@@ -582,7 +597,7 @@ object AdjustmentShaderSource {
                 rgb += (color.rgb - neighbors * 0.25) * (uSharpness * 3.0);
             }
 
-            fragColor = vec4(clamp(rgb, 0.0, 1.0), color.a);
+            fragColor = vec4(uOutputColorSpace == 0 ? clamp(rgb, 0.0, 1.0) : rgb, color.a);
         }
     """
     

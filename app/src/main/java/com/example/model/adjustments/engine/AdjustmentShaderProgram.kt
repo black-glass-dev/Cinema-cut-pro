@@ -23,7 +23,65 @@ class AdjustmentShaderProgram(
     private var glProgram: GlProgram? = null
     private var outputSize: Size = Size(0, 0)
     private var curveTextureId = 0
+    private var dummyLut3dTexId = 0
+    private var lutUniformLocation = Int.MIN_VALUE
     private var uploadedCurves: CurveParams? = null
+    var activePrecisionTier: PrecisionTier = PrecisionTier.SDR8_FALLBACK
+        private set
+    private var precisionProbed = false
+
+    enum class PrecisionTier { FP32, FP16, SDR8_FALLBACK }
+
+    private fun probePrecisionTier() {
+        if (precisionProbed) return
+        precisionProbed = true
+        val version = GLES20.glGetString(GLES20.GL_VERSION).orEmpty()
+        val extensions = GLES20.glGetString(GLES20.GL_EXTENSIONS).orEmpty()
+        val supportsFloat = version.contains("OpenGL ES 3.2") || extensions.contains("GL_EXT_color_buffer_float")
+        val texture = IntArray(1)
+        val framebuffer = IntArray(1)
+        GLES30.glGenTextures(1, texture, 0)
+        GLES30.glGenFramebuffers(1, framebuffer, 0)
+        try {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer[0])
+            fun complete(internalFormat: Int, format: Int, type: Int): Boolean {
+                GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, internalFormat, 4, 4, 0, format, type, null)
+                GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, texture[0], 0)
+                return GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE
+            }
+            activePrecisionTier = when {
+                supportsFloat && complete(GLES30.GL_RGBA32F, GLES30.GL_RGBA, GLES30.GL_FLOAT) -> PrecisionTier.FP32
+                complete(GLES30.GL_RGBA16F, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT) -> PrecisionTier.FP16
+                complete(GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE) -> PrecisionTier.SDR8_FALLBACK
+                else -> PrecisionTier.SDR8_FALLBACK
+            }
+        } finally {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            GLES30.glDeleteFramebuffers(1, framebuffer, 0)
+            GLES30.glDeleteTextures(1, texture, 0)
+        }
+    }
+
+    private fun ensureDummyLut3d(): Int {
+        if (dummyLut3dTexId == 0) {
+            val ids = IntArray(1)
+            GLES30.glGenTextures(1, ids, 0)
+            dummyLut3dTexId = ids[0]
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, dummyLut3dTexId)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_R, GLES30.GL_CLAMP_TO_EDGE)
+            val identity = ByteBuffer.allocateDirect(4).put(byteArrayOf(0, 0, 0, -1)).apply { position(0) }
+            GLES30.glTexImage3D(GLES30.GL_TEXTURE_3D, 0, GLES30.GL_RGBA8, 1, 1, 1, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, identity)
+        }
+        return dummyLut3dTexId
+    }
     private val lutTextureManager = LutTextureManager()
     
     init {
@@ -35,6 +93,7 @@ class AdjustmentShaderProgram(
     }
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
+        probePrecisionTier()
         outputSize = Size(inputWidth, inputHeight)
         return outputSize
     }
@@ -45,6 +104,11 @@ class AdjustmentShaderProgram(
         var lut3dTexture = 0
         try {
             glProgram.use()
+            if (lutUniformLocation == Int.MIN_VALUE) {
+                val current = IntArray(1)
+                GLES30.glGetIntegerv(GLES30.GL_CURRENT_PROGRAM, current, 0)
+                lutUniformLocation = GLES30.glGetUniformLocation(current[0], "uLutTexture")
+            }
             glProgram.setSamplerTexIdUniform("texSampler", inputTexId, 0)
             
             
@@ -71,10 +135,8 @@ class AdjustmentShaderProgram(
                     glProgram.setIntUniform("uLutEnabled", 1)
                     glProgram.setFloatUniform("uLutIntensity", params.lutIntensity)
                     glProgram.setFloatUniform("uLutSize", lutData.size.toFloat())
-                    glProgram.setSamplerTexIdUniform("uLutTexture", lutTexId, 1)
                 } else {
                     glProgram.setIntUniform("uLutEnabled", 0)
-                    glProgram.setSamplerTexIdUniform("uLutTexture", inputTexId, 1)
                 }
 
                 // LUT upload may leave a different texture bound on the current GL unit; bind the
@@ -89,10 +151,9 @@ class AdjustmentShaderProgram(
             glProgram.setBufferAttribute("aTexCoords", AdjustmentShaderGeometry.TEXTURE_COORDINATE_VERTICES, 4)
 
             glProgram.bindAttributesAndUniforms()
-            if (lut3dTexture != 0) {
-                GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lut3dTexture)
-            }
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, if (lut3dTexture != 0) lut3dTexture else ensureDummyLut3d())
+            if (lutUniformLocation >= 0) GLES30.glUniform1i(lutUniformLocation, 1)
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             checkGlError()
@@ -158,6 +219,10 @@ class AdjustmentShaderProgram(
                 GLES20.glDeleteTextures(1, intArrayOf(curveTextureId), 0)
                 curveTextureId = 0
                 uploadedCurves = null
+            }
+            if (dummyLut3dTexId != 0) {
+                GLES30.glDeleteTextures(1, intArrayOf(dummyLut3dTexId), 0)
+                dummyLut3dTexId = 0
             }
             lutTextureManager.release()
             glProgram?.delete()

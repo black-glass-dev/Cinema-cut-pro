@@ -132,6 +132,24 @@ class ScopeViewModel : ViewModel() {
             }
 
             histogramAnalyzer.analyze(analyzedBitmap, sharedScopeData)
+            val nativeHistogram = if (com.example.timeline.media.NativeColorEngine.isAvailable) runCatching {
+                val nativePixels = FloatArray(analyzedBitmap.width * analyzedBitmap.height * 4)
+                val row = IntArray(analyzedBitmap.width)
+                for (y in 0 until analyzedBitmap.height) {
+                    analyzedBitmap.getPixels(row, 0, analyzedBitmap.width, 0, y, analyzedBitmap.width, 1)
+                    for (x in row.indices) {
+                        val offset = (y * analyzedBitmap.width + x) * 4
+                        nativePixels[offset] = android.graphics.Color.red(row[x]) / 255f
+                        nativePixels[offset + 1] = android.graphics.Color.green(row[x]) / 255f
+                        nativePixels[offset + 2] = android.graphics.Color.blue(row[x]) / 255f
+                        nativePixels[offset + 3] = android.graphics.Color.alpha(row[x]) / 255f
+                    }
+                }
+                com.example.timeline.media.NativeColorEngine.nativeAnalyzeScopes(nativePixels, analyzedBitmap.width, analyzedBitmap.height)
+            }.getOrNull() else null
+            if (nativeHistogram?.size == sharedScopeData.histogramLuma.size) {
+                sharedScopeData.histogramLuma.indices.forEach { sharedScopeData.histogramLuma[it] = nativeHistogram[it].toInt().coerceAtLeast(0) }
+            }
             waveformAnalyzer.analyze(analyzedBitmap, sharedScopeData)
             vectorscopeAnalyzer.analyze(analyzedBitmap, sharedScopeData)
 

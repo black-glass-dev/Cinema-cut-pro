@@ -248,6 +248,24 @@ class ColorAdjustmentViewModel(
         if (newProject != state.project) timelineViewModel.updateStateWithoutHistory(newProject)
     }
 
+    fun updateAdjustmentLayerParamsLive(
+        layerClipId: String,
+        updater: (com.example.model.adjustments.VideoAdjustmentParams) -> com.example.model.adjustments.VideoAdjustmentParams
+    ) {
+        val state = timelineViewModel.uiState.value
+        val newTracks = state.project.tracks.map { track ->
+            if (track.type != com.example.timeline.core.TrackType.ADJUSTMENT) return@map track
+            track.copy(clips = track.clips.map { clip ->
+                if (clip.id == layerClipId && clip.type == com.example.timeline.core.ClipType.ADJUSTMENT) {
+                    val nextParams = com.example.model.adjustments.AdjustmentValidation.clampAll(updater(clip.adjustments.params))
+                    clip.copy(adjustments = clip.adjustments.copy(params = nextParams))
+                } else clip
+            })
+        }
+        val newProject = state.project.copy(tracks = newTracks)
+        if (newProject != state.project) timelineViewModel.updateStateWithoutHistory(newProject)
+    }
+
     /** Resets one parameter on an adjustment layer without creating intermediate history entries. */
     fun resetAdjustmentLayerParamLive(layerClipId: String, parameterId: String) {
         val state = timelineViewModel.uiState.value

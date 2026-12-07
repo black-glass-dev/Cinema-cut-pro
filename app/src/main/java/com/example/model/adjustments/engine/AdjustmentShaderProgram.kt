@@ -11,6 +11,9 @@ import com.example.model.adjustments.VideoAdjustmentParams
 import com.example.model.colorgrade.CurveParams
 import java.nio.ByteBuffer
 import kotlin.math.pow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class AdjustmentShaderProgram(
@@ -31,6 +34,11 @@ class AdjustmentShaderProgram(
     private var precisionProbed = false
 
     enum class PrecisionTier { FP32, FP16, SDR8_FALLBACK }
+
+    companion object {
+        private val _latestPrecisionTier = MutableStateFlow<PrecisionTier?>(null)
+        val latestPrecisionTier: StateFlow<PrecisionTier?> = _latestPrecisionTier.asStateFlow()
+    }
 
     private fun probePrecisionTier() {
         if (precisionProbed) return
@@ -58,11 +66,13 @@ class AdjustmentShaderProgram(
                 complete(GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE) -> PrecisionTier.SDR8_FALLBACK
                 else -> PrecisionTier.SDR8_FALLBACK
             }
+            _latestPrecisionTier.value = activePrecisionTier
         } finally {
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
             GLES30.glDeleteFramebuffers(1, framebuffer, 0)
             GLES30.glDeleteTextures(1, texture, 0)
+            while (GLES20.glGetError() != GLES20.GL_NO_ERROR) {}
         }
     }
 

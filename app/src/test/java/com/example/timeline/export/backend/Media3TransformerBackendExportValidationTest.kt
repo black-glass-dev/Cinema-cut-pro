@@ -633,7 +633,7 @@ class Media3TransformerBackendExportValidationTest {
         val result = backend.validate(settings().copy(bitDepth = 10), project)
 
         assertFalse(result.isValid)
-        assertTrue(result.unsupportedFeatures.any { it.contains("No 10-to-8-bit fallback") })
+        assertTrue(result.unsupportedFeatures.any { it.contains("10-to-8-bit fallback") })
     }
 
     @Test

@@ -6,6 +6,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import org.json.JSONObject
 import com.example.timeline.core.Rational
 import com.example.timeline.core.longValueExactCompat
 import com.example.timeline.core.TimelineFrameMath
@@ -156,7 +157,7 @@ class AndroidMediaAnalyzer(
 
                     val nativeMetadata = if (NativeColorEngine.isAvailable) runCatching {
                         context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                            NativeColorEngine.nativeProbeFd(pfd.fd)?.let(::org.json.JSONObject)
+                            NativeColorEngine.nativeProbeFd(pfd.fd)?.let { json -> JSONObject(json) }
                         }
                     }.getOrNull() else null
                     val detectedProfile = nativeMetadata?.optString("detectedLogProfile")?.takeIf { it.isNotBlank() && it != "null" }

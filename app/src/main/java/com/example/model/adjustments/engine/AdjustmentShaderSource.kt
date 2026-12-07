@@ -1,27 +1,31 @@
 package com.example.model.adjustments.engine
 
 object AdjustmentShaderSource {
-    const val VERTEX_SHADER = """#version 100
-        attribute vec4 aFramePosition;
-        attribute vec4 aTexCoords;
-        varying vec2 vTexCoords;
+    const val VERTEX_SHADER = """#version 300 es
+        in vec4 aFramePosition;
+        in vec4 aTexCoords;
+        out vec2 vTexCoords;
         void main() {
             gl_Position = aFramePosition;
             vTexCoords = aTexCoords.xy;
         }
     """
 
-    const val FRAGMENT_SHADER = """#version 100
+    const val FRAGMENT_SHADER = """#version 300 es
         #ifdef GL_FRAGMENT_PRECISION_HIGH
         precision highp float;
         #else
         precision mediump float;
         #endif
+        precision highp int;
+        precision highp sampler2D;
+        precision highp sampler3D;
+        out vec4 fragColor;
         
         uniform sampler2D texSampler;
         uniform int uGradeEnabled;
 
-        varying vec2 vTexCoords;
+        in vec2 vTexCoords;
         
         
         // Light
@@ -99,7 +103,7 @@ object AdjustmentShaderSource {
         uniform int uLutEnabled;
         uniform float uLutIntensity;
         uniform float uLutSize;
-        uniform sampler2D uLutTexture;
+        uniform sampler3D uLutTexture;
 
         // Curve texture rows: master-composed RGB; luma and hue curves; saturation curves.
         uniform int uRgbCurvesEnabled;
@@ -255,20 +259,28 @@ object AdjustmentShaderSource {
             return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
         }
 
-        vec3 sampleAs3DTexture(vec3 lutColor, float size) {
-            lutColor = clamp(lutColor, 0.0, 1.0) * (size - 1.0);
-            float b_floor = floor(lutColor.b);
-            float b_ceil = min(size - 1.0, b_floor + 1.0);
-            float b_fract = fract(lutColor.b);
-            
-            float s = (lutColor.r + 0.5) / size;
-            float t_floor = (lutColor.g + b_floor * size + 0.5) / (size * size);
-            float t_ceil = (lutColor.g + b_ceil * size + 0.5) / (size * size);
-            
-            vec3 color0 = texture2D(uLutTexture, vec2(s, t_floor)).rgb;
-            vec3 color1 = texture2D(uLutTexture, vec2(s, t_ceil)).rgb;
-            
-            return mix(color0, color1, b_fract);
+        vec3 sampleAs3DTexture(vec3 c, float size) {
+            vec3 p = c * (size - 1.0);
+            ivec3 i = ivec3(floor(p));
+            vec3 f = fract(p);
+            ivec3 hi = ivec3(int(size) - 1);
+            ivec3 p000 = clamp(i, ivec3(0), hi);
+            vec3 c000 = texelFetch(uLutTexture, p000, 0).rgb;
+            vec3 c100 = texelFetch(uLutTexture, clamp(p000 + ivec3(1,0,0), ivec3(0), hi), 0).rgb;
+            vec3 c010 = texelFetch(uLutTexture, clamp(p000 + ivec3(0,1,0), ivec3(0), hi), 0).rgb;
+            vec3 c001 = texelFetch(uLutTexture, clamp(p000 + ivec3(0,0,1), ivec3(0), hi), 0).rgb;
+            vec3 c110 = texelFetch(uLutTexture, clamp(p000 + ivec3(1,1,0), ivec3(0), hi), 0).rgb;
+            vec3 c101 = texelFetch(uLutTexture, clamp(p000 + ivec3(1,0,1), ivec3(0), hi), 0).rgb;
+            vec3 c011 = texelFetch(uLutTexture, clamp(p000 + ivec3(0,1,1), ivec3(0), hi), 0).rgb;
+            vec3 c111 = texelFetch(uLutTexture, clamp(p000 + ivec3(1,1,1), ivec3(0), hi), 0).rgb;
+            if (f.r >= f.g) {
+                if (f.g >= f.b) return c000 + f.r*(c100-c000) + f.g*(c110-c100) + f.b*(c111-c110);
+                if (f.r >= f.b) return c000 + f.r*(c100-c000) + f.b*(c101-c100) + f.g*(c111-c101);
+                return c000 + f.b*(c001-c000) + f.r*(c101-c001) + f.g*(c111-c101);
+            }
+            if (f.b >= f.g) return c000 + f.b*(c001-c000) + f.g*(c011-c001) + f.r*(c111-c011);
+            if (f.b >= f.r) return c000 + f.g*(c010-c000) + f.b*(c011-c010) + f.r*(c111-c011);
+            return c000 + f.g*(c010-c000) + f.r*(c110-c010) + f.b*(c111-c110);
         }
 
         // Apply Lift Gamma Gain Offset
@@ -287,9 +299,9 @@ object AdjustmentShaderSource {
         }
 
         void main() {
-            vec4 color = texture2D(texSampler, vTexCoords);
+            vec4 color = texture(texSampler, vTexCoords);
             if (uGradeEnabled == 0) {
-                gl_FragColor = color;
+                fragColor = color;
                 return;
             }
             vec3 rgb = color.rgb;
@@ -345,15 +357,15 @@ object AdjustmentShaderSource {
 
             // Match the CPU curve processor: master, per-channel RGB, luma, then hue/saturation.
             if (uRgbCurvesEnabled == 1) {
-                vec4 redCurve = texture2D(uCurveTexture, vec2(curveTextureX(rgb.r), 0.1666667));
-                vec4 greenCurve = texture2D(uCurveTexture, vec2(curveTextureX(rgb.g), 0.1666667));
-                vec4 blueCurve = texture2D(uCurveTexture, vec2(curveTextureX(rgb.b), 0.1666667));
+                vec4 redCurve = texture(uCurveTexture, vec2(curveTextureX(rgb.r), 0.1666667));
+                vec4 greenCurve = texture(uCurveTexture, vec2(curveTextureX(rgb.g), 0.1666667));
+                vec4 blueCurve = texture(uCurveTexture, vec2(curveTextureX(rgb.b), 0.1666667));
                 rgb = vec3(redCurve.g, greenCurve.b, blueCurve.a);
             }
 
             if (uLumaCurveEnabled == 1) {
                 float lumaBeforeCurve = luminance(rgb);
-                float lumaAfterCurve = texture2D(
+                float lumaAfterCurve = texture(
                     uCurveTexture, vec2(curveTextureX(lumaBeforeCurve), 0.5)
                 ).r;
                 if (lumaBeforeCurve > 0.001) rgb *= lumaAfterCurve / lumaBeforeCurve;
@@ -364,15 +376,15 @@ object AdjustmentShaderSource {
                 vec3 curveHsl = rgb2hsl(clamp(rgb, 0.0, 1.0));
                 float neutralCurveValue = 128.0 / 255.0;
                 if (uHueCurvesEnabled == 1) {
-                    vec4 hueCurves = texture2D(uCurveTexture, vec2(curveTextureX(curveHsl.x), 0.5));
+                    vec4 hueCurves = texture(uCurveTexture, vec2(curveTextureX(curveHsl.x), 0.5));
                     curveHsl.x = fract(curveHsl.x + (hueCurves.g - neutralCurveValue) * 2.0);
-                    vec4 hueSatLumaCurves = texture2D(uCurveTexture, vec2(curveTextureX(curveHsl.x), 0.5));
+                    vec4 hueSatLumaCurves = texture(uCurveTexture, vec2(curveTextureX(curveHsl.x), 0.5));
                     curveHsl.y += (hueSatLumaCurves.b - neutralCurveValue) * 2.0;
                     curveHsl.z += (hueSatLumaCurves.a - neutralCurveValue) * 2.0;
                 }
                 if (uSaturationCurvesEnabled == 1) {
-                    vec4 satCurve = texture2D(uCurveTexture, vec2(curveTextureX(curveHsl.y), 0.8333333));
-                    vec4 lumaSatCurve = texture2D(uCurveTexture, vec2(curveTextureX(curveHsl.z), 0.8333333));
+                    vec4 satCurve = texture(uCurveTexture, vec2(curveTextureX(curveHsl.y), 0.8333333));
+                    vec4 lumaSatCurve = texture(uCurveTexture, vec2(curveTextureX(curveHsl.z), 0.8333333));
                     curveHsl.y += (satCurve.r - neutralCurveValue) * 2.0;
                     curveHsl.y += (lumaSatCurve.g - neutralCurveValue) * 2.0;
                 }
@@ -563,54 +575,58 @@ object AdjustmentShaderSource {
             if (uSharpness > 0.0) {
                 vec2 texel = 1.0 / max(vec2(uResolutionX, uResolutionY), vec2(1.0));
                 vec3 neighbors =
-                    texture2D(texSampler, vTexCoords + vec2(-texel.x, 0.0)).rgb +
-                    texture2D(texSampler, vTexCoords + vec2( texel.x, 0.0)).rgb +
-                    texture2D(texSampler, vTexCoords + vec2(0.0, -texel.y)).rgb +
-                    texture2D(texSampler, vTexCoords + vec2(0.0,  texel.y)).rgb;
+                    texture(texSampler, vTexCoords + vec2(-texel.x, 0.0)).rgb +
+                    texture(texSampler, vTexCoords + vec2( texel.x, 0.0)).rgb +
+                    texture(texSampler, vTexCoords + vec2(0.0, -texel.y)).rgb +
+                    texture(texSampler, vTexCoords + vec2(0.0,  texel.y)).rgb;
                 rgb += (color.rgb - neighbors * 0.25) * (uSharpness * 3.0);
             }
 
-            gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), color.a);
+            fragColor = vec4(clamp(rgb, 0.0, 1.0), color.a);
         }
     """
     
-    const val SHARPEN_FRAGMENT_SHADER = """#version 100
+    const val SHARPEN_FRAGMENT_SHADER = """#version 300 es
         #ifdef GL_FRAGMENT_PRECISION_HIGH
         precision highp float;
         #else
         precision mediump float;
         #endif
+        precision highp int;
+        precision highp sampler2D;
+        precision highp sampler3D;
+        out vec4 fragColor;
         
         uniform sampler2D texSampler;
-        varying vec2 vTexCoords;
+        in vec2 vTexCoords;
 
         uniform float uSharpness;
         uniform float uResolutionX;
         uniform float uResolutionY;
         
         void main() {
-            vec4 color = texture2D(texSampler, vTexCoords);
+            vec4 color = texture(texSampler, vTexCoords);
             if (uSharpness <= 0.0) {
-                gl_FragColor = color;
+                fragColor = color;
                 return;
             }
             
             vec2 px = 1.0 / vec2(uResolutionX, uResolutionY);
             
             vec3 blur = vec3(0.0);
-            blur += texture2D(texSampler, vTexCoords + vec2(-px.x, -px.y)).rgb;
-            blur += texture2D(texSampler, vTexCoords + vec2( 0.0, -px.y)).rgb;
-            blur += texture2D(texSampler, vTexCoords + vec2( px.x, -px.y)).rgb;
-            blur += texture2D(texSampler, vTexCoords + vec2(-px.x,  0.0)).rgb;
+            blur += texture(texSampler, vTexCoords + vec2(-px.x, -px.y)).rgb;
+            blur += texture(texSampler, vTexCoords + vec2( 0.0, -px.y)).rgb;
+            blur += texture(texSampler, vTexCoords + vec2( px.x, -px.y)).rgb;
+            blur += texture(texSampler, vTexCoords + vec2(-px.x,  0.0)).rgb;
             blur += color.rgb;
-            blur += texture2D(texSampler, vTexCoords + vec2( px.x,  0.0)).rgb;
-            blur += texture2D(texSampler, vTexCoords + vec2(-px.x,  px.y)).rgb;
-            blur += texture2D(texSampler, vTexCoords + vec2( 0.0,  px.y)).rgb;
-            blur += texture2D(texSampler, vTexCoords + vec2( px.x,  px.y)).rgb;
+            blur += texture(texSampler, vTexCoords + vec2( px.x,  0.0)).rgb;
+            blur += texture(texSampler, vTexCoords + vec2(-px.x,  px.y)).rgb;
+            blur += texture(texSampler, vTexCoords + vec2( 0.0,  px.y)).rgb;
+            blur += texture(texSampler, vTexCoords + vec2( px.x,  px.y)).rgb;
             blur /= 9.0;
             
             vec3 sharpened = color.rgb + (color.rgb - blur) * (uSharpness * 3.0);
-            gl_FragColor = vec4(clamp(sharpened, 0.0, 1.0), color.a);
+            fragColor = vec4(clamp(sharpened, 0.0, 1.0), color.a);
         }
     """
 }

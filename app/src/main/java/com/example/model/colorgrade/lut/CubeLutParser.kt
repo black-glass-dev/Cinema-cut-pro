@@ -8,88 +8,43 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 
 object CubeLutParser {
-
     suspend fun parseFromUri(context: Context, uri: Uri): Result<LutData> = withContext(Dispatchers.IO) {
-        try {
-            val inputStream = context.contentResolver.openInputStream(uri)
-                ?: return@withContext Result.failure(Exception("Could not open file"))
-            
-            val reader = BufferedReader(InputStreamReader(inputStream))
-            parse(reader)
-        } catch (e: Exception) {
-            Result.failure(e)
+        runCatching {
+            val stream = context.contentResolver.openInputStream(uri) ?: error("Could not open file")
+            BufferedReader(InputStreamReader(stream)).use(::parse).getOrThrow()
         }
     }
 
-    fun parse(reader: BufferedReader): Result<LutData> {
-        try {
-            var title = "Unknown LUT"
-            var size = -1
-            var domainMin = floatArrayOf(0f, 0f, 0f)
-            var domainMax = floatArrayOf(1f, 1f, 1f)
-            
-            val dataLines = mutableListOf<FloatArray>()
-            
-            reader.useLines { lines ->
-                for (line in lines) {
-                    val trimmed = line.trim()
-                    if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
-                    
-                    if (trimmed.startsWith("TITLE")) {
-                        val parts = trimmed.split("\"", limit = 3)
-                        if (parts.size >= 2) title = parts[1]
-                    } else if (trimmed.startsWith("LUT_3D_SIZE")) {
-                        val parts = trimmed.split("\\s+".toRegex())
-                        if (parts.size >= 2) size = parts[1].toInt()
-                    } else if (trimmed.startsWith("DOMAIN_MIN")) {
-                        val parts = trimmed.split("\\s+".toRegex())
-                        if (parts.size >= 4) {
-                            domainMin = floatArrayOf(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat())
-                        }
-                    } else if (trimmed.startsWith("DOMAIN_MAX")) {
-                        val parts = trimmed.split("\\s+".toRegex())
-                        if (parts.size >= 4) {
-                            domainMax = floatArrayOf(parts[1].toFloat(), parts[2].toFloat(), parts[3].toFloat())
-                        }
-                    } else if (trimmed.startsWith("LUT_1D_SIZE")) {
-                        // We only support 3D LUTs for now natively, or fail out.
-                        return Result.failure(Exception("1D LUTs not supported in this version"))
-                    } else {
-                        // Data line
-                        val parts = trimmed.split("\\s+".toRegex())
-                        if (parts.size == 3) {
-                            val r = parts[0].toFloatOrNull()
-                            val g = parts[1].toFloatOrNull()
-                            val b = parts[2].toFloatOrNull()
-                            if (r != null && g != null && b != null) {
-                                dataLines.add(floatArrayOf(r, g, b))
-                            }
-                        }
-                    }
-                }
+    fun parse(reader: BufferedReader): Result<LutData> = runCatching {
+        var title = "Unknown LUT"
+        var size3d: Int? = null
+        var size1d: Int? = null
+        var min = floatArrayOf(0f, 0f, 0f)
+        var max = floatArrayOf(1f, 1f, 1f)
+        val values = mutableListOf<FloatArray>()
+        reader.useLines { lines -> lines.forEach { raw ->
+            val line = raw.substringBefore('#').trim()
+            if (line.isEmpty()) return@forEach
+            val p = line.split(Regex("\\s+"))
+            when (p[0]) {
+                "TITLE" -> title = line.substringAfter('"', "Unknown LUT").substringBeforeLast('"')
+                "LUT_3D_SIZE" -> size3d = p.getOrNull(1)?.toIntOrNull()
+                "LUT_1D_SIZE" -> size1d = p.getOrNull(1)?.toIntOrNull()
+                "DOMAIN_MIN" -> if (p.size >= 4) min = floatArrayOf(p[1].toFloat(), p[2].toFloat(), p[3].toFloat())
+                "DOMAIN_MAX" -> if (p.size >= 4) max = floatArrayOf(p[1].toFloat(), p[2].toFloat(), p[3].toFloat())
+                else -> if (p.size == 3) values += floatArrayOf(p[0].toFloat(), p[1].toFloat(), p[2].toFloat())
             }
-
-            if (size <= 0) {
-                return Result.failure(Exception("Invalid LUT size: $size"))
-            }
-
-            val expectedSize = size * size * size
-            if (dataLines.size != expectedSize) {
-                return Result.failure(Exception("LUT data size mismatch. Expected $expectedSize, got ${dataLines.size}"))
-            }
-
-            val cubeData = FloatArray(expectedSize * 3)
-            var index = 0
-            for (line in dataLines) {
-                cubeData[index++] = line[0]
-                cubeData[index++] = line[1]
-                cubeData[index++] = line[2]
-            }
-
-            return Result.success(LutData(title, size, domainMin, domainMax, cubeData))
-            
-        } catch (e: Exception) {
-            return Result.failure(e)
-        }
+        } }
+        require(min.size == 3 && max.size == 3 && min.indices.all { min[it].isFinite() && max[it].isFinite() && max[it] > min[it] }) { "Invalid LUT domain" }
+        val oneCount = size1d ?: 0
+        require(oneCount == 0 || oneCount >= 2) { "Invalid 1D LUT size" }
+        val threeCount = size3d ?: 0
+        require(threeCount == 0 || threeCount >= 2) { "Invalid 3D LUT size" }
+        require(oneCount > 0 || threeCount > 0) { "No LUT size specified" }
+        require(values.size == oneCount + threeCount * threeCount * threeCount) { "LUT data size mismatch" }
+        val flattened = values.flatMap { it.asIterable() }.toFloatArray()
+        val one = if (oneCount > 0) flattened.copyOfRange(0, oneCount * 3) else null
+        val cube = if (threeCount > 0) flattened.copyOfRange(oneCount * 3, flattened.size) else FloatArray(0)
+        LutData(title, if (threeCount > 0) threeCount else oneCount, min, max, cube, one)
     }
 }

@@ -227,6 +227,11 @@ if color_jni.exists():
             fail(f"JNI color method missing exported implementation: {name}")
     notes.append(f"Color JNI exported signature cross-check: {len(required_color_methods)} methods")
 
+active_shader = read(ROOT / "app/src/main/java/com/example/model/adjustments/engine/AdjustmentShaderSource.kt")
+for forbidden in ("#version 100", "texture2D(", "gl_FragColor"):
+    if forbidden in active_shader:
+        fail(f"active AdjustmentShaderSource.kt contains forbidden GLES2 token: {forbidden}")
+
 workflow = read(ROOT / ".github/workflows/android-test-apk.yml")
 if "run: bash tools/verify_color_engine.sh" not in workflow:
     fail("CI workflow is missing the color-engine host verifier")

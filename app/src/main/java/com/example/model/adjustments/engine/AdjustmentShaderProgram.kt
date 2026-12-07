@@ -2,6 +2,7 @@ package com.example.model.adjustments.engine
 
 import android.content.Context
 import android.opengl.GLES20
+import android.opengl.GLES30
 import androidx.media3.common.VideoFrameProcessingException
 import androidx.media3.common.util.GlProgram
 import androidx.media3.common.util.Size
@@ -41,6 +42,7 @@ class AdjustmentShaderProgram(
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         val glProgram = this.glProgram ?: throw VideoFrameProcessingException("Shader not initialized")
         
+        var lut3dTexture = 0
         try {
             glProgram.use()
             glProgram.setSamplerTexIdUniform("texSampler", inputTexId, 0)
@@ -64,7 +66,8 @@ class AdjustmentShaderProgram(
 
                 val lutData = params.lutId?.let { com.example.model.colorgrade.lut.LutRepository.getCachedData(it) }
                 val lutTexId = lutTextureManager.bindLutTexture(lutData)
-                if (lutTexId != -1 && lutData != null) {
+                if (lutTexId != -1 && lutData != null && !lutData.is1D) {
+                    lut3dTexture = lutTexId
                     glProgram.setIntUniform("uLutEnabled", 1)
                     glProgram.setFloatUniform("uLutIntensity", params.lutIntensity)
                     glProgram.setFloatUniform("uLutSize", lutData.size.toFloat())
@@ -86,6 +89,10 @@ class AdjustmentShaderProgram(
             glProgram.setBufferAttribute("aTexCoords", AdjustmentShaderGeometry.TEXTURE_COORDINATE_VERTICES, 4)
 
             glProgram.bindAttributesAndUniforms()
+            if (lut3dTexture != 0) {
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lut3dTexture)
+            }
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             checkGlError()

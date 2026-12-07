@@ -1,10 +1,20 @@
 package com.example.ui.colorgrade
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,13 +33,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -45,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -67,10 +76,8 @@ import com.example.ui.scopes.ScopeViewModel
 import java.util.Locale
 import kotlin.math.ln
 
-private val GradePanelBackground = Color(0xFF171B1C)
-private val GradeSectionHeader = Color(0xFF3D4546)
-private val GradeSectionBody = Color(0xFF242A2B)
-private val GradeAccent = Color(0xFF3198FF)
+private val GradePanelBackground = Color(0xFF08090B)
+private val GradeAccent = Color(0xFF0A84FF)
 
 /** A deliberately focused first grading workspace: Basic Adjustment only. */
 @Composable
@@ -257,77 +264,62 @@ fun ProfessionalColorGradingScreen(
     Column(
         modifier = Modifier.fillMaxSize().background(GradePanelBackground)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (selectedAdjustment != null) {
-                IconButton(onClick = { leaveGradeEditor() }, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to timeline", tint = Color.White)
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    when (selectedTab) { 0 -> "COLOR TRANSFORM"; 1 -> "BASIC ADJUSTMENT"; else -> listOf("TRANSFORM", "BASIC ADJUSTMENT", "CURVES", "WHEELS", "HSL", "LUT", "BALANCE", "EFFECTS", "SCOPES").getOrElse(selectedTab) { "BASIC ADJUSTMENT" } },
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    editingAdjustment?.name ?: resolvedVideoClip?.name ?: "Select a video layer",
-                    color = Color(0xFF9AA4A5),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Text(
-                if (editingAdjustment != null) "LAYER" else "AUTO-LAYER",
-                modifier = Modifier
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(Color(0xFF20364A))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                color = GradeAccent,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.5.sp
-            )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF2A3031))
-                    .pointerInput(Unit) {
-                        detectTapGestures(onPress = {
-                            showBefore = true
-                            tryAwaitRelease()
-                            showBefore = false
-                        })
-                    }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("HOLD · BEFORE", color = Color(0xFFE3E8E8), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-            }
+        val tabNames = listOf("Transform", "Basic", "Curves", "Wheels", "HSL", "LUT", "Balance", "Effects", "Scopes")
+        val shaderError by com.example.model.adjustments.engine.AdjustmentShaderProgram.lastShaderError.collectAsState()
+        val fallbackEngine = engineType == PreviewEngineType.VLC_NATIVE || engineType == PreviewEngineType.FFMPEG_NATIVE
+        val statusLabel = when {
+            fallbackEngine -> "CPU"
+            precisionTier == com.example.model.adjustments.engine.AdjustmentShaderProgram.PrecisionTier.FP32 -> "FP32"
+            precisionTier == com.example.model.adjustments.engine.AdjustmentShaderProgram.PrecisionTier.FP16 -> "FP16"
+            else -> "8B"
         }
-
-        androidx.compose.material3.HorizontalDivider(color = Color(0xFF394142), thickness = 1.dp)
-        val tabs = listOf("Transform", "Basic", "Curves", "Wheels", "HSL", "LUT", "Balance", "Effects", "Scopes")
-        androidx.compose.foundation.lazy.LazyRow(
-            state = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = 0),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        val statusColor = when (statusLabel) { "FP32" -> Color(0xFF30D158); "FP16" -> Color(0xFF0A84FF); else -> Color(0xFFFFD60A) }
+        val compareScale by animateFloatAsState(if (showBefore) 0.94f else 1f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow), label = "compare-press-scale")
+        Row(
+            Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            items(tabs.size) { index ->
-                Text(tabs[index], Modifier.padding(horizontal = 8.dp, vertical = 5.dp).clip(RoundedCornerShape(18.dp))
-                    .background(if (selectedTab == index) Color(0xFF20364A) else Color(0xFF242A2B))
-                    .clickable { selectedTab = index }.padding(horizontal = 13.dp, vertical = 8.dp),
-                    color = if (selectedTab == index) GradeAccent else Color(0xFFB9C2C3), fontSize = 12.sp,
-                    fontWeight = if (selectedTab == index) FontWeight.SemiBold else FontWeight.Normal)
+            if (selectedAdjustment != null) {
+                Box(Modifier.size(26.dp).clip(RoundedCornerShape(5.dp)).clickable { leaveGradeEditor() }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to timeline", tint = Color(0xFF949CAB), modifier = Modifier.size(16.dp))
+                }
+            }
+            Text(tabNames.getOrElse(selectedTab) { "Basic" }, color = Color(0xFFF2F4F8), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(
+                editingAdjustment?.name ?: resolvedVideoClip?.name ?: "No clip",
+                Modifier.weight(1f), color = Color(0xFF949CAB), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Row(Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF171A20)).padding(horizontal = 5.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.size(4.dp).clip(RoundedCornerShape(50)).background(statusColor))
+                Text(statusLabel, color = statusColor, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Box(
+                Modifier.graphicsLayer { scaleX = compareScale; scaleY = compareScale }
+                    .clip(RoundedCornerShape(5.dp)).background(if (showBefore) Color(0xFF253243) else Color(0xFF171A20))
+                    .pointerInput(Unit) { detectTapGestures(onPress = { showBefore = true; tryAwaitRelease(); showBefore = false }) }
+                    .padding(horizontal = 7.dp, vertical = 4.dp), contentAlignment = Alignment.Center
+            ) { Text("B/A", color = Color(0xFFDCEBFF), fontSize = 9.sp, fontWeight = FontWeight.SemiBold) }
+            Box(Modifier.size(26.dp).clip(RoundedCornerShape(5.dp)).clickable { colorViewModel.resetAllAdjustments() }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Refresh, contentDescription = "Reset adjustments", tint = Color(0xFF949CAB), modifier = Modifier.size(15.dp))
             }
         }
+        if (fallbackEngine) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 24.dp).background(Color(0xFF211B0D)).padding(horizontal = 9.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("Live GPU off (${engineType.name})", color = Color(0xFFFFD60A), fontSize = 9.sp, maxLines = 1)
+                if (!shaderError.isNullOrBlank()) Text(shaderError.orEmpty(), Modifier.weight(1f), color = Color(0xFFB7A66D), fontSize = 8.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                else Spacer(Modifier.weight(1f))
+                Text("Retry GPU", Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFF352A13)).clickable {
+                    previewController.setEngineType(PreviewEngineType.MEDIA3_FALLBACK)
+                    if (isPlaying) previewController.play()
+                }.padding(horizontal = 6.dp, vertical = 3.dp), color = Color(0xFFFFD60A), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        ColorPageTabs(selectedTab, { selectedTab = it }, tabNames, modifier = Modifier.fillMaxWidth())
+
 
         if (isMotionCamRaw) {
             Text(
@@ -355,7 +347,17 @@ fun ProfessionalColorGradingScreen(
             }
         }
 
-        if (selectedTab == 1) Column(
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                val direction = if (targetState > initialState) 1 else -1
+                (slideInHorizontally(initialOffsetX = { it * direction / 12 }, animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) + fadeIn(tween(140))) togetherWith
+                    (slideOutHorizontally(targetOffsetX = { -it * direction / 12 }, animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) + fadeOut(tween(110)))
+            },
+            label = "color-tab-content",
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) { tab ->
+        if (tab == 1) Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -422,13 +424,14 @@ fun ProfessionalColorGradingScreen(
                 }
             }
         } else {
-            androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (selectedTab) {
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+                when (tab) {
                     0 -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
                         ColorTransformPanel(currentParams, activeAsset?.metadata?.videoStreams?.firstOrNull(), precisionTier,
                             onUpdateParams = { label, updater -> applyParamsChange(label, updater = updater) },
                             onStartGesture = ::beginSliderGesture, onEndGesture = ::finishSliderGesture,
-                            onOpenLutTab = { selectedTab = 5 })
+                            onOpenLutTab = { selectedTab = 5 }, engineType = engineType,
+                            onRetryGpuPreview = { previewController.setEngineType(PreviewEngineType.MEDIA3_FALLBACK) })
                     }
                     2 -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
                         CurvesPanel(currentParams.curves, { curves -> applyParamsChange("Curves") { it.copy(curves = curves) } }, ::beginSliderGesture, { finishSliderGesture("Curves") })
@@ -446,7 +449,7 @@ fun ProfessionalColorGradingScreen(
                             offsetWheel=com.example.model.adjustments.Vector3(updated.offset.r,updated.offset.g,updated.offset.b)) } }, ::beginSliderGesture, { finishSliderGesture("Color Wheels") })
                     }
                     4 -> HslGradeTab(currentParams, { label, updater -> applyParamsChange(label, updater = updater) }, ::beginSliderGesture, ::finishSliderGesture)
-                    5 -> LutGradeTab(currentParams, { label, updater -> applyParamsChange(label, updater = updater) }, ::beginSliderGesture, ::finishSliderGesture)
+                    5 -> LutGradeTab(currentParams, { label, updater -> applyParamsChange(label, updater = updater) }, ::beginSliderGesture, ::finishSliderGesture, engineType, { previewController.setEngineType(PreviewEngineType.MEDIA3_FALLBACK) })
                     6 -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
                         val sliders = listOf(
                             Triple("Shadows R",currentParams.shadowColorBalance.x to (-1f..1f),0), Triple("Shadows G",currentParams.shadowColorBalance.y to (-1f..1f),1), Triple("Shadows B",currentParams.shadowColorBalance.z to (-1f..1f),2),
@@ -476,6 +479,7 @@ fun ProfessionalColorGradingScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -496,9 +500,26 @@ private fun HslGradeTab(params: VideoAdjustmentParams, update: (String, (VideoAd
 }
 
 @Composable
-private fun LutGradeTab(params: VideoAdjustmentParams, update: (String,(VideoAdjustmentParams)->VideoAdjustmentParams)->Unit,start:()->Unit,end:(String)->Unit) {
+private fun LutGradeTab(
+    params: VideoAdjustmentParams,
+    update: (String, (VideoAdjustmentParams) -> VideoAdjustmentParams) -> Unit,
+    start: () -> Unit,
+    end: (String) -> Unit,
+    engineType: PreviewEngineType = PreviewEngineType.MEDIA3_FALLBACK,
+    onRetryGpuPreview: () -> Unit = {}
+) {
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
-        LutPanel(params.lutId,params.lutIntensity,{id->update("LUT Selection"){it.copy(lutId=id)}},{v->start();update("LUT Intensity"){it.copy(lutIntensity=v)}},{end("LUT Intensity")},Modifier.fillMaxSize())
+        LutPanel(
+            selectedLutId = params.lutId,
+            intensity = params.lutIntensity,
+            onLutSelected = { id -> update("LUT Selection") { it.copy(lutId = id) } },
+            onIntensityChanged = { value -> start(); update("LUT Intensity") { it.copy(lutIntensity = value) } },
+            onIntensityChangeFinished = { end("LUT Intensity") },
+            modifier = Modifier.fillMaxSize(),
+            engineType = engineType,
+            inputLogProfile = params.inputLogProfile,
+            onRetryGpuPreview = onRetryGpuPreview
+        )
     }
 }
 
@@ -515,37 +536,25 @@ private fun AdjustmentSection(
     onToggle: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val rotation by animateFloatAsState(if (expanded) 180f else 0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow), label = "inspector-chevron")
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(GradeSectionBody)
-            .animateContentSize(tween(220))
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(7.dp)).background(Color(0xFF101216))
+            .border(0.5.dp, Color(0xFF232832), RoundedCornerShape(7.dp))
+            .animateContentSize(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(GradeSectionHeader)
-                .clickable(onClick = onToggle)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().height(34.dp).clickable(onClick = onToggle).padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, color = Color(0xFFC0C9CA), fontSize = 10.sp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(title.uppercase(Locale.US), color = Color(0xFF8B94A3), fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, maxLines = 1)
+                Text(subtitle, color = Color(0xFF606876), fontSize = 8.sp, maxLines = 1)
             }
-            Icon(
-                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                tint = Color.White
-            )
+            Icon(Icons.Default.ExpandMore, contentDescription = if (expanded) "Collapse $title" else "Expand $title", tint = Color(0xFF7E8796), modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = rotation })
         }
         AnimatedVisibility(visible = expanded) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) { content() }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) { content() }
         }
     }
 }
@@ -570,10 +579,6 @@ private fun GradeSlider(
         onDragStart = onStart,
         onDragEnd = onEnd,
         valueFormatter = valueText,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF282F30))
-            .padding(horizontal = 11.dp, vertical = 7.dp)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 2.dp)
     )
 }

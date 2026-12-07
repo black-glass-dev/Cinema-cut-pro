@@ -5,6 +5,18 @@ import com.example.model.colorgrade.lut.LutData
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/** Drain stale GLES errors without allowing a broken driver/context to hang the render thread. */
+internal fun drainGlErrors(getError: () -> Int, maxReads: Int = 32): Int {
+    var reads = 0
+    var lastError = GLES30.GL_NO_ERROR
+    while (reads < maxReads) {
+        lastError = getError()
+        reads++
+        if (lastError == GLES30.GL_NO_ERROR) return lastError
+    }
+    return lastError
+}
+
 /** Per-program float 3D LUT texture cache. Nearest filtering is intentional: shader tetrahedra fetch texels. */
 class LutTextureManager {
     private var cacheKey: String? = null
@@ -34,7 +46,7 @@ class LutTextureManager {
         val buffer = ByteBuffer.allocateDirect(rgba.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(rgba); position(0) }
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
         GLES30.glBindTexture(textureTarget, texture)
-        while (GLES30.glGetError() != GLES30.GL_NO_ERROR) { }
+        drainGlErrors { GLES30.glGetError() }
         fun upload(format: Int) {
             buffer.position(0)
             if (data.is1D) GLES30.glTexImage2D(textureTarget, 0, format, size, 1, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, buffer)
@@ -44,7 +56,7 @@ class LutTextureManager {
         upload(internalFormat)
         var uploadError = GLES30.glGetError()
         if (uploadError != GLES30.GL_NO_ERROR) {
-            while (GLES30.glGetError() != GLES30.GL_NO_ERROR) { }
+            drainGlErrors { GLES30.glGetError() }
             internalFormat = GLES30.GL_RGBA16F
             upload(internalFormat)
             uploadError = GLES30.glGetError()
@@ -56,7 +68,7 @@ class LutTextureManager {
         if (!data.is1D) GLES30.glTexParameteri(textureTarget, GLES30.GL_TEXTURE_WRAP_R, GLES30.GL_CLAMP_TO_EDGE)
         var parameterError = GLES30.glGetError()
         if (parameterError != GLES30.GL_NO_ERROR) {
-            while (GLES30.glGetError() != GLES30.GL_NO_ERROR) { }
+            drainGlErrors { GLES30.glGetError() }
         }
         check(uploadError == GLES30.GL_NO_ERROR && parameterError == GLES30.GL_NO_ERROR) { "Float LUT texture upload failed (0x${uploadError.toString(16)}, params 0x${parameterError.toString(16)})" }
         return texture

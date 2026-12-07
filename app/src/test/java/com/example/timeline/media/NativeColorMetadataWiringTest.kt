@@ -8,8 +8,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
 class NativeColorMetadataWiringTest {
     @Test fun detectedProfileDoesNotReplaceUserOverride() {
         val stream = VideoStreamInfo("hevc", "video/hevc", null, null, 1920, 1080, null,

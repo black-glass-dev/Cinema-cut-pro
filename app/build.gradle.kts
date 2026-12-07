@@ -181,7 +181,7 @@ dependencies {
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)
-  implementation("org.videolan.android:libvlc-all:3.5.1")
+  implementation("org.videolan.android:libvlc-all:3.7.8")
   implementation(libs.media3.exoplayer)
   implementation(libs.media3.ui)
   implementation(libs.media3.effect)

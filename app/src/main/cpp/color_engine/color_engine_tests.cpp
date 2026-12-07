@@ -29,10 +29,38 @@ void transfer_tests() {
     for(float x:{0.0F,0.001F,0.01F,0.18F,0.5F,1.0F,2.0F}) {
       float source=x; if(t==TransferFunction::pq_st2084) source=x*10000.0F;
       const auto e=encode(t,source); const auto d=decode(t,e.value);
+      if (!(static_cast<bool>(e)&&static_cast<bool>(d)&&near(source,d.value,std::max(1e-3F,std::fabs(source)*0.002F)))) std::cerr<<"transfer id="<<static_cast<unsigned>(t)<<" x="<<source<<" code="<<e.value<<" back="<<d.value<<"\n";
       check(static_cast<bool>(e)&&static_cast<bool>(d)&&near(source,d.value,std::max(1e-3F,std::fabs(source)*0.002F)),"transfer round trip");
     }
   }
-  check(!encode(TransferFunction::lut_required,0.5F),"unknown log explicit LUT_REQUIRED");
+  const TransferFunction new_curves[]={TransferFunction::apple_log,TransferFunction::apple_log2,TransferFunction::canon_log,TransferFunction::canon_log2,TransferFunction::canon_log3,TransferFunction::arri_logc3_ei800,TransferFunction::arri_logc4,TransferFunction::sony_slog2,TransferFunction::fuji_flog,TransferFunction::fuji_flog2,TransferFunction::nikon_nlog,TransferFunction::dji_dlog,TransferFunction::red_log3g10,TransferFunction::blackmagic_film_gen5,TransferFunction::acescct};
+  for(auto t:new_curves) for(float x:{-0.02F,0.0F,0.005F,0.05F,0.18F,0.90F,1.0F,4.0F,16.0F}) {
+    const auto e=encode(t,x); const auto d=decode(t,e.value);
+    const float tolerance=1.0e-5F*std::max(1.0F,std::fabs(x));
+    check(e&&d&&std::fabs(d.value-x)<std::max(2.0e-5F,tolerance),"official log transfer round trip");
+  }
+  for(float x:{0.0F,0.18F,0.90F}) {
+    const float cv=encode_sony_slog3(x)*1023.0F;
+    const float expected=x==0.0F?95.0F:(x==0.18F?420.0F:597.9F);
+    check(near(cv,expected,0.25F),"S-Log3 CV anchor");
+  }
+  const float toe=0.01125F;
+  check(std::fabs(encode_sony_slog3(toe-1e-6F)-encode_sony_slog3(toe+1e-6F))<2e-5F,"S-Log3 toe continuity");
+  check(near(encode_apple_log(0.18F),0.48827F,1e-4F),"Apple Log middle-gray anchor");
+  const struct { float (*encode)(float); float black, middle, white; const char* name; } anchors[]={
+    {encode_canon_log3,128.0F,351.3F,577.5F,"C-Log3"},
+    {encode_arri_logc3_ei800,94.9F,400.0F,572.3F,"LogC3"},
+    {encode_arri_logc4,95.0F,284.8F,427.6F,"LogC4"},
+    {encode_fuji_flog,95.0F,469.9F,705.4F,"F-Log"},
+    {encode_fuji_flog2,95.0F,400.0F,570.0F,"F-Log2"},
+    {encode_nikon_nlog,127.2F,372.0F,603.2F,"N-Log"},
+    {encode_dji_dlog,95.0F,407.9F,586.1F,"D-Log"},
+    {encode_red_log3g10,93.7F,341.0F,494.5F,"Log3G10"},
+    {encode_blackmagic_film_gen5,94.6F,392.4F,533.4F,"BMDGen5"},
+    {encode_acescct,74.6F,423.1F,558.7F,"ACEScct"}
+  };
+  for(const auto& a:anchors) { check(near(a.encode(0.0F)*1023.0F,a.black,0.25F),a.name); check(near(a.encode(0.18F)*1023.0F,a.middle,0.25F),a.name); check(near(a.encode(0.90F)*1023.0F,a.white,0.25F),a.name); }
+  check(!encode(TransferFunction::lut_required,0.5F)&&encode(TransferFunction::lut_required,0.5F).error==ColorError::unsupported_profile,"unknown log explicit LUT_REQUIRED");
   check(!decode(TransferFunction::srgb,std::numeric_limits<float>::infinity()),"non-finite rejected");
   check(decode_srgb(-0.25F)<0.0F,"open-domain negative sRGB");
   check(encode_srgb(1.25F)>1.0F,"open-domain superwhite sRGB");

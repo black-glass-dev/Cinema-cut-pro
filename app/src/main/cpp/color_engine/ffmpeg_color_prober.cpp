@@ -1,7 +1,9 @@
 #include "ffmpeg_color_prober.hpp"
+extern "C" {
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/pixdesc.h>
+}
 #include <vector>
 #include <unistd.h>
 #include <cstdio>

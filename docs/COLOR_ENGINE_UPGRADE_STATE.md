@@ -1,6 +1,6 @@
 # Color Engine Upgrade State
 
-**Overall: IMPLEMENTATION COMPLETE — `HOST_VERIFIED_OFFLINE_MODE`; Android CI run pending for this commit.** Phases 0–5 have implementation coverage in the tracked source and host/static checks pass. Do not infer device codec/GPU behavior or universal 10-bit output from source tests: physical-device validation remains `PENDING_DEVICE_QA`.
+**Overall: Phases 0–5 implementation complete; host verification and Android CI are green.** Remaining validation is manual `PENDING_DEVICE_QA` only. Do not infer universal 10-bit output from the test APK: validate hardware codec/GPU behavior per device.
 
 ## Checkpoint
 
@@ -39,9 +39,12 @@
 
 - Host verifier and native export tests last passed locally before the dependency bump; they are rerun for the release-trigger commit. The host verifier includes C++23, numerical/fixture tests and ASan/UBSan.
 - Static validation checks merge coverage, JNI signatures, std140 layout and workflow guardrails. It is not a substitute for Kotlin compilation, Android lint, GLES shader compilation or device evidence.
-- The `libvlc-all:3.7.8` dependency and Android Gradle/JUnit/lint/ELF checks are being validated by the CI run triggered from this checkpoint's commit; document the resulting run outcome here after it completes.
-- APK package identity, SDK levels, ABI and license assets remain guarded by CI. Source materialization is not part of the workflow.
-- Remaining manual work after green CI: `PENDING_DEVICE_QA` only; see the exact phone checks below.
+- `bash tools/verify_color_engine.sh` → PASS on 2026-12-07 (C++23 host suite, ASan/UBSan, static contracts).
+- `python3 tools/run_native_export_tests.py` → PASS on 2026-12-07; `git diff --check` → PASS.
+- GitHub Actions run [47804675280](https://github.com/black-glass-dev/Cinema-cut-pro/actions/runs/47804675280) for commit `107784a677c28cc29b78a9392b7bef3bb602f9c5` → PASS, including Kotlin compile, NDK C++23, JVM tests, lint, APK integrity, ELF 16 KiB alignment and bundled license checks. `libvlc-all:3.7.8` resolved successfully.
+- Test APK release: tag `android-test-215-1`; [download APK](https://github.com/black-glass-dev/Cinema-cut-pro/releases/download/android-test-215-1/Cinema-Cut-Pro-debug-215-1.apk). This is a debug-signed test pre-release, not a Play Store build.
+- APK package identity, SDK levels, ABI and license assets are guarded by CI. Source materialization is not part of the workflow.
+- Remaining manual work: `PENDING_DEVICE_QA` only; see the exact phone checks below.
 
 ## Status labels
 

@@ -30,6 +30,7 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.example.model.adjustments.VideoAdjustmentParams
+import com.example.diagnostics.CrashDiagnostics
 import com.example.model.colorgrade.ColorMatchParams
 import com.example.timeline.core.ClipType
 import com.example.timeline.core.ProjectColorSpace
@@ -312,6 +313,7 @@ class Media3TransformerBackend internal constructor(
         var mcrawTempDirectory: File? = null
         var gapTempDirectory: File? = null
         var totalFrames = 0L
+        var failureStage = "export setup"
 
         try {
             val project = projectRef ?: error("The project must be validated before export.")
@@ -320,6 +322,7 @@ class Media3TransformerBackend internal constructor(
             activeMcrawCancellation[job.jobId] = cancellationFlag
             val renderJob = currentCoroutineContext()[Job]
             val isCancelled = { cancellationFlag.get() || renderJob?.isActive == false }
+            failureStage = "export plan validation"
             val plan = createPlanOrThrow(job.settings, project)
             totalFrames = plan.outputFrameCount
             val targetOutputFile = File(job.outputUri ?: error("No output file was provided."))
@@ -352,6 +355,7 @@ class Media3TransformerBackend internal constructor(
                             stage = "Developing MotionCam RAW"
                         )
                     )
+                    failureStage = "MotionCam RAW intermediate encode"
                     val conversionResult = withContext(Dispatchers.IO) {
                         McrawVideoTranscoder(appContext).transcode(
                             sourceUri = sourcePlan.sourceUri,
@@ -681,6 +685,7 @@ class Media3TransformerBackend internal constructor(
                 )
             )
 
+            failureStage = "Media3 Transformer startup"
             val transformer = withContext(Dispatchers.Main.immediate) {
                 val builtTransformer = Transformer.Builder(appContext)
                     .setVideoMimeType(if (outputProfile == ExportVideoProfile.AVC_8_SDR_709) MimeTypes.VIDEO_H264 else MimeTypes.VIDEO_H265)
@@ -697,6 +702,7 @@ class Media3TransformerBackend internal constructor(
                 builtTransformer
             }
 
+            failureStage = "Media3 decode, effects, encode, or mux"
             val progressHolder = ProgressHolder()
             var lastReportedPercent = -1
             while (!completion.isCompleted) {
@@ -731,6 +737,7 @@ class Media3TransformerBackend internal constructor(
             if (!outputFile.isFile || outputFile.length() <= 0L) {
                 error("Media3 completed without producing a non-empty MP4 file.")
             }
+            failureStage = "MP4 output verification"
             verifyPlayableMp4(outputFile, plan.includeAudio, job.settings, outputProfile)
 
             succeeded = true
@@ -749,6 +756,14 @@ class Media3TransformerBackend internal constructor(
             throw cancelled
         } catch (failure: Exception) {
             outputFile?.delete()
+            runCatching {
+                CrashDiagnostics.recordFailure(
+                    appContext,
+                    title = "Video export failed",
+                    stage = failureStage,
+                    error = failure
+                )
+            }
             onProgress(
                 ExportProgress(
                     jobId = job.jobId,
@@ -759,9 +774,13 @@ class Media3TransformerBackend internal constructor(
                     elapsedMs = System.currentTimeMillis() - startedAtMs,
                     estimatedRemainingMs = 0L,
                     currentStage = "Export failed",
-                    errorMessage = if (job.settings.bitDepth == 10) {
-                        "Requested HEVC Main10 encode failed; no 10-to-8-bit fallback was attempted. ${describeTransformerFailure(failure)}"
-                    } else describeTransformerFailure(failure)
+                    errorMessage = buildString {
+                        append("Export failed during $failureStage. ")
+                        if (job.settings.bitDepth == 10) {
+                            append("Requested HEVC Main10 encode failed; no 10-to-8-bit fallback was attempted. ")
+                        }
+                        append(describeTransformerFailure(failure))
+                    }
                 )
             )
         } finally {

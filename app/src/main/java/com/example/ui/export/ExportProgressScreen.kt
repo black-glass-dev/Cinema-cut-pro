@@ -47,17 +47,26 @@ fun ExportProgressScreen(
             when (val state = exportState) {
                 is ExportState.Exporting -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(
-                            progress = { state.percent },
-                            modifier = Modifier.size(80.dp),
-                            strokeWidth = 6.dp
-                        )
+                        if (state.totalFrames <= 1L || state.percent <= 0f) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(80.dp),
+                                strokeWidth = 6.dp
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                progress = { state.percent },
+                                modifier = Modifier.size(80.dp),
+                                strokeWidth = 6.dp
+                            )
+                        }
                         Spacer(modifier = Modifier.height(24.dp))
                         Text(state.stage, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(8.dp))
                         Text("${(state.percent * 100).toInt()}%", style = MaterialTheme.typography.headlineMedium)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("${state.renderedFrames} / ${state.totalFrames} frames", style = MaterialTheme.typography.bodyMedium)
+                        if (state.totalFrames > 1L) {
+                            Text("${state.renderedFrames} / ${state.totalFrames} frames", style = MaterialTheme.typography.bodyMedium)
+                        }
                         if (state.estimatedRemainingMs > 0) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text("Est. Remaining: ${state.estimatedRemainingMs / 1000}s", style = MaterialTheme.typography.bodyMedium)

@@ -22,7 +22,7 @@ class DeviceColorCapabilities : DeviceColorCapabilityProbe {
             val manager = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
             manager?.getDisplay(Display.DEFAULT_DISPLAY)
         } else null
-        val hdr = if (Build.VERSION.SDK_INT >= 24) display?.isHdr == true else false
+        val hdr = if (Build.VERSION.SDK_INT >= 26) display?.isHdr == true else false
         val codecs = if (Build.VERSION.SDK_INT >= 21) android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos else emptyArray()
         val capabilities = codecs.flatMap { info ->
             runCatching { info.getCapabilitiesForType("video/hevc").let { listOf(info.name to it) } }.getOrDefault(emptyList())

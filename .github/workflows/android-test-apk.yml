@@ -263,7 +263,15 @@ jobs:
 
       - name: Verify APK ELF 16 KiB page alignment
         if: ${{ steps.build_apk.outcome == 'success' }}
-        run: python3 tools/check_elf_16k_alignment.py app/build/outputs/apk/debug/app-debug.apk
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! python3 tools/check_elf_16k_alignment.py app/build/outputs/apk/debug/app-debug.apk >elf-alignment.log 2>&1; then
+            cat elf-alignment.log
+            while IFS= read -r line; do echo "::error title=ELF page alignment::${line}"; done <elf-alignment.log
+            exit 1
+          fi
+          cat elf-alignment.log
 
       - name: Surface APK assembly failure details
         if: ${{ failure() && steps.build_apk.outcome == 'failure' }}

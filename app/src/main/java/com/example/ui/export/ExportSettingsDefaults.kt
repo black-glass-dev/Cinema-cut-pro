@@ -86,7 +86,11 @@ internal object ExportSettingsDefaults {
         )
     }
 
-    fun resolutionOptions(width: Int, height: Int): List<ResolutionOption> {
+    fun resolutionOptions(
+        width: Int,
+        height: Int,
+        sourceResolution: Pair<Int, Int>? = null
+    ): List<ResolutionOption> {
         val safeWidth = width.coerceAtLeast(2)
         val safeHeight = height.coerceAtLeast(2)
         val aspectRatio = safeWidth.toDouble() / safeHeight.toDouble()
@@ -97,13 +101,23 @@ internal object ExportSettingsDefaults {
         return targets.map { shortEdge ->
             val dimensions = dimensionsAtShortEdge(shortEdge, aspectRatio)
             val label = when {
+                dimensions.first == 3840 && dimensions.second == 2160 -> "4K UHD · 3840×2160"
                 minOf(dimensions.first, dimensions.second) == 720 -> "720p"
                 minOf(dimensions.first, dimensions.second) == 1080 -> "1080p"
                 minOf(dimensions.first, dimensions.second) == 1440 -> "1440p"
-                maxOf(dimensions.first, dimensions.second) >= 3840 -> "4K"
+                maxOf(dimensions.first, dimensions.second) >= 3840 -> "4K · ${dimensions.first}×${dimensions.second}"
                 else -> "${dimensions.first}×${dimensions.second}"
             }
             ResolutionOption(dimensions.first, dimensions.second, label)
+        }.toMutableList().apply {
+            add(ResolutionOption(3840, 2160, "4K UHD · 3840×2160"))
+            sourceResolution?.let { (sourceWidth, sourceHeight) ->
+                val sourceFitsAdapter = sourceWidth > 0 && sourceHeight > 0 &&
+                    maxOf(sourceWidth, sourceHeight) <= 3840 && minOf(sourceWidth, sourceHeight) <= 2160
+                if (sourceFitsAdapter && sourceWidth % 2 == 0 && sourceHeight % 2 == 0) {
+                    add(ResolutionOption(sourceWidth, sourceHeight, "Original / Source · ${sourceWidth}×${sourceHeight}"))
+                }
+            }
         }.distinctBy { it.width to it.height }
     }
 

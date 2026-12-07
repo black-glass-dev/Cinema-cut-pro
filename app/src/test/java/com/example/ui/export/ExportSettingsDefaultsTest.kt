@@ -238,8 +238,24 @@ class ExportSettingsDefaultsTest {
         assertEquals("720p", landscape.first().label)
         assertEquals(3840, landscape.last().width)
         assertEquals(2160, landscape.last().height)
-        assertEquals(2160, portrait.last().width)
-        assertEquals(3840, portrait.last().height)
+        assertTrue(portrait.any { it.width == 2160 && it.height == 3840 })
+        assertTrue(portrait.any { it.width == 3840 && it.height == 2160 })
+    }
+
+    @Test
+    fun originalResolutionOptionKeepsExactUltrawideDimensionsAndOffersUhd() {
+        val options = ExportSettingsDefaults.resolutionOptions(2560, 1080, 3840 to 1632)
+
+        assertTrue(options.any { it.label == "4K UHD · 3840×2160" && it.width == 3840 && it.height == 2160 })
+        assertTrue(options.any { it.label == "Original / Source · 3840×1632" && it.width == 3840 && it.height == 1632 })
+    }
+
+    @Test
+    fun oddOrOutOfAdapterSourceDimensionsAreNotPresentedAsExactOriginalModes() {
+        val odd = ExportSettingsDefaults.resolutionOptions(1920, 1080, 3841 to 1632)
+        val oddShort = ExportSettingsDefaults.resolutionOptions(1920, 1080, 3840 to 1631)
+        assertFalse(odd.any { it.label.startsWith("Original / Source") })
+        assertFalse(oddShort.any { it.label.startsWith("Original / Source") })
     }
 
     @Test

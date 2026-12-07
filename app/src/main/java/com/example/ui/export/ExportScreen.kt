@@ -84,6 +84,17 @@ fun ExportScreen(
     val uiState by viewModel.uiState.collectAsState()
     val exportState by BatchExportManager.exportState.collectAsState()
     var showValidationDetails by remember { mutableStateOf(false) }
+    val commonSourceResolution = remember(project) {
+        val sourceDimensions = project.tracks
+            .filter { it.type == com.example.timeline.core.TrackType.VIDEO && it.isVisible }
+            .flatMap { track -> track.clips.filter { it.isEnabled }.mapNotNull { clip ->
+                project.mediaAssets.firstOrNull { it.assetId == clip.mediaId }?.metadata?.let { metadata ->
+                    metadata.width to metadata.height
+                }?.takeIf { (width, height) -> width > 0 && height > 0 }
+            } }
+            .distinct()
+        sourceDimensions.singleOrNull()
+    }
 
     val outputFolderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -259,7 +270,8 @@ fun ExportScreen(
                             androidx.compose.material3.HorizontalDivider()
                             ExportQualityPanel(
                                 settings = settings,
-                                onSettingsChanged = { updated -> viewModel.updateSettings { updated } }
+                                onSettingsChanged = { updated -> viewModel.updateSettings { updated } },
+                                sourceResolution = commonSourceResolution
                             )
                         }
                     }

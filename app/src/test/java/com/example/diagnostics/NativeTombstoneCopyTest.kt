@@ -24,6 +24,6 @@ class NativeTombstoneCopyTest {
         assertThrows(RawTraceLimitExceeded::class.java) {
             copyRawTraceBounded(ByteArrayInputStream(byteArrayOf(1, 2, 3)), output, maxBytes = 2)
         }
-        assertEquals(2, output.size())
+        assertEquals(0, output.size())
     }
 }

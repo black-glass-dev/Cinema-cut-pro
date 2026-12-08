@@ -649,10 +649,16 @@ class Media3TransformerBackend internal constructor(
             }
             val outputProfile = resolveExportVideoProfile(job.settings)
                 ?: error("Unsupported codec / bit-depth / color profile combination.")
-            val composition = Composition.Builder(sequences.asReversed())
-                .setHdrMode(if (outputProfile == ExportVideoProfile.HEVC_10_HLG_2020 || outputProfile == ExportVideoProfile.HEVC_10_HDR10_PQ_2020) Composition.HDR_MODE_KEEP_HDR else hdrModeForExport(plan.hasHdrInput))
-                .setVideoCompositorSettings(compositorSettings)
-                .build()
+            val media3SequenceOrder = sequences.asReversed()
+            val clipTransforms = compositionTracks.flatMap { it.clips }.map { it.transform }
+            if (!Media3CompositionGraphPolicy.canRepresentSingleInputTransforms(media3SequenceOrder, clipTransforms)) {
+                error("This edit uses per-clip transform, position, opacity, or keyframe settings that Media3 1.11.1 cannot represent faithfully in its single-input video graph. Add a second overlapping video layer or reset the unsupported transform before exporting.")
+            }
+            val composition = Media3CompositionGraphPolicy.buildComposition(
+                sequences = media3SequenceOrder,
+                hdrMode = if (outputProfile == ExportVideoProfile.HEVC_10_HLG_2020 || outputProfile == ExportVideoProfile.HEVC_10_HDR10_PQ_2020) Composition.HDR_MODE_KEEP_HDR else hdrModeForExport(plan.hasHdrInput),
+                compositorSettings = compositorSettings
+            )
 
             val videoBitrateMode = when (job.settings.bitrateMode) {
                 ExportSettings.BitrateMode.CBR -> android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
@@ -787,7 +793,7 @@ class Media3TransformerBackend internal constructor(
                     errorMessage = buildString {
                         append("Export failed during $failureStage. ")
                         if (job.settings.bitDepth == 10) {
-                            append("Requested HEVC Main10 encode failed; no 10-to-8-bit fallback was attempted. ")
+                            append("Requested HEVC Main10 profile; no 10-to-8-bit fallback was attempted. ")
                         }
                         append(describeTransformerFailure(failure))
                         append("\n\nBuild commit: ${com.example.BuildConfig.GIT_COMMIT}")

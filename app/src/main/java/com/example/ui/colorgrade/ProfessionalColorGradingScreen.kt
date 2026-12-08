@@ -275,7 +275,7 @@ fun ProfessionalColorGradingScreen(
             precisionTier == com.example.model.adjustments.engine.AdjustmentShaderProgram.PrecisionTier.UNKNOWN -> "RT ?"
             else -> "RT 8-bit"
         }
-        val statusColor = when (statusLabel) { "FP32" -> Color(0xFF30D158); "FP16" -> Color(0xFF0A84FF); else -> Color(0xFFFFD60A) }
+        val statusColor = when (statusLabel) { "RT FP32" -> Color(0xFF30D158); "RT FP16" -> Color(0xFF0A84FF); else -> Color(0xFFFFD60A) }
         val compareScale by animateFloatAsState(if (showBefore) 0.94f else 1f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow), label = "compare-press-scale")
         Row(
             Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 8.dp),

@@ -146,11 +146,16 @@ object BatchExportManager {
         CrashDiagnostics.beginExport(serviceContext, outputFile, "backend selection")
 
         try {
+            CrashDiagnostics.updateExportStage(serviceContext, "backend selection: construct factory and selector")
             val factory = ExportBackendFactory(serviceContext)
             val selector = ExportBackendSelector(factory)
-            val backend = selector.selectOptimalBackend(settings, project)
+            val backend = selector.selectOptimalBackend(settings, project) { stage ->
+                CrashDiagnostics.updateExportStage(serviceContext, stage)
+            }
             if (backend == null) {
-                val validation = factory.validateWithAvailableBackend(settings, project)
+                val validation = factory.validateWithAvailableBackend(settings, project) { stage ->
+                    CrashDiagnostics.updateExportStage(serviceContext, stage)
+                }
                 val details = validation.unsupportedFeatures.joinToString("\n")
                     .ifBlank { validation.errorMessage ?: "No compatible real export backend is available for this edit." }
                 val errorMsg = "Export validation failed:\n$details"

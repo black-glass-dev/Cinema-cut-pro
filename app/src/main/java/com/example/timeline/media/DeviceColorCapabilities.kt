@@ -17,20 +17,37 @@ import com.example.model.adjustments.engine.AdjustmentShaderProgram
 
 fun interface DeviceColorCapabilityProbe { fun probe(context: Context): DeviceColorCapabilitySnapshot }
 
-class DeviceColorCapabilities : DeviceColorCapabilityProbe {
+internal fun readGlesExtensionsIfCurrentContext(
+    contextCurrent: Boolean,
+    readExtensions: () -> String?
+): String? = if (contextCurrent) runCatching(readExtensions).getOrNull() else null
+
+class DeviceColorCapabilities(
+    private val diagnosticsStage: (String) -> Unit = {}
+) : DeviceColorCapabilityProbe {
     override fun probe(context: Context): DeviceColorCapabilitySnapshot {
+        diagnosticsStage("capabilities: read Android GL version metadata")
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val gl = activityManager?.deviceConfigurationInfo?.glEsVersion
-        val extensions = runCatching { GLES20.glGetString(GLES20.GL_EXTENSIONS) }.getOrNull()
+        diagnosticsStage("capabilities: check current EGL context before GLES query")
+        val hasCurrentGlContext = android.opengl.EGL14.eglGetCurrentContext() != android.opengl.EGL14.EGL_NO_CONTEXT
+        val extensions = readGlesExtensionsIfCurrentContext(hasCurrentGlContext) {
+            GLES20.glGetString(GLES20.GL_EXTENSIONS)
+        }
         val colorBufferFloat = extensions?.contains("GL_EXT_color_buffer_float")
             ?: (AdjustmentShaderProgram.latestPrecisionTier.value == AdjustmentShaderProgram.PrecisionTier.FP32)
         val textureFloatLinear = extensions?.contains("GL_OES_texture_float_linear") ?: false
+        diagnosticsStage("capabilities: query display HDR metadata")
         val display = if (Build.VERSION.SDK_INT >= 23) {
             val manager = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
             manager?.getDisplay(Display.DEFAULT_DISPLAY)
         } else null
         val hdr = if (Build.VERSION.SDK_INT >= 26) display?.isHdr == true else false
-        val codecs = if (Build.VERSION.SDK_INT >= 21) android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos else emptyArray()
+        diagnosticsStage("capabilities: construct MediaCodecList")
+        val codecList = if (Build.VERSION.SDK_INT >= 21) android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS) else null
+        diagnosticsStage("capabilities: read codec inventory")
+        val codecs = codecList?.codecInfos ?: emptyArray()
+        diagnosticsStage("capabilities: scan HEVC encoder types and profiles (${codecs.size} codecs)")
         val allHevcEncoders = codecs.filter { info ->
             info.isEncoder && info.supportedTypes.any { it.equals(android.media.MediaFormat.MIMETYPE_VIDEO_HEVC, true) }
         }.mapNotNull { info ->

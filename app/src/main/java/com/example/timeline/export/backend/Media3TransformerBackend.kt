@@ -173,11 +173,17 @@ internal interface Media3CodecSupportProbe {
 class Media3TransformerBackend internal constructor(
     context: Context,
     private val codecSupportProbe: Media3CodecSupportProbe = AndroidMedia3CodecSupportProbe,
-    private val colorCapabilityProbe: DeviceColorCapabilityProbe = DeviceColorCapabilities()
+    colorCapabilityProbe: DeviceColorCapabilityProbe? = null,
+    private val diagnosticsStage: (String) -> Unit = {}
 ) : ExportBackend {
     override val backendType: ExportBackendType = ExportBackendType.MEDIA3_TRANSFORMER
 
     private val appContext = context.applicationContext
+    private val colorCapabilityProbe = colorCapabilityProbe ?: DeviceColorCapabilities(diagnosticsStage)
+    private val colorCapabilitySnapshot: com.example.timeline.media.DeviceColorCapabilitySnapshot? by lazy(LazyThreadSafetyMode.NONE) {
+        diagnosticsStage("capabilities: query display, GLES context and Android codecs")
+        runCatching { colorCapabilityProbe.probe(appContext) }.getOrNull()
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeExports = ConcurrentHashMap<String, ActiveExport>()
     private val activeMcrawCancellation = ConcurrentHashMap<String, AtomicBoolean>()
@@ -229,7 +235,9 @@ class Media3TransformerBackend internal constructor(
         val listener: Transformer.Listener
     )
 
-    override fun getCapabilities(): ExportBackendCapability = ExportBackendCapability(
+    override fun getCapabilities(): ExportBackendCapability {
+        val deviceColor = colorCapabilitySnapshot
+        return ExportBackendCapability(
         backendAvailable = true,
         // Media3 delegates codec choice to the Android device; hardware acceleration is not
         // guaranteed on every supported device, so do not advertise it as a promise.
@@ -239,20 +247,22 @@ class Media3TransformerBackend internal constructor(
         maxResolutionWidth = 3840,
         maxResolutionHeight = 2160,
         maxFps = 120f,
-        supportsHDR = runCatching { colorCapabilityProbe.probe(appContext).let { hasProvableHdrSupport(Build.VERSION.SDK_INT, it.hevcMain10, it.abgr2101010, it.hdrEditing) } }.getOrDefault(false),
+        supportsHDR = deviceColor?.let { hasProvableHdrSupport(Build.VERSION.SDK_INT, it.hevcMain10, it.abgr2101010, it.hdrEditing) } ?: false,
         supportsAlpha = false,
         supportsAudioMix = false,
         // Multiple synchronized visible video sequences are composed; upper layers can overlay base video.
         supportsVideoComposition = true,
         supportsProRes = false,
         supportsAV1 = false,
-        supports10Bit = runCatching { colorCapabilityProbe.probe(appContext).let { hasProvableMain10SurfaceSupport(Build.VERSION.SDK_INT, it.hevcMain10, it.abgr2101010, it.yuvP010, it.surfaceInput) } }.getOrDefault(false),
+        supports10Bit = deviceColor?.let { hasProvableMain10SurfaceSupport(Build.VERSION.SDK_INT, it.hevcMain10, it.abgr2101010, it.yuvP010, it.surfaceInput) } ?: false,
         supportsBatch = true,
         supportsCancel = true
-    )
+        )
+    }
 
     override fun validate(settings: ExportSettings, project: TimelineProject): ExportValidationResult {
         projectRef = project
+        diagnosticsStage("backend validation: inspect project and export settings")
         val errors = collectValidationErrors(settings, project)
         return ExportValidationResult(
             isValid = errors.isEmpty(),
@@ -931,7 +941,7 @@ class Media3TransformerBackend internal constructor(
         if (settings.outputFileName.isBlank()) errors += "Enter a file name for the exported MP4."
         val profile = resolveExportVideoProfile(settings)
         if (profile == null) errors += "Unsupported export profile. Choose AVC 8-bit Rec.709, HEVC 8-bit Rec.709, HEVC Main10 10-bit SDR, HLG, or HDR10 PQ."
-        val deviceColor = runCatching { colorCapabilityProbe.probe(appContext) }.getOrNull()
+        val deviceColor = colorCapabilitySnapshot
         if (settings.bitDepth == 10) {
             if (deviceColor == null || !hasProvableMain10SurfaceSupport(Build.VERSION.SDK_INT, deviceColor.hevcMain10, deviceColor.abgr2101010, deviceColor.yuvP010, deviceColor.surfaceInput)) {
                 val cap = deviceColor
@@ -1111,14 +1121,17 @@ class Media3TransformerBackend internal constructor(
                 )
                 if (maximumEdge < 64 || intermediateSize == null) {
                     errors += "MotionCam RAW dimensions or rotation cannot be rendered to an even-sized H.264 frame."
-                } else if (!codecSupportProbe.hasMcrawIntermediateEncoder(
-                        intermediateSize.width,
-                        intermediateSize.height,
-                        settings.frameRate.floatValue,
-                        settings.videoBitrate
-                    )
-                ) {
-                    errors += "No Android H.264 encoder with flexible YUV input supports the MotionCam intermediate frame size, frame rate, and bitrate on this device."
+                } else {
+                    diagnosticsStage("backend validation: query MotionCam intermediate encoder")
+                    if (!codecSupportProbe.hasMcrawIntermediateEncoder(
+                            intermediateSize.width,
+                            intermediateSize.height,
+                            settings.frameRate.floatValue,
+                            settings.videoBitrate
+                        )
+                    ) {
+                        errors += "No Android H.264 encoder with flexible YUV input supports the MotionCam intermediate frame size, frame rate, and bitrate on this device."
+                    }
                 }
                 if (settings.includeAudio && track.id == primaryVideoTrack?.id && !track.isMuted && asset.metadata.hasAudio) {
                     errors += "MotionCam RAW embedded PCM audio is not connected to the H.264/MP4 export path yet; turn off Include audio to export its video."
@@ -1268,9 +1281,11 @@ class Media3TransformerBackend internal constructor(
         ) {
             errors += "No embedded audio is available; turn off Include audio to export a silent video."
         }
+        if (includeAudio) diagnosticsStage("backend validation: query AAC encoder")
         if (includeAudio && !codecSupportProbe.hasAudioEncoder(settings.audioSampleRate, settings.audioChannels, settings.audioBitrate)) {
             errors += "No Android AAC encoder supports the requested source audio format; turn off Include audio to export a silent video."
         }
+        if (activeClips.isNotEmpty()) diagnosticsStage("backend validation: query requested video encoder support")
         if (activeClips.isNotEmpty() && !codecSupportProbe.hasVideoEncoder(settings, requireHardware = false)) {
             errors += "No Android H.264 encoder supports the requested resolution, frame rate, bitrate, and bitrate mode. Try a lower resolution or bitrate."
         }
@@ -1282,6 +1297,7 @@ class Media3TransformerBackend internal constructor(
         val warnings = mutableListOf<String>()
         val codecLabel = if (settings.codec == ExportCodec.H265) "H.265 (HEVC)" else "H.264"
         val outputDepth = "${settings.bitDepth}-bit"
+        diagnosticsStage("backend validation: distinguish hardware/software video encoder")
         val anyVideoEncoder = codecSupportProbe.hasVideoEncoder(settings, requireHardware = false)
         val hardwareVideoEncoder = codecSupportProbe.hasVideoEncoder(settings, requireHardware = true)
         if (settings.useHardwareEncoder && anyVideoEncoder && !hardwareVideoEncoder) {

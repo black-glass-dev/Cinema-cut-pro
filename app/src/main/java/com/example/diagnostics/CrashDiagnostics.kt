@@ -248,14 +248,29 @@ object CrashDiagnostics {
         }
     }
 
+    /** Bounded throwable chain/stack for explicit user review and copying; never uploads or logs it. */
+    fun describeThrowable(error: Throwable, maxChars: Int = 24_000): String {
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+        val raw = buildString {
+            var current: Throwable? = error
+            var depth = 0
+            while (current != null && depth < 12 && seen.add(current)) {
+                val throwable = current
+                appendLine(if (depth == 0) "Exception" else "Caused by")
+                appendLine("${throwable.javaClass.name}: ${throwable.message.orEmpty()}")
+                val stack = StringWriter().also { writer -> throwable.printStackTrace(PrintWriter(writer)) }.toString()
+                append(stack.lineSequence().take(96).joinToString("\n"))
+                current = throwable.cause
+                depth++
+            }
+            if (current != null) appendLine("[Cause chain truncated or cyclic]")
+        }
+        return sanitizeDiagnosticText(raw).take(maxChars)
+    }
+
     fun recordFailure(context: Context, title: String, stage: String, error: Throwable) {
         val appContext = context.applicationContext
-        val details = buildString {
-            appendLine("Stage: $stage")
-            appendLine("Exception: ${error.javaClass.name}: ${error.message.orEmpty()}")
-            val stack = StringWriter().also { writer -> error.printStackTrace(PrintWriter(writer)) }.toString()
-            append(stack)
-        }
+        val details = "Stage: $stage\n${describeThrowable(error)}"
         ioScope.launch {
             saveReport(appContext, formatReport(appContext, title, details))
             preferences(appContext).edit().putString(KEY_LAST_STAGE, stage).apply()
@@ -307,6 +322,11 @@ object CrashDiagnostics {
     private fun preferences(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    private fun sanitizeDiagnosticText(detail: String): String = detail
+        .replace(Regex("(?:content|file)://[^\\s,)]+", RegexOption.IGNORE_CASE), "[media-uri]")
+        .replace(Regex("/(?:data|storage|sdcard|mnt)/[^\\s,)]+", RegexOption.IGNORE_CASE), "[device-path]")
+        .replace(Regex("[A-Za-z]:\\\\[^\\s,)]+"), "[device-path]")
+
     private fun formatReport(context: Context, title: String, detail: String): String {
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
@@ -314,9 +334,7 @@ object CrashDiagnostics {
         val appVersion = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
             .getOrNull() ?: "unknown"
         val device = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
-        val sanitizedDetail = detail
-            .replace(Regex("(?:content|file)://[^\\s,)]+", RegexOption.IGNORE_CASE), "[media-uri]")
-            .replace(Regex("/(?:data|storage|sdcard|mnt)/[^\\s,)]+", RegexOption.IGNORE_CASE), "[device-path]")
+        val sanitizedDetail = sanitizeDiagnosticText(detail)
         return buildString {
             appendLine("Cinema Cut Pro diagnostic report")
             appendLine("Time: $timestamp")

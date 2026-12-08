@@ -790,7 +790,11 @@ class Media3TransformerBackend internal constructor(
                             append("Requested HEVC Main10 encode failed; no 10-to-8-bit fallback was attempted. ")
                         }
                         append(describeTransformerFailure(failure))
-                    }
+                        append("\n\nBuild commit: ${com.example.BuildConfig.GIT_COMMIT}")
+                        append("\nAndroid API: ${Build.VERSION.SDK_INT}; device: ${Build.MANUFACTURER} ${Build.MODEL}")
+                        append("\n\n")
+                        append(CrashDiagnostics.describeThrowable(failure))
+                    }.take(28_000)
                 )
             )
         } finally {

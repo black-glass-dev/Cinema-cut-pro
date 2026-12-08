@@ -23,10 +23,6 @@ internal fun drainGlErrorQueue(
     return GlErrorDrainResult(false, errors, maxReads, errors.last())
 }
 
-/** Compatibility accessor for existing callers that only need the final GL error value. */
-internal fun drainGlErrors(getError: () -> Int, maxReads: Int = 32): Int =
-    drainGlErrorQueue(getError, noError = android.opengl.GLES30.GL_NO_ERROR, maxReads = maxReads).lastError
-
 internal fun requireHealthyGlProbe(
     stage: String,
     contextCurrent: Boolean,

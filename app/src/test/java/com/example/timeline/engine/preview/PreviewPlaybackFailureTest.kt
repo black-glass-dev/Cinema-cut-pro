@@ -5,6 +5,29 @@ import org.junit.Test
 
 class PreviewPlaybackFailureTest {
     @Test
+    fun diagnosticReportIncludesFailureStageCauseChainAndOperationPosition() {
+        val report = PreviewPlaybackFailure(
+            engineType = PreviewEngineType.MEDIA3_FALLBACK,
+            uriScheme = "content",
+            uriAuthority = "media",
+            mimeType = "video/mp4",
+            errorCode = 1000,
+            message = "Unexpected runtime error",
+            failureStage = "seek",
+            causeChain = "java.lang.NoSuchElementException: empty queue",
+            diagnosticStackTrace = "at example.Player.seek(Player.kt:1)",
+            operationPositionMs = 1234,
+            sourceKind = "proxy"
+        ).toDiagnosticReport()
+        assertTrue(report.contains("Stage: seek"))
+        assertTrue(report.contains("NoSuchElementException"))
+        assertTrue(report.contains("positionMs: 1234"))
+        assertTrue(report.contains("source: proxy"))
+        assertTrue(report.contains("Stack trace:"))
+        assertTrue(!report.contains("/storage/"))
+    }
+
+    @Test
     fun frameProcessorFailuresAreNotClassifiedAsInvalidMedia() {
         val failure = PreviewPlaybackFailure(
             engineType = PreviewEngineType.MEDIA3_FALLBACK,

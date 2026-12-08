@@ -75,6 +75,8 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
 
     private var currentUri: String? = null
     private var currentMimeType: String? = null
+    @Volatile private var playbackOperation: String = "idle"
+    @Volatile private var currentUsingProxy: Boolean = false
     private var videoEffectsActive = false
     private var colorGradePreviewMode = false
     private var latestEvaluatedParams: VideoAdjustmentParams = VideoAdjustmentParams.default()
@@ -168,6 +170,12 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
                 _state.update { it.copy(error = failure.toUserMessage(), isReady = false, isPlaying = false) }
                 _currentState.value = PreviewState.ERROR
                 stopTimeTracker()
+                CrashDiagnostics.recordHandledFailure(
+                    appContext,
+                    "Handled Media3 playback failure",
+                    failure.failureStage ?: playbackOperation,
+                    failure.toDiagnosticReport()
+                )
             }
         })
         exoPlayer.addAnalyticsListener(object : AnalyticsListener {
@@ -366,6 +374,17 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             in 5000..5999 -> PreviewPlaybackFailureCategory.AUDIO
             else -> PreviewPlaybackFailureCategory.PLAYBACK
         }
+        val chain = generateSequence(error as Throwable?) { it.cause }.take(12).toList()
+        val chainText = chain.joinToString("\n") { "${it.javaClass.name}: ${sanitizeSourceDetail(it.message, sourceUri).orEmpty()}" }
+        val stackText = java.io.StringWriter().also { writer ->
+            java.io.PrintWriter(writer).use { error.printStackTrace(it) }
+        }.toString()
+        val inferredStage = when {
+            playbackOperation != "idle" -> playbackOperation
+            exoPlayer.playbackState == Player.STATE_ENDED -> "end-of-stream"
+            exoPlayer.playbackState == Player.STATE_BUFFERING -> "source open / decode"
+            else -> "decode / frame processing"
+        }
         return PreviewPlaybackFailure(
             engineType = engineType,
             uriScheme = sourceUri?.scheme,
@@ -376,7 +395,12 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             causeType = cause?.javaClass?.simpleName,
             causeMessage = sanitizeSourceDetail(cause?.message, sourceUri),
             category = category,
-            errorCodeName = error.errorCodeName
+            errorCodeName = error.errorCodeName,
+            failureStage = inferredStage,
+            causeChain = chainText,
+            diagnosticStackTrace = stackText,
+            operationPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+            sourceKind = if (currentUri == null) "none" else if (currentUsingProxy) "proxy" else "original"
         )
     }
 
@@ -506,6 +530,8 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     ) {
         if (released.get()) return
         val safePositionMs = sourcePositionMs.coerceAtLeast(0L)
+        playbackOperation = if (currentUri == uriString) "source switch / seek" else "source open"
+        currentUsingProxy = useProxy
         latestEvaluatedParams = evaluatedParams ?: VideoAdjustmentParams.default()
         warmLutForPreview(latestEvaluatedParams)
         val normalizedMimeType = mimeType?.substringBefore(';')?.trim()?.takeIf(String::isNotBlank)

@@ -112,6 +112,15 @@ object CrashDiagnostics {
             .commit()
     }
 
+    /** Persist a handled playback/proxy/export failure without pretending it was an app crash or ANR. */
+    fun recordHandledFailure(context: Context, title: String, stage: String, details: String) {
+        val preferences = preferences(context)
+        preferences.edit()
+            .putString(KEY_REPORT, formatReport(context.applicationContext, title, "Stage: $stage\\n$details"))
+            .putString(KEY_LAST_STAGE, stage)
+            .commit()
+    }
+
     fun recordFailure(context: Context, title: String, stage: String, error: Throwable) {
         val details = buildString {
             appendLine("Stage: $stage")

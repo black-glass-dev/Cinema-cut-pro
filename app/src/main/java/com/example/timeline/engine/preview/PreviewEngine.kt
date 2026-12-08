@@ -57,9 +57,26 @@ data class PreviewPlaybackFailure(
     val causeType: String? = null,
     val causeMessage: String? = null,
     val category: PreviewPlaybackFailureCategory = PreviewPlaybackFailureCategory.PLAYBACK,
-    val errorCodeName: String? = null
+    val errorCodeName: String? = null,
+    val failureStage: String? = null,
+    val causeChain: String? = null,
+    val diagnosticStackTrace: String? = null,
+    val operationPositionMs: Long? = null,
+    val sourceKind: String? = null
 ) {
     /** Shader/frame-processor errors are not evidence that the selected media/proxy is invalid. */
+    fun toDiagnosticReport(): String = buildString {
+        appendLine("Build: ${com.example.BuildConfig.VERSION_NAME} (commit unavailable in this build)")
+        appendLine("Engine: ${engineType.name}; source: ${sourceKind ?: "unknown"}")
+        appendLine("Stage: ${failureStage ?: "unknown"}; positionMs: ${operationPositionMs ?: -1}")
+        appendLine("Format: mime=${mimeType ?: "unknown"}; URI scheme=${uriScheme ?: "unknown"}; authority=${uriAuthority ?: "unknown"}")
+        appendLine("Playback error: ${errorCodeName ?: errorCode ?: "unknown"}: $message")
+        appendLine("Cause chain:")
+        appendLine(causeChain ?: listOfNotNull(causeType, causeMessage).joinToString(": "))
+        appendLine("Stack trace:")
+        append(diagnosticStackTrace ?: "Not available")
+    }
+
     val isVideoEffectFailure: Boolean
         get() = listOfNotNull(causeType, causeMessage, message)
             .any { detail ->

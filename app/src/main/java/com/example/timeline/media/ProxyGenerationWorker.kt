@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.Data
 import androidx.media3.transformer.ExportException
+import com.example.diagnostics.CrashDiagnostics
 import kotlinx.coroutines.CancellationException
 import java.io.File
 
@@ -146,6 +147,12 @@ class ProxyGenerationWorker(
                     }
                     is TranscodeProgress.Error -> {
                         success = false
+                        CrashDiagnostics.recordFailure(
+                            applicationContext,
+                            "Proxy generation failed",
+                            "Media3 proxy transcode; source=${sourceWidth}x${sourceHeight}; targetMax=$maxDimension; mime=${settings.videoMimeType}; HDR detected=$sourceIsHdr; 10-bit detected=$isTenBitSource",
+                            progress.exception
+                        )
                         failureMessage = describeFailure(progress.exception)
                         setProgress(Data.Builder().putString(KEY_ERROR_MSG, failureMessage).build())
                     }

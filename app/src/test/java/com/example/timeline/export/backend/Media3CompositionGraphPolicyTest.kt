@@ -74,7 +74,7 @@ class Media3CompositionGraphPolicyTest {
             null
         )
         val canvasPresentation = Presentation.createForWidthAndHeight(1920, 1080, Presentation.LAYOUT_SCALE_TO_FIT)
-        val first = EditedMediaItem.Builder(MediaItem.Builder().setMediaId("first").setUri("file:///first.mp4").build())
+        val first = EditedMediaItem.Builder(MediaItem.Builder().setMediaId("first").build())
             .setEffects(Effects(emptyList(), listOf(canvasPresentation, grade)))
             .build()
         val second = item("second")
@@ -100,6 +100,6 @@ class Media3CompositionGraphPolicyTest {
         EditedMediaItemSequence.Builder(setOf(trackType)).addItem(item(id)).build()
 
     private fun item(id: String) = EditedMediaItem.Builder(
-        MediaItem.Builder().setMediaId(id).setUri("file:///$id.mp4").build()
+        MediaItem.Builder().setMediaId(id).build()
     ).setDurationUs(2_000_000).build()
 }

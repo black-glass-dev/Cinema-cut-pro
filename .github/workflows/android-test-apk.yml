@@ -292,11 +292,16 @@ jobs:
 
           readelf, apk_path, output = sys.argv[1:]
           output = Path(output)
+          def fail(message):
+              safe = message.replace("%", "%25").replace("\\r", "%0D").replace("\\n", "%0A")
+              print(f"::error title=Native symbol archive::{safe}")
+              raise SystemExit(message)
+
           required = {
               "libtransform_engine.so", "libffmpeg_decoder.so", "libmotioncam_preview.so",
               "libexport_core.so", "libnative_timeline_core.so", "libnative_color_engine_jni.so",
           }
-          candidates = list(Path("app/.cxx").rglob("*.so"))
+          candidates = list(Path("app/.cxx").rglob("*.so")) + list(Path("app/build/intermediates/cxx").rglob("*.so"))
           by_id = {}
           for path in candidates:
               if path.name not in required:
@@ -310,7 +315,8 @@ jobs:
                   by_id.setdefault(path.name, []).append((match.group(1).lower(), path))
           missing = sorted(required - by_id.keys())
           if missing:
-              raise SystemExit("Missing unstripped debug ELF/build ID for: " + ", ".join(missing))
+              found = sorted(path.name for path in candidates)
+              fail("Missing unstripped debug ELF/build ID for: " + ", ".join(missing) + "; native .so candidates found: " + ", ".join(found[:80]))
 
           with zipfile.ZipFile(apk_path) as apk:
               apk_libs = {Path(name).name: apk.read(name) for name in apk.namelist()
@@ -318,17 +324,17 @@ jobs:
           manifest = ["Unstripped Android JNI symbols for this exact debug APK", "APK: " + apk_path]
           for name in sorted(required):
               if name not in apk_libs:
-                  raise SystemExit(f"Expected JNI library is absent from APK: {name}")
+                  fail(f"Expected JNI library is absent from APK: {name}")
               temp = output / (name + ".apk-copy")
               temp.write_bytes(apk_libs[name])
               apk_notes = subprocess.run([readelf, "-n", str(temp)], check=True, capture_output=True, text=True).stdout
               temp.unlink()
               apk_id = re.search(r"Build ID: ([0-9a-fA-F]+)", apk_notes)
               if not apk_id:
-                  raise SystemExit(f"APK ELF has no build ID: {name}")
+                  fail(f"APK ELF has no build ID: {name}")
               match = next((item for item in by_id[name] if item[0] == apk_id.group(1).lower()), None)
               if match is None:
-                  raise SystemExit(f"No unstripped symbol file matches APK build ID for {name}: {apk_id.group(1)}")
+                  fail(f"No unstripped symbol file matches APK build ID for {name}: {apk_id.group(1)}")
               build_id, source = match
               destination = output / "unstripped" / name
               destination.write_bytes(source.read_bytes())

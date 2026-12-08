@@ -184,6 +184,7 @@ object CrashDiagnostics {
                 appendLine("Exit classification: $classification")
                 if (Build.VERSION.SDK_INT < 30) appendLine("OS process-exit metadata requires Android 11 / API 30 or newer.")
                 appendLine("Exit process: $matchedProcess")
+                appendLine("Exit PID: ${matched?.pid ?: "unknown"}")
                 appendLine("Exit time: $exitTime")
                 appendLine("$traceNote")
                 appendLine("No trace was uploaded or shared. This record is based on OS exit metadata and may not prove the export caused process death.")

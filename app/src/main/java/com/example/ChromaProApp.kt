@@ -40,6 +40,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -49,6 +50,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.diagnostics.CrashDiagnostics
+import com.example.diagnostics.NativeTombstoneCandidate
+import com.example.diagnostics.NativeTombstoneExport
 import com.example.timeline.engine.preview.TimelinePreviewController
 import com.example.timeline.engine.preview.PreviewResolution
 import com.example.timeline.core.LayerSystemMode
@@ -65,6 +68,7 @@ import com.example.ui.home.HomeScreen
 import com.example.ui.motion.CinemaMotion
 import com.example.ui.scopes.ScopeViewModel
 import com.example.ui.theme.CinemaColors
+import kotlinx.coroutines.launch
 
 private enum class AppRoute { HOME, CREATE_PROJECT, EDITOR }
 
@@ -100,6 +104,33 @@ fun ChromaProApp() {
     CrashDiagnostics.initialize(appContext)
     var diagnosticReport by remember(appContext) { mutableStateOf(CrashDiagnostics.getReport(appContext)) }
     var showDiagnosticsDialog by remember(appContext) { mutableStateOf(CrashDiagnostics.hasReport(appContext)) }
+    val diagnosticScope = rememberCoroutineScope()
+    var showTraceLookupDialog by remember { mutableStateOf(false) }
+    var showTraceConsentDialog by remember { mutableStateOf(false) }
+    var traceLookupLoading by remember { mutableStateOf(false) }
+    var traceLookupMessage by remember { mutableStateOf("") }
+    var traceCandidates by remember { mutableStateOf<List<NativeTombstoneCandidate>>(emptyList()) }
+    var selectedTraceCandidate by remember { mutableStateOf<NativeTombstoneCandidate?>(null) }
+    var traceSaveStatus by remember { mutableStateOf<String?>(null) }
+    val tombstoneDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val candidate = selectedTraceCandidate
+        if (uri != null && candidate != null) {
+            traceSaveStatus = "Saving user-selected tombstone document…"
+            diagnosticScope.launch {
+                val result = NativeTombstoneExport.saveRaw(appContext, candidate, uri)
+                traceSaveStatus = if (result.saved) {
+                    "${result.message} Bytes: ${result.byteCount}; SHA-256: ${result.sha256}."
+                } else result.message
+                android.widget.Toast.makeText(appContext, traceSaveStatus, android.widget.Toast.LENGTH_LONG).show()
+                selectedTraceCandidate = null
+            }
+        } else {
+            selectedTraceCandidate = null
+            traceSaveStatus = "Save cancelled; no trace data was copied."
+        }
+    }
     LaunchedEffect(appContext) {
         CrashDiagnostics.refreshPendingExportExit(appContext)
         diagnosticReport = CrashDiagnostics.getReport(appContext)
@@ -537,17 +568,32 @@ fun ChromaProApp() {
                     modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())
                 ) {
                     Text(diagnosticReport, style = MaterialTheme.typography.bodySmall)
+                    traceSaveStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                Row {
+                    TextButton(onClick = {
+                        traceLookupLoading = true
+                        traceLookupMessage = "Checking Android's retained process-exit history…"
+                        traceCandidates = emptyList()
+                        showTraceLookupDialog = true
+                        diagnosticScope.launch {
+                            val lookup = NativeTombstoneExport.findCorrelated(appContext)
+                            traceCandidates = lookup.candidates
+                            traceLookupMessage = lookup.message
+                            traceLookupLoading = false
+                        }
+                    }) { Text("Find trace") }
+                    TextButton(onClick = {
                     val clipboard = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                         as android.content.ClipboardManager
                     clipboard.setPrimaryClip(
                         android.content.ClipData.newPlainText("Cinema Cut Pro diagnostics", diagnosticReport)
                     )
                     android.widget.Toast.makeText(appContext, "Diagnostics copied to clipboard", android.widget.Toast.LENGTH_SHORT).show()
-                }) { Text("Copy report") }
+                    }) { Text("Copy report") }
+                }
             },
             dismissButton = {
                 Row {
@@ -557,6 +603,64 @@ fun ChromaProApp() {
                     }) { Text("Clear") }
                     TextButton(onClick = { showDiagnosticsDialog = false }) { Text("Close") }
                 }
+            }
+        )
+    }
+    if (showTraceLookupDialog) {
+        AlertDialog(
+            onDismissRequest = { showTraceLookupDialog = false },
+            title = { Text("Correlated native tombstones") },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text(if (traceLookupLoading) "Checking retained OS records…" else traceLookupMessage)
+                    traceCandidates.forEach { candidate ->
+                        androidx.compose.material3.HorizontalDivider()
+                        Text("Signal: native process crash (OS reason)", style = MaterialTheme.typography.bodySmall)
+                        Text("Process: ${candidate.processName} · PID ${candidate.pid}", style = MaterialTheme.typography.bodySmall)
+                        Text("Exit time: ${candidate.displayTimeUtc()}", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "Signal number, abort message, crashing thread, modules, PCs/build IDs, and stack are not parsed from the protobuf in this summary.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Row {
+                            TextButton(onClick = {
+                                val clipboard = appContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                    as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Redacted native crash summary", candidate.redactedSummary()))
+                                android.widget.Toast.makeText(appContext, "Redacted summary copied", android.widget.Toast.LENGTH_SHORT).show()
+                            }) { Text("Copy redacted summary") }
+                            TextButton(onClick = {
+                                selectedTraceCandidate = candidate
+                                showTraceLookupDialog = false
+                                showTraceConsentDialog = true
+                            }) { Text("Save raw…") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showTraceLookupDialog = false }) { Text("Close") } }
+        )
+    }
+    if (showTraceConsentDialog && selectedTraceCandidate != null) {
+        val candidate = selectedTraceCandidate!!
+        AlertDialog(
+            onDismissRequest = { showTraceConsentDialog = false; selectedTraceCandidate = null },
+            title = { Text("Save raw native tombstone?") },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    Text("This is the correlated ${candidate.displayTimeUtc()} native-crash protobuf for ${candidate.processName} (PID ${candidate.pid}).")
+                    Text("Raw tombstones may contain sensitive file paths, memory maps, module/build details, and device data. The file is binary protobuf, not UTF-8 text; this app will not parse, upload, or share it.")
+                    Text("Review the destination in Android's Save As picker. Continue only if you consent to create this file.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showTraceConsentDialog = false
+                    tombstoneDocumentLauncher.launch("CinemaCutPro-native-tombstone-${candidate.timestampMs}.pb")
+                }) { Text("I consent · choose file") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTraceConsentDialog = false; selectedTraceCandidate = null }) { Text("Cancel") }
             }
         )
     }

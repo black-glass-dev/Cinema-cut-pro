@@ -270,9 +270,10 @@ fun ProfessionalColorGradingScreen(
         val fallbackEngine = engineType == PreviewEngineType.VLC_NATIVE || engineType == PreviewEngineType.FFMPEG_NATIVE
         val statusLabel = when {
             fallbackEngine -> "CPU"
-            precisionTier == com.example.model.adjustments.engine.AdjustmentShaderProgram.PrecisionTier.FP32 -> "FP32"
-            precisionTier == com.example.model.adjustments.engine.AdjustmentShaderProgram.PrecisionTier.FP16 -> "FP16"
-            else -> "8B"
+            precisionTier == com.example.model.adjustments.engine.AdjustmentShaderProgram.PrecisionTier.FP32 -> "RT FP32"
+            precisionTier == com.example.model.adjustments.engine.AdjustmentShaderProgram.PrecisionTier.FP16 -> "RT FP16"
+            precisionTier == com.example.model.adjustments.engine.AdjustmentShaderProgram.PrecisionTier.UNKNOWN -> "RT ?"
+            else -> "RT 8-bit"
         }
         val statusColor = when (statusLabel) { "FP32" -> Color(0xFF30D158); "FP16" -> Color(0xFF0A84FF); else -> Color(0xFFFFD60A) }
         val compareScale by animateFloatAsState(if (showBefore) 0.94f else 1f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow), label = "compare-press-scale")

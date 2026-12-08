@@ -66,9 +66,10 @@ fun ColorTransformPanel(
                 val logName = params.inputLogProfile.displayName.let { "Log: $it" }
                 val signal = videoStream?.let { when { it.isHdr && it.isLog -> "HDR / Log"; it.isHdr -> "HDR"; it.isLog -> "Log"; else -> "SDR" } } ?: "SDR"
                 val gpu = when (precisionTier) {
-                    AdjustmentShaderProgram.PrecisionTier.FP32 -> "GPU: FP32"
-                    AdjustmentShaderProgram.PrecisionTier.FP16 -> "GPU: FP16"
-                    AdjustmentShaderProgram.PrecisionTier.SDR8_FALLBACK -> "GPU: 8B"
+                    AdjustmentShaderProgram.PrecisionTier.FP32 -> "RT: FP32"
+                    AdjustmentShaderProgram.PrecisionTier.FP16 -> "RT: FP16"
+                    AdjustmentShaderProgram.PrecisionTier.SDR8_FALLBACK -> "RT: 8-bit"
+                    AdjustmentShaderProgram.PrecisionTier.UNKNOWN -> "RT: unknown"
                     null -> "GPU: probing"
                 }
                 MetricPill(resolution)

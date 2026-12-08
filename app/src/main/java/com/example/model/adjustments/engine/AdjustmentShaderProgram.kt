@@ -32,7 +32,8 @@ class AdjustmentShaderProgram(
         private set
     private var precisionProbed = false
 
-    enum class PrecisionTier { FP32, FP16, SDR8_FALLBACK }
+    /** Render-target capability probe result, not a guarantee of end-to-end frame precision. */
+    enum class PrecisionTier { FP32, FP16, SDR8_FALLBACK, UNKNOWN }
 
     companion object {
         private val _latestPrecisionTier = MutableStateFlow<PrecisionTier?>(null)
@@ -44,6 +45,12 @@ class AdjustmentShaderProgram(
     private fun probePrecisionTier() {
         if (precisionProbed) return
         precisionProbed = true
+        val contextCurrent = android.opengl.EGL14.eglGetCurrentContext() != android.opengl.EGL14.EGL_NO_CONTEXT
+        if (!contextCurrent) {
+            activePrecisionTier = PrecisionTier.UNKNOWN
+            _latestPrecisionTier.value = PrecisionTier.UNKNOWN
+            return
+        }
         val version = GLES20.glGetString(GLES20.GL_VERSION).orEmpty()
         val extensions = GLES20.glGetString(GLES20.GL_EXTENSIONS).orEmpty()
         val supportsFloat = version.contains("OpenGL ES 3.2") || extensions.contains("GL_EXT_color_buffer_float")
@@ -51,8 +58,13 @@ class AdjustmentShaderProgram(
         val framebuffer = IntArray(1)
         val previousFramebuffer = IntArray(1)
         GLES30.glGetIntegerv(GLES30.GL_FRAMEBUFFER_BINDING, previousFramebuffer, 0)
+        val previousTexture = IntArray(1)
+        val previousActiveTexture = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_TEXTURE_BINDING_2D, previousTexture, 0)
+        GLES30.glGetIntegerv(GLES30.GL_ACTIVE_TEXTURE, previousActiveTexture, 0)
         GLES30.glGenTextures(1, texture, 0)
         GLES30.glGenFramebuffers(1, framebuffer, 0)
+        var probeFailure: Throwable? = null
         try {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
@@ -70,12 +82,27 @@ class AdjustmentShaderProgram(
                 else -> PrecisionTier.SDR8_FALLBACK
             }
             _latestPrecisionTier.value = activePrecisionTier
+        } catch (failure: Throwable) {
+            probeFailure = failure
+            activePrecisionTier = PrecisionTier.UNKNOWN
+            _latestPrecisionTier.value = PrecisionTier.UNKNOWN
+            throw failure
         } finally {
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, previousFramebuffer[0])
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
             GLES30.glDeleteFramebuffers(1, framebuffer, 0)
             GLES30.glDeleteTextures(1, texture, 0)
-            while (GLES20.glGetError() != GLES20.GL_NO_ERROR) {}
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, previousTexture[0])
+            GLES30.glActiveTexture(previousActiveTexture[0])
+            val cleanup = drainGlErrorQueue({ GLES20.glGetError() }, GLES20.GL_NO_ERROR)
+            try {
+                requireHealthyGlProbe("precision probe cleanup", true, cleanup)
+            } catch (cleanupFailure: Throwable) {
+                activePrecisionTier = PrecisionTier.UNKNOWN
+                _latestPrecisionTier.value = PrecisionTier.UNKNOWN
+                val originalFailure = probeFailure
+                if (originalFailure != null) originalFailure.addSuppressed(cleanupFailure) else throw cleanupFailure
+            }
         }
     }
 
@@ -115,6 +142,9 @@ class AdjustmentShaderProgram(
     }
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        if (activePrecisionTier == PrecisionTier.UNKNOWN) {
+            throw VideoFrameProcessingException("GL render-target probe failed or context was unavailable; refusing to render as healthy")
+        }
         val glProgram = this.glProgram ?: run {
             val error = "Shader not initialized"
             _lastShaderError.value = error
@@ -185,13 +215,11 @@ class AdjustmentShaderProgram(
     
 
     private fun checkGlError() {
-        val errors = mutableListOf<Int>()
-        var error = GLES20.glGetError()
-        while (error != GLES20.GL_NO_ERROR) {
-            errors += error
-            error = GLES20.glGetError()
+        val result = drainGlErrorQueue({ GLES20.glGetError() }, GLES20.GL_NO_ERROR)
+        check(result.drained && result.errorCodes.isEmpty()) {
+            "OpenGL error(s): ${result.errorCodes.joinToString { "0x${it.toString(16)}" }}; " +
+                "drained=${result.drained}; reads=${result.reads}; contextLost=${result.errorCodes.any { it == 0x0507 }}"
         }
-        check(errors.isEmpty()) { "OpenGL error(s): ${errors.joinToString { "0x${it.toString(16)}" }}" }
     }
 
     private fun ensureCurveTexture(curves: CurveParams): Int {

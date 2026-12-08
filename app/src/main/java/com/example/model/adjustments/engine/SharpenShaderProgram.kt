@@ -57,13 +57,11 @@ class SharpenShaderProgram(
     }
     
     private fun checkGlError() {
-        val errors = mutableListOf<Int>()
-        var error = GLES20.glGetError()
-        while (error != GLES20.GL_NO_ERROR) {
-            errors += error
-            error = GLES20.glGetError()
+        val result = drainGlErrorQueue({ GLES20.glGetError() }, GLES20.GL_NO_ERROR)
+        check(result.drained && result.errorCodes.isEmpty()) {
+            "OpenGL error(s): ${result.errorCodes.joinToString { "0x${it.toString(16)}" }}; " +
+                "drained=${result.drained}; reads=${result.reads}; contextLost=${result.errorCodes.any { it == 0x0507 }}"
         }
-        check(errors.isEmpty()) { "OpenGL error(s): ${errors.joinToString { "0x${it.toString(16)}" }}" }
     }
 
     override fun release() {

@@ -59,10 +59,12 @@ class ProxyGenerationWorker(
             return invalidInput("Proxy output must be a local file URI.")
         }
         
-        val sourceWidth = inputData.getInt(KEY_SOURCE_WIDTH, 1920)
-        val sourceHeight = inputData.getInt(KEY_SOURCE_HEIGHT, 1080)
+        val projectSourceWidth = inputData.getInt(KEY_SOURCE_WIDTH, 0).takeIf { it > 0 }
+        val projectSourceHeight = inputData.getInt(KEY_SOURCE_HEIGHT, 0).takeIf { it > 0 }
         val requestedMaxDimension = inputData.getInt(KEY_MAX_DIMENSION, 1280).coerceIn(240, 3840)
         val hasAudio = inputData.getBoolean(KEY_HAS_AUDIO, true)
+        val sourceBitDepthFromProject = inputData.getInt(KEY_SOURCE_BIT_DEPTH, -1).takeIf { it > 0 }
+        val sourceTransferFromProject = inputData.getInt(KEY_SOURCE_COLOR_TRANSFER, -1).takeIf { it > 0 }
         val sourceColorInfo = runCatching {
             android.media.MediaExtractor().run {
                 try {
@@ -73,22 +75,41 @@ class ProxyGenerationWorker(
                         ?.let { format ->
                             val transfer = if (format.containsKey(android.media.MediaFormat.KEY_COLOR_TRANSFER))
                                 format.getInteger(android.media.MediaFormat.KEY_COLOR_TRANSFER) else 0
-                            val tenBit = android.os.Build.VERSION.SDK_INT >= 29 &&
-                                format.containsKey("bit-depth") &&
-                                format.getInteger("bit-depth") > 8
-                            tenBit to (transfer == android.media.MediaFormat.COLOR_TRANSFER_HLG ||
-                                transfer == android.media.MediaFormat.COLOR_TRANSFER_ST2084)
+                            val bitDepth = if (android.os.Build.VERSION.SDK_INT >= 29 && format.containsKey("bit-depth"))
+                                format.getInteger("bit-depth").takeIf { it > 0 } else null
+                            ProxySourceFormatEvidence(
+                                width = format.getInteger(android.media.MediaFormat.KEY_WIDTH).takeIf { it > 0 },
+                                height = format.getInteger(android.media.MediaFormat.KEY_HEIGHT).takeIf { it > 0 },
+                                bitDepth = bitDepth,
+                                colorTransfer = transfer.takeIf { it != 0 }
+                            )
                         }
                 } finally {
                     release()
                 }
             }
         }.getOrNull()
-        val isTenBitSource = sourceColorInfo?.first == true
-        val sourceIsHdr = inputData.getBoolean(KEY_SOURCE_HDR, false) || sourceColorInfo?.second == true
+        val sourceWidth = projectSourceWidth ?: sourceColorInfo?.width ?: 0
+        val sourceHeight = projectSourceHeight ?: sourceColorInfo?.height ?: 0
+        if (sourceWidth < 2 || sourceHeight < 2) {
+            return invalidInput("Proxy generation stopped because source dimensions are unavailable. Reanalyze the source metadata and try again; the app will not guess a size or export an unscaled proxy.")
+        }
+        val colorEvidence = ProxySourceColorEvidence.merge(
+            projectBitDepth = sourceBitDepthFromProject,
+            extractedBitDepth = sourceColorInfo?.bitDepth,
+            projectTransfer = sourceTransferFromProject,
+            extractedTransfer = sourceColorInfo?.colorTransfer
+        )
+        val sourceBitDepth = colorEvidence.bitDepth
+        val isTenBitSource = colorEvidence.isGreaterThan8Bit
+        val sourceTransfer = colorEvidence.colorTransfer
+        val sourceIsHdr = sourceTransfer?.let { transfer ->
+            transfer == android.media.MediaFormat.COLOR_TRANSFER_HLG ||
+                transfer == android.media.MediaFormat.COLOR_TRANSFER_ST2084
+        } ?: if (inputData.getBoolean(KEY_SOURCE_HDR, false)) true else null
         // Avoid stressing decoder/compositor paths that often reject 4K 10-bit/log intermediates;
         // proxies are disposable working media, so keep high-resolution/high-depth inputs to 720p/1080p-class sizes.
-        val maxDimension = if (isTenBitSource || sourceIsHdr || sourceWidth >= 3840 || sourceHeight >= 2160)
+        val maxDimension = if (isTenBitSource == true || sourceIsHdr == true || sourceWidth >= 3840 || sourceHeight >= 2160)
             requestedMaxDimension.coerceAtMost(1280) else requestedMaxDimension
         
         val settings = ProxySettings(
@@ -97,7 +118,7 @@ class ProxyGenerationWorker(
             maxDimension = maxDimension,
             videoMimeType = "video/avc",
             audioMimeType = if (hasAudio) androidx.media3.common.MimeTypes.AUDIO_AAC else null,
-            sourceIsHdr = sourceIsHdr,
+            sourceIsHdr = sourceIsHdr == true,
             forceSdr = true
         )
         
@@ -150,7 +171,7 @@ class ProxyGenerationWorker(
                         CrashDiagnostics.recordFailure(
                             applicationContext,
                             "Proxy generation failed",
-                            "Media3 proxy transcode; source=${sourceWidth}x${sourceHeight}; targetMax=$maxDimension; mime=${settings.videoMimeType}; HDR detected=$sourceIsHdr; 10-bit detected=$isTenBitSource",
+                            "Media3 proxy transcode; source=${sourceWidth}x${sourceHeight}; targetMax=$maxDimension; mime=${settings.videoMimeType}; sourceBitDepth=${sourceBitDepth ?: "unknown"}; HDR=${sourceIsHdr?.toString() ?: "unknown"}; sourceTransfer=${sourceTransfer ?: "unknown"}; AVC encode profile/level are selected by Media3/device and are not inferred from source bit depth",
                             progress.exception
                         )
                         failureMessage = describeFailure(progress.exception)
@@ -205,6 +226,8 @@ class ProxyGenerationWorker(
         const val KEY_MAX_DIMENSION = "max_dimension"
         const val KEY_HAS_AUDIO = "has_audio"
         const val KEY_SOURCE_HDR = "source_hdr"
+        const val KEY_SOURCE_BIT_DEPTH = "source_bit_depth"
+        const val KEY_SOURCE_COLOR_TRANSFER = "source_color_transfer"
         const val KEY_PROGRESS = "progress"
         const val KEY_STATUS = "status"
         const val KEY_ERROR_MSG = "error_msg"

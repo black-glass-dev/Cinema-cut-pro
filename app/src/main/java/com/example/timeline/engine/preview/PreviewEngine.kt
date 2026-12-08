@@ -62,12 +62,13 @@ data class PreviewPlaybackFailure(
     val causeChain: String? = null,
     val diagnosticStackTrace: String? = null,
     val operationPositionMs: Long? = null,
-    val sourceKind: String? = null
+    val sourceKind: String? = null,
+    val fallbackReason: String? = null
 ) {
     /** Shader/frame-processor errors are not evidence that the selected media/proxy is invalid. */
     fun toDiagnosticReport(): String = buildString {
-        appendLine("Build: ${com.example.BuildConfig.VERSION_NAME} (commit unavailable in this build)")
-        appendLine("Engine: ${engineType.name}; source: ${sourceKind ?: "unknown"}")
+        appendLine("Build: ${com.example.BuildConfig.VERSION_NAME} (commit ${com.example.BuildConfig.GIT_COMMIT})")
+        appendLine("Engine: ${engineType.name}; source: ${sourceKind ?: "unknown"}; fallback: ${fallbackReason ?: "not recorded"}")
         appendLine("Stage: ${failureStage ?: "unknown"}; positionMs: ${operationPositionMs ?: -1}")
         appendLine("Format: mime=${mimeType ?: "unknown"}; URI scheme=${uriScheme ?: "unknown"}; authority=${uriAuthority ?: "unknown"}")
         appendLine("Playback error: ${errorCodeName ?: errorCode ?: "unknown"}: $message")

@@ -242,6 +242,43 @@ class TimelineViewModel(context: Context) : ViewModel() {
         reanalyzeUnverifiedVideoCadence(recoveredProject)
     }
 
+    /** User-invoked metadata reanalysis for video assets that blocked export or imported as unknown. */
+    fun reanalyzeUnverifiedVideoMetadata() {
+        val project = _uiState.value.project
+        project.mediaAssets.filter { it.metadata.hasVideo }.forEach { asset ->
+            val key = "${project.id}:${asset.assetId}"
+            if (cadenceReanalysisJobs[key]?.isActive == true) return@forEach
+            val sourceUriString = asset.localOriginalUriString?.takeIf { it.isNotBlank() }
+                ?: asset.originalUriString.takeIf { it.isNotBlank() }
+                ?: return@forEach
+            val sourceUri = runCatching { Uri.parse(sourceUriString) }.getOrNull() ?: return@forEach
+            cadenceReanalysisJobs[key] = viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    val analyzedAsset = mediaAnalyzer.analyze(asset, sourceUri)
+                    withContext(Dispatchers.Main.immediate) {
+                        val currentProject = _uiState.value.project
+                        if (currentProject.id != project.id) return@withContext
+                        val currentAsset = currentProject.mediaAssets.firstOrNull { it.assetId == asset.assetId }
+                            ?: return@withContext
+                        if (currentAsset.originalUriString != asset.originalUriString ||
+                            currentAsset.localOriginalUriString != asset.localOriginalUriString
+                        ) return@withContext
+                        val updatedAssets = currentProject.mediaAssets.map { current ->
+                            if (current.assetId == asset.assetId) current.copy(metadata = analyzedAsset.metadata) else current
+                        }
+                        updateState(currentProject.copy(mediaAssets = updatedAssets), markDirty = false)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    CrashDiagnostics.recordFailure(contextRef, "Source metadata reanalysis failed", "metadata reanalysis", error)
+                } finally {
+                    withContext(NonCancellable + Dispatchers.Main.immediate) { cadenceReanalysisJobs.remove(key) }
+                }
+            }
+        }
+    }
+
     /** Re-probes legacy projects whose schema predates the persisted timestamp-cadence result. */
     private fun reanalyzeUnverifiedVideoCadence(project: TimelineProject) {
         project.mediaAssets

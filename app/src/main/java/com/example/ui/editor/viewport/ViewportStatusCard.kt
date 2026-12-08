@@ -21,6 +21,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import com.example.diagnostics.CrashDiagnostics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,6 +40,7 @@ import com.example.timeline.media.ProxyStatus
 fun ViewportStatusCard(
     currentAsset: MediaAsset?,
     playerError: String?,
+    playbackFailure: com.example.timeline.engine.preview.PreviewPlaybackFailure?,
     engineType: PreviewEngineType,
     isProxySource: Boolean = false,
     onRequestProxy: (String) -> Unit,
@@ -45,6 +50,8 @@ fun ViewportStatusCard(
 ) {
     if (currentAsset == null && playerError == null) return
 
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val proxyFailure = currentAsset?.takeIf { it.proxyStatus == ProxyStatus.FAILED }
         ?.errorMessage?.takeIf(String::isNotBlank)
     var showDetails by remember(playerError, currentAsset?.assetId, proxyFailure) { mutableStateOf(false) }
@@ -116,7 +123,15 @@ fun ViewportStatusCard(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showDetails = false }) { Text("Close") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        val reports = CrashDiagnostics.getRecentReports(context)
+                        val text = if (reports.isNotEmpty()) reports.joinToString("\n\n---\n\n")
+                            else playbackFailure?.toDiagnosticReport() ?: redactPlaybackError(detailMessage)
+                        clipboard.setText(AnnotatedString(text.take(48_000)))
+                    }) { Text("Copy diagnostics") }
+                    TextButton(onClick = { showDetails = false }) { Text("Close") }
+                }
             },
             dismissButton = {
                 if (playerError != null) {

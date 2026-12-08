@@ -62,6 +62,7 @@ android {
     targetSdk = 36
     versionCode = providers.gradleProperty("testVersionCode").orElse("1").get().toInt()
     versionName = "1.0"
+    buildConfigField("String", "GIT_COMMIT", "\"${System.getenv("GITHUB_SHA")?.take(12) ?: "unknown"}\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

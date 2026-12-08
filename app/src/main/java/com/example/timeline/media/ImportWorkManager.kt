@@ -3,6 +3,7 @@ package com.example.timeline.media
 import android.content.Context
 import android.net.Uri
 import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -30,6 +31,8 @@ class ImportWorkManager(private val context: Context) {
             .putInt(ProxyGenerationWorker.KEY_MAX_DIMENSION, maxDimension.coerceIn(240, 3840))
             .putBoolean(ProxyGenerationWorker.KEY_HAS_AUDIO, asset.metadata.hasAudio)
             .putBoolean(ProxyGenerationWorker.KEY_SOURCE_HDR, asset.metadata.videoStreams.any { it.isHdr })
+            .putInt(ProxyGenerationWorker.KEY_SOURCE_BIT_DEPTH, asset.metadata.videoStreams.firstNotNullOfOrNull { it.bitDepth } ?: -1)
+            .putInt(ProxyGenerationWorker.KEY_SOURCE_COLOR_TRANSFER, asset.metadata.videoStreams.firstNotNullOfOrNull { it.colorTransfer } ?: -1)
             .build()
 
         return OneTimeWorkRequestBuilder<ProxyGenerationWorker>()
@@ -38,8 +41,13 @@ class ImportWorkManager(private val context: Context) {
             .build()
     }
 
+    /** Serialize proxy encoders process-wide; this bounds proxy/proxy codec overlap, not export overlap. */
     fun enqueueProxyRequest(request: OneTimeWorkRequest) {
-        workManager.enqueue(request)
+        workManager.enqueueUniqueWork(
+            "cinema_cut_proxy_encoder_serial_queue",
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            request
+        )
     }
 
     /** Kept as a convenience for callers that do not need to persist the request id first. */

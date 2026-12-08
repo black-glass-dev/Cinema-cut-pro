@@ -77,6 +77,9 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     private var currentMimeType: String? = null
     @Volatile private var playbackOperation: String = "idle"
     @Volatile private var currentUsingProxy: Boolean = false
+    @Volatile private var lastLoadedMimeType: String? = null
+    @Volatile private var lastLoadedUri: String? = null
+    @Volatile private var lastLoadedWasProxy: Boolean? = null
     private var videoEffectsActive = false
     private var colorGradePreviewMode = false
     private var latestEvaluatedParams: VideoAdjustmentParams = VideoAdjustmentParams.default()
@@ -345,8 +348,22 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         return sanitized.take(512)
     }
 
+    private fun sanitizeDiagnosticStack(stack: String, sourceUri: Uri?): String {
+        var value = stack
+        if (sourceUri != null) {
+            val safeAuthority = sourceUri.authority?.let { "${sourceUri.scheme}://$it" }
+                ?: "${sourceUri.scheme ?: "source"} URI"
+            sourceUri.toString().takeIf(String::isNotBlank)?.let { value = value.replace(it, safeAuthority) }
+            sourceUri.path?.takeIf(String::isNotBlank)?.let { value = value.replace(it, "[source path]") }
+        }
+        return value
+            .replace(Regex("(?:content|file)://[^\\s,)]+", RegexOption.IGNORE_CASE), "[media-uri]")
+            .replace(Regex("/(?:data|storage|sdcard|mnt)/[^\\s,)]+", RegexOption.IGNORE_CASE), "[device-path]")
+            .take(18_000)
+    }
+
     private fun toPlaybackFailure(error: PlaybackException): PreviewPlaybackFailure {
-        val sourceUri = currentUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        val sourceUri = (currentUri ?: lastLoadedUri)?.let { runCatching { Uri.parse(it) }.getOrNull() }
         val cause = generateSequence(error.cause) { it.cause }
             .firstOrNull { nested ->
                 val type = nested.javaClass.simpleName.lowercase()
@@ -379,17 +396,18 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         val stackText = java.io.StringWriter().also { writer ->
             java.io.PrintWriter(writer).use { error.printStackTrace(it) }
         }.toString()
-        val inferredStage = when {
-            playbackOperation != "idle" -> playbackOperation
-            exoPlayer.playbackState == Player.STATE_ENDED -> "end-of-stream"
-            exoPlayer.playbackState == Player.STATE_BUFFERING -> "source open / decode"
-            else -> "decode / frame processing"
-        }
+        val inferredStage = inferPlaybackFailureStage(
+            causeChain = chainText,
+            stackTrace = stackText,
+            operation = playbackOperation,
+            playbackEnded = exoPlayer.playbackState == Player.STATE_ENDED,
+            buffering = exoPlayer.playbackState == Player.STATE_BUFFERING
+        )
         return PreviewPlaybackFailure(
             engineType = engineType,
             uriScheme = sourceUri?.scheme,
             uriAuthority = sourceUri?.authority,
-            mimeType = currentMimeType,
+            mimeType = currentMimeType ?: lastLoadedMimeType,
             errorCode = error.errorCode,
             message = sanitizeSourceDetail(error.message, sourceUri) ?: error.javaClass.simpleName,
             causeType = cause?.javaClass?.simpleName,
@@ -398,9 +416,18 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             errorCodeName = error.errorCodeName,
             failureStage = inferredStage,
             causeChain = chainText,
-            diagnosticStackTrace = stackText,
+            diagnosticStackTrace = sanitizeDiagnosticStack(stackText, sourceUri),
             operationPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
-            sourceKind = if (currentUri == null) "none" else if (currentUsingProxy) "proxy" else "original"
+            sourceKind = when {
+                currentUri != null && currentUsingProxy -> "proxy"
+                currentUri != null -> "original"
+                lastLoadedWasProxy == true -> "last source proxy; current source cleared"
+                lastLoadedWasProxy == false -> "last source original; current source cleared"
+                else -> "unknown"
+            },
+            fallbackReason = if (causeChain.contains("VideoFrameProcessing", ignoreCase = true) ||
+                causeChain.contains("shader", ignoreCase = true)
+            ) "video effect failure; fallback policy may hand off to another engine" else "no fallback reason recorded"
         )
     }
 
@@ -530,11 +557,14 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     ) {
         if (released.get()) return
         val safePositionMs = sourcePositionMs.coerceAtLeast(0L)
-        playbackOperation = if (currentUri == uriString) "source switch / seek" else "source open"
+        playbackOperation = if (currentUri == uriString) "seek / source update" else "source open"
         currentUsingProxy = useProxy
+        lastLoadedWasProxy = useProxy
         latestEvaluatedParams = evaluatedParams ?: VideoAdjustmentParams.default()
         warmLutForPreview(latestEvaluatedParams)
         val normalizedMimeType = mimeType?.substringBefore(';')?.trim()?.takeIf(String::isNotBlank)
+        lastLoadedMimeType = normalizedMimeType
+        lastLoadedUri = uriString
         if (com.example.BuildConfig.DEBUG) {
             android.util.Log.d("PLAYER_MEDIA3", "Loading ${normalizedMimeType ?: "unknown media"} at $safePositionMs ms; proxy=$useProxy")
         }

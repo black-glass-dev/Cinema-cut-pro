@@ -1127,7 +1127,7 @@ class Media3TransformerBackend internal constructor(
             if (!isImage && asset.metadata.isVariableFrameRate) {
                 errors += "Variable-frame-rate media cannot be conformed to project FPS by this Media3 path yet; export is blocked and the original remains unchanged."
             } else if (!isImage && !asset.metadata.variableFrameRateDetectionComplete) {
-                errors += "Video timestamp cadence is unverified; reanalyze the source before export."
+                errors += "${asset.displayName}: video timestamp cadence is unverified; use Reanalyze sources in Export details, then review the updated result."
             }
             // MotionCam metadata describes high-bit-depth Bayer sensor samples, not an encoded
             // HDR/log video track. Its explicit bridge develops those samples to 8-bit SDR before
@@ -1141,7 +1141,7 @@ class Media3TransformerBackend internal constructor(
                             it.colorTransfer != MediaFormat.COLOR_TRANSFER_SDR_VIDEO
                     }
                 ) {
-                    errors += "A greater-than-8-bit source has no verified SDR transfer metadata; export is blocked to avoid incorrect color conversion."
+                    errors += "${asset.displayName}: greater-than-8-bit video has no verified SDR transfer metadata. Reanalyze sources; if still unknown, export remains blocked until an explicitly supported input color interpretation is available."
                 }
             }
             if (!isMedia3CompositorTransformSupported(

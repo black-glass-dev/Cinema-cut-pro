@@ -351,7 +351,11 @@ fun ChromaProApp() {
     }
 
     if (showExportDialog && route == AppRoute.EDITOR.name) {
-        ExportScreen(project = timelineUiState.project, onDismiss = { showExportDialog = false })
+        ExportScreen(
+            project = timelineUiState.project,
+            onDismiss = { showExportDialog = false },
+            onReanalyzeSources = timelineViewModel::reanalyzeUnverifiedVideoMetadata
+        )
     }
     if (showSettingsDialog) {
         var durationDraft by remember(timelineUiState.project.id, showSettingsDialog) {

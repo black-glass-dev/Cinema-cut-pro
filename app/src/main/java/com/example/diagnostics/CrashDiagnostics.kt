@@ -11,11 +11,18 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.system.exitProcess
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /** Persists the last Java crash and import-stage breadcrumb so a user can copy it after relaunch. */
 object CrashDiagnostics {
     private const val PREFS_NAME = "crash_diagnostics"
     private const val KEY_REPORT = "last_report"
+    private const val KEY_HISTORY = "recent_reports"
+    private const val MAX_HISTORY_COUNT = 5
+    private const val MAX_HISTORY_ITEM_LENGTH = 8_000
     private const val KEY_IMPORT_ACTIVE = "import_active"
     private const val KEY_IMPORT_STAGE = "import_stage"
     private const val KEY_LAST_STAGE = "last_import_stage"
@@ -23,6 +30,7 @@ object CrashDiagnostics {
 
     @Volatile private var initialized = false
     private val initializationLock = Any()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun initialize(context: Context) {
         if (initialized) return
@@ -34,17 +42,15 @@ object CrashDiagnostics {
             val priorReport = preferences.getString(KEY_REPORT, null)
             if (importWasActive && priorReport.isNullOrBlank()) {
                 val stage = preferences.getString(KEY_IMPORT_STAGE, "unknown import stage") ?: "unknown import stage"
-                preferences.edit()
-                    .putString(
-                        KEY_REPORT,
-                        formatReport(
-                            context = appContext,
-                            title = "App stopped unexpectedly during media import",
-                            detail = "The previous process ended before the import finished. Last recorded stage: $stage. " +
-                                "This can indicate an Android/native crash; no Java stack trace was available."
-                        )
+                saveReport(
+                    appContext,
+                    formatReport(
+                        context = appContext,
+                        title = "App stopped unexpectedly during media import",
+                        detail = "The previous process ended before the import finished. Last recorded stage: $stage. " +
+                            "This can indicate an Android/native crash; no Java stack trace was available."
                     )
-                    .commit()
+                )
             }
             if (importWasActive) {
                 preferences.edit().putBoolean(KEY_IMPORT_ACTIVE, false).commit()
@@ -67,9 +73,7 @@ object CrashDiagnostics {
                     append(stack)
                 }
                 try {
-                    preferences.edit()
-                        .putString(KEY_REPORT, formatReport(appContext, title, details))
-                        .commit()
+                    saveReport(appContext, formatReport(appContext, title, details), synchronous = true)
                 } catch (storeFailure: Throwable) {
                     Log.e("CrashDiagnostics", "Could not persist uncaught crash diagnostics", storeFailure)
                 }
@@ -114,25 +118,25 @@ object CrashDiagnostics {
 
     /** Persist a handled playback/proxy/export failure without pretending it was an app crash or ANR. */
     fun recordHandledFailure(context: Context, title: String, stage: String, details: String) {
-        val preferences = preferences(context)
-        preferences.edit()
-            .putString(KEY_REPORT, formatReport(context.applicationContext, title, "Stage: $stage\\n$details"))
-            .putString(KEY_LAST_STAGE, stage)
-            .commit()
+        val appContext = context.applicationContext
+        ioScope.launch {
+            saveReport(appContext, formatReport(appContext, title, "Stage: $stage\n$details"))
+            preferences(appContext).edit().putString(KEY_LAST_STAGE, stage).apply()
+        }
     }
 
     fun recordFailure(context: Context, title: String, stage: String, error: Throwable) {
+        val appContext = context.applicationContext
         val details = buildString {
             appendLine("Stage: $stage")
             appendLine("Exception: ${error.javaClass.name}: ${error.message.orEmpty()}")
             val stack = StringWriter().also { writer -> error.printStackTrace(PrintWriter(writer)) }.toString()
             append(stack)
         }
-        val preferences = preferences(context)
-        preferences.edit()
-            .putString(KEY_REPORT, formatReport(context.applicationContext, title, details))
-            .putString(KEY_LAST_STAGE, stage)
-            .commit()
+        ioScope.launch {
+            saveReport(appContext, formatReport(appContext, title, details))
+            preferences(appContext).edit().putString(KEY_LAST_STAGE, stage).apply()
+        }
     }
 
     fun hasReport(context: Context): Boolean =
@@ -149,8 +153,32 @@ object CrashDiagnostics {
         )
     }
 
+    fun getRecentReports(context: Context): List<String> {
+        val raw = preferences(context).getString(KEY_HISTORY, null) ?: return emptyList()
+        return runCatching {
+            val json = org.json.JSONArray(raw)
+            (0 until json.length()).mapNotNull { json.optString(it).takeIf(String::isNotBlank) }
+        }.getOrDefault(emptyList())
+    }
+
     fun clearReport(context: Context) {
-        preferences(context).edit().remove(KEY_REPORT).commit()
+        preferences(context).edit().remove(KEY_REPORT).remove(KEY_HISTORY).commit()
+    }
+
+    private fun saveReport(context: Context, report: String, synchronous: Boolean = false) {
+        val prefs = preferences(context)
+        synchronized(initializationLock) {
+            val previous = getRecentReports(context)
+            val history = (listOf(report.take(MAX_HISTORY_ITEM_LENGTH)) + previous)
+                .distinct()
+                .take(MAX_HISTORY_COUNT)
+            val array = org.json.JSONArray()
+            history.forEach(array::put)
+            val editor = prefs.edit()
+                .putString(KEY_REPORT, report)
+                .putString(KEY_HISTORY, array.toString())
+            if (synchronous) editor.commit() else editor.apply()
+        }
     }
 
     private fun preferences(context: Context): SharedPreferences =

@@ -76,6 +76,7 @@ private fun createStagingExportFile(context: android.content.Context, outputName
 fun ExportScreen(
     project: TimelineProject,
     onDismiss: () -> Unit,
+    onReanalyzeSources: () -> Unit = {},
     viewModel: ExportSettingsViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -289,8 +290,9 @@ fun ExportScreen(
                                 )
                             },
                             confirmButton = {
-                                TextButton(onClick = { showValidationDetails = false }) {
-                                    Text("Close")
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = onReanalyzeSources) { Text("Reanalyze sources") }
+                                    TextButton(onClick = { showValidationDetails = false }) { Text("Close") }
                                 }
                             }
                         )

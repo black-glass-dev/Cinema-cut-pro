@@ -277,7 +277,7 @@ fun MediaAssetItem(
                     val codec = asset.metadata.videoStreams.firstOrNull()?.codecName ?: asset.metadata.audioStreams.firstOrNull()?.codecMime ?: "Unknown"
 
                     Text(
-                        text = "${w}x${h} $fpsLabel",
+                        text = "${if (w > 0 && h > 0) "${w}x${h}" else "dimensions unknown"} $fpsLabel",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

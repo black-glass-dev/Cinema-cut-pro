@@ -62,7 +62,7 @@ fun ColorTransformPanel(
                     val fps = it.frameRate?.fpsAsFloat?.let { value -> String.format(Locale.US, "%.0fp", value) } ?: "—p"
                     "${it.width}×${it.height} · $fps"
                 } ?: "Resolution —"
-                val depthChroma = "${videoStream?.bitDepth?.let { "${it}-bit" } ?: "—bit"} · ${videoStream?.chromaSubsampling ?: "4:2:0"}"
+                val depthChroma = "${videoStream?.bitDepth?.let { "${it}-bit" } ?: "—bit"} · ${videoStream?.chromaSubsampling ?: "chroma unknown"}"
                 val logName = params.inputLogProfile.displayName.let { "Log: $it" }
                 val signal = videoStream?.let { when { it.isHdr && it.isLog -> "HDR / Log"; it.isHdr -> "HDR"; it.isLog -> "Log"; else -> "SDR" } } ?: "SDR"
                 val gpu = when (precisionTier) {

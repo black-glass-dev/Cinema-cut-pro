@@ -297,6 +297,10 @@ class TimelinePreviewController(private val context: Context) {
         val oldEngine = previewEngine
         var candidateEngine: PreviewEngine? = null
 
+        // Stop active decoder work before Compose replaces its output view. In particular, an
+        // actively rendering Media3 TextureView can make its detach callback wait on a busy
+        // playback looper. The new engine resumes below if playback was active.
+        oldEngine.pause()
         try {
             val newEngine = createEngine(context, type)
             candidateEngine = newEngine
@@ -350,9 +354,9 @@ class TimelinePreviewController(private val context: Context) {
                 }
             }
         } catch (error: LinkageError) {
-            recoverFailedEngineSwitch(type, oldEngine, candidateEngine, error)
+            recoverFailedEngineSwitch(type, oldEngine, candidateEngine, error, wasPlaying)
         } catch (error: Exception) {
-            recoverFailedEngineSwitch(type, oldEngine, candidateEngine, error)
+            recoverFailedEngineSwitch(type, oldEngine, candidateEngine, error, wasPlaying)
         }
     }
 
@@ -360,7 +364,8 @@ class TimelinePreviewController(private val context: Context) {
         requestedType: PreviewEngineType,
         oldEngine: PreviewEngine,
         candidateEngine: PreviewEngine?,
-        error: Throwable
+        error: Throwable,
+        resumePlayback: Boolean
     ) {
         runCatching { candidateEngine?.release() }
         if (com.example.BuildConfig.DEBUG) {
@@ -375,6 +380,7 @@ class TimelinePreviewController(private val context: Context) {
         ) {
             switchEngineType(PreviewEngineType.MEDIA3_FALLBACK)
         }
+        if (resumePlayback) previewEngine.play()
     }
 
     fun loadProject(project: TimelineProject) {

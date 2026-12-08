@@ -387,9 +387,10 @@ fun VideoViewportSection(
         )
         ViewportStatusCard(
             currentAsset = currentProjectAsset,
-            playerError = playerError,
-            engineType = engineType,
-            isProxySource = activeSourceIsProxy,
+                playerError = playerError,
+                playbackFailure = playbackFailure,
+                engineType = engineType,
+                isProxySource = activeSourceIsProxy,
             onRequestProxy = { assetId ->
                 previewSettings.previewResolution.proxyMaxDimension?.let { timelineViewModel.generateProxy(assetId, it) }
             },

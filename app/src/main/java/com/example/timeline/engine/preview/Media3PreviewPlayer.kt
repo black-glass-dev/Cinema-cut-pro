@@ -425,8 +425,8 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
                 lastLoadedWasProxy == false -> "last source original; current source cleared"
                 else -> "unknown"
             },
-            fallbackReason = if (causeChain.contains("VideoFrameProcessing", ignoreCase = true) ||
-                causeChain.contains("shader", ignoreCase = true)
+            fallbackReason = if (chainText.contains("VideoFrameProcessing", ignoreCase = true) ||
+                chainText.contains("shader", ignoreCase = true)
             ) "video effect failure; fallback policy may hand off to another engine" else "no fallback reason recorded"
         )
     }

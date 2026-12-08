@@ -18,6 +18,14 @@ class Media3TransformerBackendValidationRulesTest {
     }
 
     @Test
+    fun coalescedVideoSequenceRetainsAudioOnlyFromItsOriginalBaseTrack() {
+        assertFalse(shouldRemoveClipAudio(includeAudio = true, clipTrackIndex = 0, audioTrackIndex = 0, isImage = false))
+        assertTrue(shouldRemoveClipAudio(includeAudio = true, clipTrackIndex = 1, audioTrackIndex = 0, isImage = false))
+        assertTrue(shouldRemoveClipAudio(includeAudio = true, clipTrackIndex = 0, audioTrackIndex = 0, isImage = true))
+        assertTrue(shouldRemoveClipAudio(includeAudio = false, clipTrackIndex = 0, audioTrackIndex = 0, isImage = false))
+    }
+
+    @Test
     fun staticScaleOpacityAndInFramePositionAreExportableButUnsupportedGeometryIsRejected() {
         assertTrue(isMedia3CompositorTransformSupported(ClipTransform.defaultTransform()))
         assertTrue(

@@ -106,6 +106,13 @@ internal fun shouldIncludeEmbeddedAudio(
     clipHasAudio: List<Boolean>
 ): Boolean = settings.includeAudio && !trackMuted && clipHasAudio.isNotEmpty() && clipHasAudio.all { it }
 
+internal fun shouldRemoveClipAudio(
+    includeAudio: Boolean,
+    clipTrackIndex: Int,
+    audioTrackIndex: Int?,
+    isImage: Boolean
+): Boolean = !includeAudio || audioTrackIndex == null || clipTrackIndex != audioTrackIndex || isImage
+
 /** Map source presentation timestamps through the clip trim and timeline in-point. */
 internal fun sourcePresentationTimeToTimelineFrame(
     presentationTimeUs: Long,
@@ -460,15 +467,15 @@ class Media3TransformerBackend internal constructor(
                     }
                 }
             } else null
-            // Adjacent video rows with no overlapping clips can reuse one sequence/decoder input.
-            // This keeps dense image-layer timelines inside Media3/GL's practical input limits,
-            // especially for 4K projects, while preserving stacking order wherever clips overlap.
+            // Video rows with disjoint active intervals share one Media3 video input. Keep audio
+            // attached only to clips from the base track (below), so this coalescing also applies
+            // when that sequence carries audio. Overlapping rows remain separate compositor inputs.
             val compositionTracks = coalesceAdjacentNonOverlappingTracks(
-                tracks = plan.tracks,
-                preserveFirstTrack = plan.includeAudio
+                tracks = plan.tracks
             )
+            val audioTrackProjectIndex = plan.tracks.firstOrNull()?.clips?.firstOrNull()?.projectTrackIndex
             val sequences = compositionTracks.mapIndexed { trackIndex, trackPlan ->
-                val isAudioTrack = plan.includeAudio && trackIndex == 0
+                val isAudioTrack = plan.includeAudio && trackPlan.clips.any { it.projectTrackIndex == audioTrackProjectIndex }
                 val sequenceBuilder = EditedMediaItemSequence.Builder(
                     if (isAudioTrack) {
                         setOf(androidx.media3.common.C.TRACK_TYPE_AUDIO, androidx.media3.common.C.TRACK_TYPE_VIDEO)
@@ -566,7 +573,12 @@ class Media3TransformerBackend internal constructor(
                         )
                     }
                     val editedItemBuilder = EditedMediaItem.Builder(sourceItem)
-                        .setRemoveAudio(!isAudioTrack || clipPlan.isImage)
+                        .setRemoveAudio(shouldRemoveClipAudio(
+                            includeAudio = plan.includeAudio,
+                            clipTrackIndex = clipPlan.projectTrackIndex,
+                            audioTrackIndex = audioTrackProjectIndex,
+                            isImage = clipPlan.isImage
+                        ))
                         .setEffects(Effects(emptyList(), videoEffects))
                     if (clipPlan.isImage) {
                         editedItemBuilder
@@ -1359,8 +1371,7 @@ class Media3TransformerBackend internal constructor(
     }
 
     private fun coalesceAdjacentNonOverlappingTracks(
-        tracks: List<ExportVideoTrackPlan>,
-        preserveFirstTrack: Boolean
+        tracks: List<ExportVideoTrackPlan>
     ): List<ExportVideoTrackPlan> {
         val lanes = mutableListOf<ExportVideoTrackPlan>()
         val laneIntervals = mutableListOf<List<Pair<Long, Long>>>()
@@ -1370,8 +1381,7 @@ class Media3TransformerBackend internal constructor(
             }
             val previousLane = lanes.lastOrNull()
             val previousIntervals = laneIntervals.lastOrNull()
-            val primaryLaneMustStaySeparate = preserveFirstTrack && index > 0 && lanes.size == 1
-            if (previousLane != null && previousIntervals != null && !primaryLaneMustStaySeparate &&
+            if (previousLane != null && previousIntervals != null &&
                 trackIntervalsCanShareRenderInput(previousIntervals, intervals)
             ) {
                 lanes[lanes.lastIndex] = previousLane.copy(

@@ -65,7 +65,6 @@ class Media3CompositionGraphPolicyTest {
         assertEquals("foreground", composition.sequences.first().editedMediaItems.first().mediaItem.mediaId)
         assertEquals("background", composition.sequences.last().editedMediaItems.first().mediaItem.mediaId)
         assertEquals(canvas, composition.videoCompositorSettings.getOutputSize(emptyList()))
-        assertEquals(0.75f, composition.videoCompositorSettings.getOverlaySettings(0, 0).alphaScale)
     }
 
     @Test

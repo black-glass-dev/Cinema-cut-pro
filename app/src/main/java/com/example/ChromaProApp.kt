@@ -100,6 +100,11 @@ fun ChromaProApp() {
     CrashDiagnostics.initialize(appContext)
     var diagnosticReport by remember(appContext) { mutableStateOf(CrashDiagnostics.getReport(appContext)) }
     var showDiagnosticsDialog by remember(appContext) { mutableStateOf(CrashDiagnostics.hasReport(appContext)) }
+    LaunchedEffect(appContext) {
+        CrashDiagnostics.refreshPendingExportExit(appContext)
+        diagnosticReport = CrashDiagnostics.getReport(appContext)
+        if (CrashDiagnostics.hasReport(appContext)) showDiagnosticsDialog = true
+    }
     val timelineViewModel: TimelineViewModel = viewModel(
         factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -499,7 +504,7 @@ fun ChromaProApp() {
                     androidx.compose.material3.HorizontalDivider()
                     Text("Diagnostics", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "If the app closes or import/preview fails, open this report and copy it here.",
+                        "If the app closes during export or media import, open this report and copy it. No diagnostics are sent automatically.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

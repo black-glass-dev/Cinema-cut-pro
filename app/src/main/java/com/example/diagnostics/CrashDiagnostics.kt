@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Persists the last Java crash and import-stage breadcrumb so a user can copy it after relaunch. */
 object CrashDiagnostics {
@@ -26,7 +27,15 @@ object CrashDiagnostics {
     private const val KEY_IMPORT_ACTIVE = "import_active"
     private const val KEY_IMPORT_STAGE = "import_stage"
     private const val KEY_LAST_STAGE = "last_import_stage"
+    private const val KEY_EXPORT_ACTIVE = "export_active"
+    private const val KEY_EXPORT_STARTED = "export_started_ms"
+    private const val KEY_EXPORT_STAGE = "export_stage"
+    private const val KEY_EXPORT_STAGE_AT = "export_stage_at_ms"
+    private const val KEY_EXPORT_OUTPUT_NAME = "export_output_name"
+    private const val KEY_EXPORT_PROCESS = "export_process"
+    private const val KEY_EXPORT_PID = "export_pid"
     private const val MAX_REPORT_LENGTH = 48_000
+    private const val MAX_EXPORT_STAGE_LENGTH = 80
 
     @Volatile private var initialized = false
     private val initializationLock = Any()
@@ -91,6 +100,119 @@ object CrashDiagnostics {
             }
             initialized = true
         }
+    }
+
+    suspend fun refreshPendingExportExit(context: Context) = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val prefs = preferences(appContext)
+        synchronized(initializationLock) { inspectPreviousExportExit(appContext, prefs) }
+    }
+
+    /** Durable export breadcrumbs use only coarse stage names and a staging basename, never project/media metadata. */
+    fun beginExport(context: Context, outputFile: java.io.File, stage: String = "queued") {
+        val prefs = preferences(context)
+        prefs.edit()
+            .putBoolean(KEY_EXPORT_ACTIVE, true)
+            .putLong(KEY_EXPORT_STARTED, System.currentTimeMillis())
+            .putString(KEY_EXPORT_STAGE, safeExportStage(stage))
+            .putLong(KEY_EXPORT_STAGE_AT, System.currentTimeMillis())
+            .putString(KEY_EXPORT_OUTPUT_NAME, outputFile.name.take(160))
+            .putString(KEY_EXPORT_PROCESS, if (Build.VERSION.SDK_INT >= 28) android.app.Application.getProcessName() else context.packageName)
+            .putInt(KEY_EXPORT_PID, android.os.Process.myPid())
+            .commit()
+    }
+
+    fun updateExportStage(context: Context, stage: String) {
+        preferences(context).edit()
+            .putString(KEY_EXPORT_STAGE, safeExportStage(stage))
+            .putLong(KEY_EXPORT_STAGE_AT, System.currentTimeMillis())
+            .commit()
+    }
+
+    fun finishExport(context: Context, terminalStatus: String) {
+        val status = safeExportStage(terminalStatus)
+        preferences(context).edit()
+            .putBoolean(KEY_EXPORT_ACTIVE, false)
+            .putString(KEY_EXPORT_STAGE, "terminal:$status")
+            .putLong(KEY_EXPORT_STAGE_AT, System.currentTimeMillis())
+            .remove(KEY_EXPORT_STARTED)
+            .remove(KEY_EXPORT_OUTPUT_NAME)
+            .remove(KEY_EXPORT_PROCESS)
+            .remove(KEY_EXPORT_PID)
+            .commit()
+    }
+
+    private fun safeExportStage(stage: String): String =
+        stage.replace(Regex("[^A-Za-z0-9 _:/.-]"), "_").take(MAX_EXPORT_STAGE_LENGTH).ifBlank { "unknown" }
+
+    @android.annotation.TargetApi(30)
+    private fun inspectPreviousExportExit(context: Context, prefs: SharedPreferences) {
+        if (!prefs.getBoolean(KEY_EXPORT_ACTIVE, false)) return
+        val started = prefs.getLong(KEY_EXPORT_STARTED, 0L)
+        val stage = prefs.getString(KEY_EXPORT_STAGE, "unknown") ?: "unknown"
+        val stageAt = prefs.getLong(KEY_EXPORT_STAGE_AT, 0L)
+        val outputName = prefs.getString(KEY_EXPORT_OUTPUT_NAME, null)
+        val expectedProcess = prefs.getString(KEY_EXPORT_PROCESS, context.packageName) ?: context.packageName
+        val expectedPid = prefs.getInt(KEY_EXPORT_PID, -1)
+        val exits = if (Build.VERSION.SDK_INT >= 30) {
+            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            runCatching { manager?.getHistoricalProcessExitReasons(context.packageName, 0, 16).orEmpty() }.getOrDefault(emptyList())
+        } else emptyList()
+        val matched = exits.firstOrNull { info ->
+            info.timestamp >= started && info.timestamp <= System.currentTimeMillis() &&
+                info.processName == expectedProcess && info.pid == expectedPid
+        }
+        val classification = matched?.let(::classifyExitReason) ?: "unknown / no correlated process-exit record"
+        val traceNote = matched?.let { info ->
+            val traceAvailable = runCatching { info.traceInputStream?.use { true } ?: false }.getOrDefault(false)
+            when {
+                !traceAvailable -> "OS trace: unavailable."
+                info.reason == android.app.ApplicationExitInfo.REASON_CRASH_NATIVE ->
+                    "OS trace: native tombstone stream exists, but it is protobuf and was not parsed or attached."
+                else -> "OS trace: stream exists but was not copied or interpreted in this diagnostic."
+            }
+        } ?: "OS trace: unavailable."
+        val matchedProcess = matched?.processName?.take(160) ?: "none"
+        val exitTime = matched?.timestamp?.let { SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(it)) } ?: "none"
+        val report = formatReport(
+            context,
+            if (matched == null) "Export was pending at previous launch; process exit could not be correlated" else "Export process ended unexpectedly",
+            buildString {
+                appendLine("Build commit: ${com.example.BuildConfig.GIT_COMMIT}")
+                appendLine("Export started: ${if (started > 0) started else "unknown"} (UTC epoch ms)")
+                appendLine("Last durable stage: $stage (recorded at ${if (stageAt > 0L) stageAt else "unknown"} UTC epoch ms)")
+                appendLine("Exit classification: $classification")
+                if (Build.VERSION.SDK_INT < 30) appendLine("OS process-exit metadata requires Android 11 / API 30 or newer.")
+                appendLine("Exit process: $matchedProcess")
+                appendLine("Exit time: $exitTime")
+                appendLine("$traceNote")
+                appendLine("No trace was uploaded or shared. This record is based on OS exit metadata and may not prove the export caused process death.")
+            }
+        )
+        saveReport(context, report, synchronous = true)
+        outputName?.let { deleteIncompleteStagingOutput(context, it) }
+        prefs.edit().putBoolean(KEY_EXPORT_ACTIVE, false).remove(KEY_EXPORT_STARTED).remove(KEY_EXPORT_OUTPUT_NAME).remove(KEY_EXPORT_PROCESS).commit()
+    }
+
+    @android.annotation.TargetApi(30)
+    private fun classifyExitReason(info: android.app.ApplicationExitInfo): String = when (info.reason) {
+        android.app.ApplicationExitInfo.REASON_CRASH -> "Java app crash"
+        android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
+        android.app.ApplicationExitInfo.REASON_ANR -> "ANR"
+        android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "low memory"
+        android.app.ApplicationExitInfo.REASON_OTHER -> "other"
+        else -> "unknown (reason code ${info.reason})"
+    }
+
+    private fun deleteIncompleteStagingOutput(context: Context, basename: String) {
+        if (basename.isBlank() || basename != java.io.File(basename).name) return
+        val movies = context.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)
+            ?: java.io.File(context.filesDir, android.os.Environment.DIRECTORY_MOVIES)
+        val staging = java.io.File(movies, ".cinema_cut_pro_staging")
+        val candidate = java.io.File(staging, basename)
+        val stagingCanonical = runCatching { staging.canonicalFile }.getOrNull() ?: return
+        val candidateCanonical = runCatching { candidate.canonicalFile }.getOrNull() ?: return
+        if (candidateCanonical.parentFile == stagingCanonical && candidateCanonical.isFile) candidateCanonical.delete()
     }
 
     fun beginImport(context: Context, stage: String) {

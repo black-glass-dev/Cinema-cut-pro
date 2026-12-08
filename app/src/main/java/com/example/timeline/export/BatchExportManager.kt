@@ -3,6 +3,7 @@ package com.example.timeline.export
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.example.diagnostics.CrashDiagnostics
 import com.example.timeline.core.TimelineProject
 import com.example.timeline.export.backend.ExportBackend
 import com.example.timeline.export.backend.ExportBackendFactory
@@ -142,6 +143,7 @@ object BatchExportManager {
         val startTimeMs = System.currentTimeMillis()
         var selectedBackend: ExportBackend? = null
         var shouldAdvanceQueue = false
+        CrashDiagnostics.beginExport(serviceContext, outputFile, "backend selection")
 
         try {
             val factory = ExportBackendFactory(serviceContext)
@@ -162,6 +164,7 @@ object BatchExportManager {
 
             // Backend constraints are shared with ExportSettingsViewModel. These remaining checks
             // are runtime-only source accessibility and free-space checks, not generic codec rules.
+            CrashDiagnostics.updateExportStage(serviceContext, "runtime validation")
             val validationErrors = com.example.timeline.export.validation.ExportValidator
                 .validate(serviceContext, project, settings)
             if (validationErrors.isNotEmpty()) {
@@ -180,6 +183,7 @@ object BatchExportManager {
                 outputUri = outputFile.absolutePath
             )
 
+            CrashDiagnostics.updateExportStage(serviceContext, "backend prepare")
             if (!backend.prepare(job)) {
                 val errorMsg = "The MP4 export backend could not prepare the output file."
                 ExportProgressRepository.updateState(ExportState.Error(errorMsg))
@@ -194,6 +198,7 @@ object BatchExportManager {
             var backendCompleted = false
             var totalFrames = 0L
 
+            CrashDiagnostics.updateExportStage(serviceContext, "render")
             backend.render(job) { progress ->
                 if (ExportCancelController.isCancelled) return@render
                 if (progress.totalFrames > 0L) totalFrames = progress.totalFrames
@@ -259,6 +264,7 @@ object BatchExportManager {
                     android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q -> "Movies/CinemaCutPro"
                     else -> "App storage"
                 }
+                CrashDiagnostics.updateExportStage(serviceContext, "publish")
                 val saveStartedAtMs = System.currentTimeMillis()
                 ExportProgressRepository.updateState(
                     ExportState.Exporting(
@@ -323,6 +329,8 @@ object BatchExportManager {
             }
         } catch (cancelled: CancellationException) {
             outputFile.delete()
+            shouldAdvanceQueue = true
+            CrashDiagnostics.finishExport(serviceContext, "cancelled")
             ExportProgressRepository.updateState(ExportState.Idle)
             throw cancelled
         } catch (failure: Exception) {
@@ -339,6 +347,7 @@ object BatchExportManager {
             outputFile.delete()
             shouldAdvanceQueue = true
         } finally {
+            if (shouldAdvanceQueue) CrashDiagnostics.finishExport(serviceContext, "finished")
             runCatching { selectedBackend?.release() }
             if (currentBackend === selectedBackend) currentBackend = null
             if (shouldAdvanceQueue) {

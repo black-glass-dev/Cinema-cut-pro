@@ -273,6 +273,74 @@ jobs:
           fi
           cat elf-alignment.log
 
+      - name: Preserve unstripped JNI symbols and ELF build IDs
+        if: ${{ steps.build_apk.outcome == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.publish_test_release == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-test-release]'))) }}
+        id: native_symbols
+        shell: bash
+        run: |
+          set -euo pipefail
+          readelf="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          symbols_dir="dist/native-symbols"
+          mkdir -p "$symbols_dir/unstripped"
+          python3 - "$readelf" "$apk" "$symbols_dir" <<'PY'
+          import re
+          import subprocess
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          readelf, apk_path, output = sys.argv[1:]
+          output = Path(output)
+          required = {
+              "libtransform_engine.so", "libffmpeg_decoder.so", "libmotioncam_preview.so",
+              "libexport_core.so", "libnative_timeline_core.so", "libnative_color_engine_jni.so",
+          }
+          candidates = list(Path("app/.cxx").rglob("*.so"))
+          by_id = {}
+          for path in candidates:
+              if path.name not in required:
+                  continue
+              sections = subprocess.run([readelf, "-S", str(path)], check=True, capture_output=True, text=True).stdout
+              if ".debug_info" not in sections:
+                  continue
+              notes = subprocess.run([readelf, "-n", str(path)], check=True, capture_output=True, text=True).stdout
+              match = re.search(r"Build ID: ([0-9a-fA-F]+)", notes)
+              if match:
+                  by_id.setdefault(path.name, []).append((match.group(1).lower(), path))
+          missing = sorted(required - by_id.keys())
+          if missing:
+              raise SystemExit("Missing unstripped debug ELF/build ID for: " + ", ".join(missing))
+
+          with zipfile.ZipFile(apk_path) as apk:
+              apk_libs = {Path(name).name: apk.read(name) for name in apk.namelist()
+                          if name.startswith("lib/arm64-v8a/") and name.endswith(".so")}
+          manifest = ["Unstripped Android JNI symbols for this exact debug APK", "APK: " + apk_path]
+          for name in sorted(required):
+              if name not in apk_libs:
+                  raise SystemExit(f"Expected JNI library is absent from APK: {name}")
+              temp = output / (name + ".apk-copy")
+              temp.write_bytes(apk_libs[name])
+              apk_notes = subprocess.run([readelf, "-n", str(temp)], check=True, capture_output=True, text=True).stdout
+              temp.unlink()
+              apk_id = re.search(r"Build ID: ([0-9a-fA-F]+)", apk_notes)
+              if not apk_id:
+                  raise SystemExit(f"APK ELF has no build ID: {name}")
+              match = next((item for item in by_id[name] if item[0] == apk_id.group(1).lower()), None)
+              if match is None:
+                  raise SystemExit(f"No unstripped symbol file matches APK build ID for {name}: {apk_id.group(1)}")
+              build_id, source = match
+              destination = output / "unstripped" / name
+              destination.write_bytes(source.read_bytes())
+              manifest.append(f"{name}  Build-ID={build_id}  source={source}")
+          (output / "BUILD_IDS.txt").write_text("\n".join(manifest) + "\n")
+          PY
+          archive="native-symbols-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}.tar.gz"
+          tar -czf "dist/${archive}" -C "$symbols_dir" .
+          sha256sum "dist/${archive}" > "dist/${archive}.sha256"
+          echo "archive=${archive}" >> "$GITHUB_OUTPUT"
+          echo "Prepared $(du -h "dist/${archive}" | cut -f1) of unstripped JNI symbols with APK-matched build IDs."
+
       - name: Surface APK assembly failure details
         if: ${{ failure() && steps.build_apk.outcome == 'failure' }}
         shell: bash
@@ -338,6 +406,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "dist/${apk_name}"
           sha256sum "dist/${apk_name}" > "dist/${apk_name}.sha256"
           echo "name=${apk_name}" >> "$GITHUB_OUTPUT"
+          echo "symbols=${{ steps.native_symbols.outputs.archive }}" >> "$GITHUB_OUTPUT"
           echo "tag=android-test-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       - name: Save APK as a workflow artifact
@@ -348,14 +417,17 @@ jobs:
           path: |
             dist/${{ steps.apk.outputs.name }}
             dist/${{ steps.apk.outputs.name }}.sha256
+            dist/${{ steps.apk.outputs.symbols }}
+            dist/${{ steps.apk.outputs.symbols }}.sha256
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
 
       - name: Publish test APK in GitHub Releases
         if: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_test_release == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-test-release]')) }}
         env:
           GH_TOKEN: ${{ github.token }}
           APK_NAME: ${{ steps.apk.outputs.name }}
+          SYMBOLS_NAME: ${{ steps.apk.outputs.symbols }}
           TAG_NAME: ${{ steps.apk.outputs.tag }}
         shell: bash
         run: |
@@ -366,4 +438,6 @@ jobs:
             --notes "Debug-signed arm64-v8a test build from commit ${GITHUB_SHA}. This is not a Play Store release. If Android rejects this as an update over an older test build, back up/export local projects first, then uninstall the older Cinema Cut Pro and retry; uninstalling may erase app-local data. This is a troubleshooting step, not a confirmed diagnosis. SHA-256 checksum is attached." \
             --prerelease \
             "dist/${APK_NAME}#Installable Android test APK" \
-            "dist/${APK_NAME}.sha256#SHA-256 checksum"
+            "dist/${APK_NAME}.sha256#SHA-256 checksum" \
+            "dist/${SYMBOLS_NAME}#Unstripped JNI symbols and build IDs for this APK" \
+            "dist/${SYMBOLS_NAME}.sha256#Native-symbol archive SHA-256 checksum"

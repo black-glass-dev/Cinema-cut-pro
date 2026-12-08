@@ -179,10 +179,10 @@ class Media3TransformerBackend internal constructor(
     override val backendType: ExportBackendType = ExportBackendType.MEDIA3_TRANSFORMER
 
     private val appContext = context.applicationContext
-    private val colorCapabilityProbe = colorCapabilityProbe ?: DeviceColorCapabilities(diagnosticsStage)
+    private val resolvedColorCapabilityProbe = colorCapabilityProbe ?: DeviceColorCapabilities(diagnosticsStage)
     private val colorCapabilitySnapshot: com.example.timeline.media.DeviceColorCapabilitySnapshot? by lazy(LazyThreadSafetyMode.NONE) {
         diagnosticsStage("capabilities: query display, GLES context and Android codecs")
-        runCatching { colorCapabilityProbe.probe(appContext) }.getOrNull()
+        runCatching { resolvedColorCapabilityProbe.probe(appContext) }.getOrNull()
     }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeExports = ConcurrentHashMap<String, ActiveExport>()

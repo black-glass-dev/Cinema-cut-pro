@@ -111,7 +111,7 @@ class RecordingEncoderFactoryTest {
                     else -> defaultValue(method.returnType)
                 }
             }
-        )
+        ) as Codec
 
         private fun defaultValue(type: Class<*>): Any? = when (type) {
             java.lang.Boolean.TYPE -> false

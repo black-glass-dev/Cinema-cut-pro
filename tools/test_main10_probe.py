@@ -59,6 +59,10 @@ with tempfile.TemporaryDirectory(prefix="main10-probe-") as td:
         assert (got["profileIdc"], got["lumaBitDepth"], got["chromaBitDepth"], got["chromaFormatIdc"]) == (expected, depth, depth, 1), got
         assert (got["width"], got["height"]) == (64, 48), got
         assert (got["width"], got["height"]) == (ref["width"], ref["height"]), (got, ref)
+        comparison = {"fixture": label, "ffprobe": ref, "nativeProbe": got}
+        serialized = json.dumps(comparison, sort_keys=True, separators=(",", ":"))
+        print("probe comparison:", serialized)
+        print("::notice title=HEVC fixture probe comparison::" + serialized.replace("%", "%25"))
         run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "null", "-"])
         if label == "main10":
             # FFmpeg default MP4 muxing writes moov after media data; require ffprobe and app probe to read it.

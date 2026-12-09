@@ -10,27 +10,23 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** Gives each Transformer its own application looper so blocking cancel/teardown never blocks UI. */
+/** Gives each Transformer its own application looper; blocking cancel is never run on UI. */
 internal class Media3TransformerLooper(name: String) : Closeable {
     private val thread = HandlerThread(name).apply { start() }
     val looper: Looper = thread.looper
     private val handler = Handler(looper)
 
     suspend fun <T> run(block: () -> T): T = suspendCancellableCoroutine { continuation ->
-        val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+        // Do not repost on cancellation. The queued operation must still run exactly once (for
+        // example, a posted start/build must not race cancellation and leak a live Transformer).
         if (!handler.post {
                 try {
-                    val value = block()
-                    if (completed.compareAndSet(false, true)) continuation.resume(value)
+                    continuation.resume(block())
                 } catch (failure: Throwable) {
-                    if (completed.compareAndSet(false, true)) continuation.resumeWithException(failure)
+                    continuation.resumeWithException(failure)
                 }
-            }
-        ) {
-            if (completed.compareAndSet(false, true)) continuation.resumeWithException(IllegalStateException("Media3 Transformer looper is shutting down."))
-        }
-        continuation.invokeOnCancellation {
-            if (completed.compareAndSet(false, true)) handler.post { runCatching(block) }
+            }) {
+            continuation.resumeWithException(IllegalStateException("Media3 Transformer looper is shutting down."))
         }
     }
 
@@ -42,9 +38,9 @@ internal class Media3TransformerLooper(name: String) : Closeable {
         if (!handler.post {
                 try { block() } catch (error: Throwable) { failure[0] = error } finally { done.countDown() }
             }) return false
-        val completed = done.await(timeoutMs, TimeUnit.MILLISECONDS)
+        val finished = done.await(timeoutMs, TimeUnit.MILLISECONDS)
         if (failure[0] != null) throw failure[0]!!
-        return completed
+        return finished
     }
 
     fun post(block: () -> Unit) { handler.post(block) }

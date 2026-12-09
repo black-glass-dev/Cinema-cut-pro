@@ -2,7 +2,6 @@ package com.example.timeline.export.backend
 
 import android.media.MediaCodecList
 import androidx.media3.common.Format
-import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Codec
 import androidx.media3.transformer.ExportException
 import java.util.ArrayDeque
@@ -18,7 +17,7 @@ internal class BoundedCodecEventLog(private val capacity: Int = 40) {
 }
 
 /** Records codec create/release boundaries without changing Media3's selection or configuration. */
-@UnstableApi
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class RecordingEncoderFactory(
     private val delegate: Codec.EncoderFactory,
     private val record: (String) -> Unit

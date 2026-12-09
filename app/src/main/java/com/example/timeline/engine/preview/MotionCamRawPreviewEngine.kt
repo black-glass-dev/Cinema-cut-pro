@@ -8,6 +8,7 @@ import com.example.model.adjustments.VideoAdjustmentParams
 import com.example.timeline.media.NativeMcrawDecoder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -74,6 +75,7 @@ class MotionCamRawPreviewEngine(private val context: Context) : PreviewEngine {
     @Volatile private var lastPausedGradeRefreshMs = 0L
     private var playWhenReady = false
     @Volatile private var released = false
+    private val releaseCompletion = CompletableDeferred<Unit>()
 
     override var onTimeChanged: ((Long) -> Unit)? = null
     override var onPlaybackEnded: (() -> Unit)? = null
@@ -426,20 +428,28 @@ class MotionCamRawPreviewEngine(private val context: Context) : PreviewEngine {
         onPlaybackEnded = null
         val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         cleanupScope.launch {
-            decoderMutex.withLock {
-                if (handle != 0L) NativeMcrawDecoder.close(handle)
-                handle = 0L
-                openedUri = null
-                frameTimestampsNs = LongArray(0)
-                previewBitmapBuffers.fill(null)
-                lastPublishedBitmapBuffer = -1
+            try {
+                decoderMutex.withLock {
+                    if (handle != 0L) NativeMcrawDecoder.close(handle)
+                    handle = 0L
+                    openedUri = null
+                    frameTimestampsNs = LongArray(0)
+                    previewBitmapBuffers.fill(null)
+                    lastPublishedBitmapBuffer = -1
+                }
+            } finally {
+                releaseCompletion.complete(Unit)
+                cleanupScope.cancel()
             }
-            cleanupScope.cancel()
         }
         scope.cancel()
         clearPreviewFrame()
         _currentState.value = PreviewState.IDLE
         _firstFrameRendered.value = false
+    }
+
+    override suspend fun awaitReleaseCompletion() {
+        releaseCompletion.await()
     }
 
     private fun nearestFrameIndex(timestamps: LongArray, targetNs: Long): Int {

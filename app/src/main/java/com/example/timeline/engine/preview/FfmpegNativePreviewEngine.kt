@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -79,6 +80,7 @@ class FfmpegNativePreviewEngine(context: Context) : PreviewEngine {
     private val nativeHandleGate = NativeFfmpegHandleGate()
     private val loadGeneration = AtomicLong(0L)
     @Volatile private var released = false
+    private val releaseCompletion = CompletableDeferred<Unit>()
     private var loadJob: Job? = null
     private var progressJob: Job? = null
     private var requestedUri: String? = null
@@ -571,14 +573,22 @@ class FfmpegNativePreviewEngine(context: Context) : PreviewEngine {
         }
         texture?.let(pendingTextureReleases::add)
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            nativeMutex.withLock {
-                nativeHandleGate.closeDetached(handle, NativeFfmpegDecoder::close)
-                surface?.release()
-                releaseTextureSafely(texture)
+            try {
+                nativeMutex.withLock {
+                    nativeHandleGate.closeDetached(handle, NativeFfmpegDecoder::close)
+                    surface?.release()
+                    releaseTextureSafely(texture)
+                }
+            } finally {
+                releaseCompletion.complete(Unit)
             }
         }
         scope.cancel()
         _currentState.value = PreviewState.IDLE
         _firstFrameRendered.value = false
+    }
+
+    override suspend fun awaitReleaseCompletion() {
+        releaseCompletion.await()
     }
 }

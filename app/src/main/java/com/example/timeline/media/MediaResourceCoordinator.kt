@@ -1,15 +1,15 @@
 package com.example.timeline.media
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.NonCancellable
 import java.io.Closeable
+import java.util.concurrent.atomic.AtomicBoolean
 
-/** Coordinates app-owned codec-heavy work. A lease is held until Transformer cancellation/cleanup returns. */
+/** Serializes app-owned codec-heavy work until Transformer/decoder teardown has returned. */
 internal object MediaResourceCoordinator {
     interface PreviewParticipant {
         suspend fun suspendForMediaOperation()
@@ -17,10 +17,9 @@ internal object MediaResourceCoordinator {
     }
 
     class Lease internal constructor(private val releaseAction: suspend () -> Unit) {
-        private var released = false
+        private val released = AtomicBoolean(false)
         suspend fun release() {
-            if (released) return
-            released = true
+            if (!released.compareAndSet(false, true)) return
             withContext(NonCancellable) { releaseAction() }
         }
     }
@@ -29,10 +28,9 @@ internal object MediaResourceCoordinator {
     private val exportOrderMutex = Mutex()
     private val stateLock = Any()
     private var exportPending = 0
-    private var mediaOperationActive = false
     private var exportGate = CompletableDeferred<Unit>().apply { complete(Unit) }
     private val previewParticipants = LinkedHashSet<PreviewParticipant>()
-    private var suspendedParticipants = emptyList<PreviewParticipant>()
+    private val suspendedParticipants = LinkedHashSet<PreviewParticipant>()
 
     fun registerPreviewParticipant(participant: PreviewParticipant): Closeable {
         synchronized(stateLock) { previewParticipants += participant }
@@ -40,43 +38,48 @@ internal object MediaResourceCoordinator {
     }
 
     suspend fun acquireExport(timeoutMs: Long = 90_000L): Lease {
-        exportOrderMutex.lock()
+        // Announce before waiting for export ordering, so proxy work is deferred between jobs.
         synchronized(stateLock) {
             if (exportPending++ == 0) exportGate = CompletableDeferred()
         }
-        var locked = false
+        var orderLocked = false
+        var resourceLocked = false
         try {
+            withTimeout(timeoutMs) { exportOrderMutex.lock() }
+            orderLocked = true
             withTimeout(timeoutMs) { resourceMutex.lock() }
-            locked = true
-            mediaOperationActive = true
+            resourceLocked = true
             suspendPreviewIfNeeded()
             return Lease {
                 try {
-                    if (locked) resourceMutex.unlock()
-                    locked = false
                     val resume = synchronized(stateLock) {
-                        exportPending = (exportPending - 1).coerceAtLeast(0)
-                        if (exportPending == 0) exportGate.complete(Unit)
-                        exportPending == 0 && suspendedParticipants.isNotEmpty()
+                        exportPending == 1 && suspendedParticipants.isNotEmpty()
                     }
-                    mediaOperationActive = false
                     if (resume) withTimeoutOrNull(5_000L) { resumePreview() }
+                    if (resourceLocked) resourceMutex.unlock()
+                    resourceLocked = false
+                    finishExportPending()
                 } finally {
-                    exportOrderMutex.unlock()
+                    if (orderLocked) exportOrderMutex.unlock()
+                    orderLocked = false
                 }
             }
         } catch (failure: Throwable) {
-            if (locked) resourceMutex.unlock()
-            val resume = synchronized(stateLock) {
-                exportPending = (exportPending - 1).coerceAtLeast(0)
-                if (exportPending == 0) exportGate.complete(Unit)
-                exportPending == 0 && suspendedParticipants.isNotEmpty()
+            withContext(NonCancellable) {
+                if (resourceLocked) resourceMutex.unlock()
+                val resume = finishExportPending()
+                if (resume) withTimeoutOrNull(5_000L) { resumePreview() }
+                if (orderLocked) exportOrderMutex.unlock()
             }
-            mediaOperationActive = false
-            if (resume) withTimeoutOrNull(5_000L) { resumePreview() }
-            exportOrderMutex.unlock()
             throw failure
         }
+    }
+
+    /** Decrements the waiting-export count and opens the proxy gate only after the last export. */
+    private fun finishExportPending(): Boolean = synchronized(stateLock) {
+        exportPending = (exportPending - 1).coerceAtLeast(0)
+        if (exportPending == 0) exportGate.complete(Unit)
+        exportPending == 0 && suspendedParticipants.isNotEmpty()
     }
 
     suspend fun acquireProxy(): Lease {
@@ -85,24 +88,22 @@ internal object MediaResourceCoordinator {
             gate.await()
             val acquired = withTimeoutOrNull(15_000L) { resourceMutex.lock(); true } ?: continue
             if (!acquired) continue
-            val exportNowPending = synchronized(stateLock) { exportPending > 0 || mediaOperationActive }
-            if (exportNowPending) {
+            if (synchronized(stateLock) { exportPending > 0 }) {
                 resourceMutex.unlock()
                 continue
             }
-            synchronized(stateLock) { mediaOperationActive = true }
             try {
                 suspendPreviewIfNeeded()
             } catch (failure: Throwable) {
-                mediaOperationActive = false
                 resourceMutex.unlock()
                 throw failure
             }
             return Lease {
-                resourceMutex.unlock()
-                mediaOperationActive = false
-                val shouldResume = synchronized(stateLock) { exportPending == 0 && suspendedParticipants.isNotEmpty() }
+                val shouldResume = synchronized(stateLock) {
+                    exportPending == 0 && suspendedParticipants.isNotEmpty()
+                }
                 if (shouldResume) withTimeoutOrNull(5_000L) { resumePreview() }
+                resourceMutex.unlock()
             }
         }
     }
@@ -118,25 +119,26 @@ internal object MediaResourceCoordinator {
                 participant.suspendForMediaOperation()
                 suspended += participant
             }
-            synchronized(stateLock) { suspendedParticipants = suspended }
+            synchronized(stateLock) { suspendedParticipants.addAll(suspended) }
         } catch (failure: Throwable) {
-            suspended.asReversed().forEach { participant -> runCatching { participant.resumeAfterMediaOperation() } }
+            withContext(NonCancellable) {
+                suspended.asReversed().forEach { participant ->
+                    runCatching { participant.resumeAfterMediaOperation() }
+                }
+            }
             throw failure
         }
     }
 
     private suspend fun resumePreview() {
-        val suspended = synchronized(stateLock) {
-            val snapshot = suspendedParticipants.asReversed()
-            suspendedParticipants = emptyList()
-            snapshot
-        }
-        var firstFailure: Throwable? = null
+        val suspended = synchronized(stateLock) { suspendedParticipants.toList().asReversed() }
         suspended.forEach { participant ->
-            try { participant.resumeAfterMediaOperation() } catch (failure: Throwable) {
-                if (firstFailure == null) firstFailure = failure
+            try {
+                participant.resumeAfterMediaOperation()
+                synchronized(stateLock) { suspendedParticipants.remove(participant) }
+            } catch (failure: Throwable) {
+                // Keep failed restores registered so a later media-lease release can retry.
             }
         }
-        firstFailure?.let { throw it }
     }
 }

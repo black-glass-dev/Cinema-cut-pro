@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
@@ -156,6 +157,7 @@ class TimelinePreviewController(private val context: Context) {
     private var lastEngineReportedFrame: Long? = null
     private var lastEngineProgressAtMs: Long = 0L
     private val pendingEngineReleases = mutableSetOf<PreviewEngine>()
+    private val releasedEngines = mutableListOf<PreviewEngine>()
     private var released = false
     private var mediaOperationSuspended = false
     private var resumeEngineType: PreviewEngineType? = null
@@ -840,16 +842,23 @@ class TimelinePreviewController(private val context: Context) {
     }
 
     private suspend fun suspendPreviewForMediaOperation() = withContext(Dispatchers.Main.immediate) {
-        if (released || mediaOperationSuspended) return@withContext
+        if (released) {
+            releasedEngines.forEach { it.awaitReleaseCompletion() }
+            return@withContext
+        }
+        if (mediaOperationSuspended) return@withContext
         mediaOperationSuspended = true
         val oldEngine = previewEngine
         resumeEngineType = oldEngine.engineType
         resumeWasPlaying = oldEngine.isPlaying || fallbackPlaybackClockActive || playbackWatchdogJob?.isActive == true
         pause()
-        pendingEngineReleases.toList().forEach(::releasePendingEngine)
+        val retiringEngines = pendingEngineReleases.toList()
+        retiringEngines.forEach(::releasePendingEngine)
+        retiringEngines.forEach { it.awaitReleaseCompletion() }
         oldEngine.onTimeChanged = null
         oldEngine.onPlaybackEnded = null
         oldEngine.release()
+        oldEngine.awaitReleaseCompletion()
         val stillEngine = createEngine(context, PreviewEngineType.STILL_FRAME)
         setupEngineListeners(stillEngine)
         previewEngine = stillEngine
@@ -877,7 +886,6 @@ class TimelinePreviewController(private val context: Context) {
     fun release() {
         if (released) return
         released = true
-        mediaResourceRegistration.close()
         onPlayheadAdvanced = null
         onPlaybackEnded = null
         playheadJob?.cancel()
@@ -890,10 +898,18 @@ class TimelinePreviewController(private val context: Context) {
         stillPlaybackJob?.cancel()
         stillPlaybackJob = null
         scope.cancel()
-        pendingEngineReleases.toList().forEach(::releasePendingEngine)
-        previewEngine.onTimeChanged = null
-        previewEngine.onPlaybackEnded = null
-        previewEngine.release()
+        val retiring = pendingEngineReleases.toList()
+        retiring.forEach(::releasePendingEngine)
+        val current = previewEngine
+        current.onTimeChanged = null
+        current.onPlaybackEnded = null
+        current.release()
+        releasedEngines.clear()
+        releasedEngines.addAll(retiring + current)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try { releasedEngines.forEach { it.awaitReleaseCompletion() } }
+            finally { mediaResourceRegistration.close() }
+        }
     }
 
     fun onTimelineChanged(project: TimelineProject) {

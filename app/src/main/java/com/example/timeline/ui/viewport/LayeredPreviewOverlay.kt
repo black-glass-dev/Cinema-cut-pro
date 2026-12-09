@@ -36,6 +36,9 @@ import com.example.timeline.media.MotionCamRawFormat
 import com.example.timeline.media.MediaResourceCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -93,13 +96,20 @@ private fun VideoLayerPlayer(
     }
     val engine = engineState.value
     val disposedState = remember(engineState) { mutableStateOf(false) }
+    val retiringEngineState = remember(engineState) { mutableStateOf<PreviewEngine?>(null) }
     val participant = remember(engineState, context, engineType) {
         object : MediaResourceCoordinator.PreviewParticipant {
             override suspend fun suspendForMediaOperation() = withContext(Dispatchers.Main.immediate) {
-                if (disposedState.value) return@withContext
+                if (disposedState.value) {
+                    retiringEngineState.value?.awaitReleaseCompletion()
+                    return@withContext
+                }
                 val active = engineState.value ?: return@withContext
                 active.pause()
                 active.release()
+                retiringEngineState.value = active
+                active.awaitReleaseCompletion()
+                retiringEngineState.value = null
                 engineState.value = null
             }
             override suspend fun resumeAfterMediaOperation() = withContext(Dispatchers.Main.immediate) {
@@ -113,7 +123,14 @@ private fun VideoLayerPlayer(
         val registration = MediaResourceCoordinator.registerPreviewParticipant(participant)
         onDispose {
             disposedState.value = true
-            registration.close()
+            val retiring = engineState.value
+            engineState.value = null
+            retiringEngineState.value = retiring
+            retiring?.release()
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                try { retiring?.awaitReleaseCompletion() }
+                finally { registration.close() }
+            }
         }
     }
     var forceOriginalSource by remember(asset.assetId, proxyMaxDimension) {

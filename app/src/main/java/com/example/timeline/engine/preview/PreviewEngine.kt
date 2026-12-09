@@ -200,6 +200,9 @@ interface PreviewEngine {
     fun setResolutionFallback(resolutionMode: String)
     fun release()
 
+    /** Completes only after asynchronous decoder/surface teardown has actually finished. */
+    suspend fun awaitReleaseCompletion() = Unit
+
     val currentPositionUs: Long
     val durationUs: Long
     val isPlaying: Boolean

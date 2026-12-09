@@ -29,7 +29,7 @@ class MediaResourceCoordinatorTest {
     }
 
     @Test
-    fun queuedExportsKeepProxyDeferredAndSuspendAndResumeEveryParticipantOnce() = runBlocking {
+    fun queuedExportsDeferProxyAndEachExclusiveOperationRestoresAllParticipants() = runBlocking {
         val events = mutableListOf<String>()
         val reg1 = MediaResourceCoordinator.registerPreviewParticipant(participant("first", events))
         val reg2 = MediaResourceCoordinator.registerPreviewParticipant(participant("second", events))
@@ -61,7 +61,10 @@ class MediaResourceCoordinatorTest {
             releaseSecond.complete(Unit)
             withTimeout(3_000) { first.await(); second.await(); proxy.await() }
             assertEquals(
-                listOf("suspend:first", "suspend:second", "resume:second", "resume:first"),
+                listOf(
+                    "suspend:first", "suspend:second", "resume:second", "resume:first",
+                    "suspend:first", "suspend:second", "resume:second", "resume:first"
+                ),
                 events
             )
         } finally {

@@ -33,8 +33,6 @@ jobs:
           python3 -u tools/test_main10_probe.py /tmp/main10-probe-build/main10_probe_harness 2>&1 | tee main10-fixtures.log
       - name: Surface fixture failure details
         if: failure()
-        env:
-          GITHUB_STEP_SUMMARY: ${{ github.step_summary }}
         run: |
           tail -n 80 main10-fixtures.log || true
           if test -f main10-fixtures.log; then

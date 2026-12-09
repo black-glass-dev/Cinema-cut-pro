@@ -9,9 +9,13 @@ import tempfile
 HARNESS = pathlib.Path(sys.argv[1]).resolve()
 
 def run(args, *, capture=True, check=True):
-    return subprocess.run(args, check=check, text=True,
-                          stdout=subprocess.PIPE if capture else None,
-                          stderr=subprocess.STDOUT if capture else None).stdout if capture else ""
+    try:
+        result = subprocess.run(args, check=check, text=True,
+                                stdout=subprocess.PIPE if capture else None,
+                                stderr=subprocess.STDOUT if capture else None)
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(f"command failed ({exc.returncode}): {args!r}\\n{exc.stdout or ''}") from exc
+    return result.stdout if capture else ""
 
 def ffprobe(path):
     raw = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",

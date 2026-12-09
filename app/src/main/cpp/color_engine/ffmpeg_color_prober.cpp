@@ -34,8 +34,8 @@ Result<FfmpegProbeResult> probe(const char* path) noexcept {
       }
     }
     if(out.luma_bit_depth>0 && out.luma_bit_depth==out.chroma_bit_depth) out.bit_depth=out.luma_bit_depth;
-    if(p->codec_id==AV_CODEC_ID_HEVC && p->profile==FF_PROFILE_HEVC_MAIN) out.metadata.codec_profile_idc=1;
-    else if(p->codec_id==AV_CODEC_ID_HEVC && p->profile==FF_PROFILE_HEVC_MAIN_10) out.metadata.codec_profile_idc=2;
+    if(p->codec_id==AV_CODEC_ID_HEVC && p->profile==AV_PROFILE_HEVC_MAIN) out.metadata.codec_profile_idc=1;
+    else if(p->codec_id==AV_CODEC_ID_HEVC && p->profile==AV_PROFILE_HEVC_MAIN_10) out.metadata.codec_profile_idc=2;
     out.primaries=p->color_primaries; out.transfer=p->color_trc; out.matrix=p->color_space; out.range=p->color_range;
     out.metadata.bit_depth=static_cast<std::uint8_t>(out.bit_depth); out.metadata.width=static_cast<std::uint32_t>(p->width); out.metadata.height=static_cast<std::uint32_t>(p->height);
     // Do not prefix-scan a container: boxes can occur after arbitrarily large mdat data.

@@ -135,17 +135,18 @@ class ProxyGenerationWorker(
         var isCancelledLocally = false
         var failureMessage: String? = null
         var lastForegroundPercent = -1
+        var mediaResourceLease: MediaResourceCoordinator.Lease? = null
         
         try {
+            mediaResourceLease = MediaResourceCoordinator.acquireProxy()
             backend.transcode(
                 sourceUri,
                 outputUri,
                 settings
             ).collect { progress ->
                 if (isStopped) {
-                    backend.cancel()
                     isCancelledLocally = true
-                    return@collect
+                    throw CancellationException("Proxy worker was stopped; waiting for Media3 teardown.")
                 }
                 
                 when (progress) {
@@ -187,6 +188,8 @@ class ProxyGenerationWorker(
             return Result.failure(
                 Data.Builder().putString(KEY_ERROR_MSG, describeFailure(e)).build()
             )
+        } finally {
+            mediaResourceLease?.release()
         }
 
         if (isCancelledLocally || isStopped) return Result.failure()

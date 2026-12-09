@@ -21,6 +21,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.withContext
+import com.example.timeline.media.MediaResourceCoordinator
 
 class TimelinePreviewController(private val context: Context) {
 
@@ -155,6 +157,15 @@ class TimelinePreviewController(private val context: Context) {
     private var lastEngineProgressAtMs: Long = 0L
     private val pendingEngineReleases = mutableSetOf<PreviewEngine>()
     private var released = false
+    private var mediaOperationSuspended = false
+    private var resumeEngineType: PreviewEngineType? = null
+    private var resumeWasPlaying = false
+    private val mediaResourceRegistration = MediaResourceCoordinator.registerPreviewParticipant(
+        object : MediaResourceCoordinator.PreviewParticipant {
+            override suspend fun suspendForMediaOperation() = suspendPreviewForMediaOperation()
+            override suspend fun resumeAfterMediaOperation() = resumePreviewAfterMediaOperation()
+        }
+    )
 
     private var lastEmittedTimeMs: Long = 0
 
@@ -285,6 +296,10 @@ class TimelinePreviewController(private val context: Context) {
         } else {
             type
         }
+        if (mediaOperationSuspended) {
+            resumeEngineType = actualType
+            return
+        }
         switchEngineType(actualType)
     }
 
@@ -403,6 +418,7 @@ class TimelinePreviewController(private val context: Context) {
             activeProject = project
         }
         lastPlayheadFrame = frame
+        if (mediaOperationSuspended) return
         loadClipAtPlayhead(project, frame, forceSeek)
     }
 
@@ -823,9 +839,45 @@ class TimelinePreviewController(private val context: Context) {
         }
     }
 
+    private suspend fun suspendPreviewForMediaOperation() = withContext(Dispatchers.Main.immediate) {
+        if (released || mediaOperationSuspended) return@withContext
+        mediaOperationSuspended = true
+        val oldEngine = previewEngine
+        resumeEngineType = oldEngine.engineType
+        resumeWasPlaying = oldEngine.isPlaying || fallbackPlaybackClockActive || playbackWatchdogJob?.isActive == true
+        pause()
+        pendingEngineReleases.toList().forEach(::releasePendingEngine)
+        oldEngine.onTimeChanged = null
+        oldEngine.onPlaybackEnded = null
+        oldEngine.release()
+        val stillEngine = createEngine(context, PreviewEngineType.STILL_FRAME)
+        setupEngineListeners(stillEngine)
+        previewEngine = stillEngine
+        _engineTypeFlow.value = stillEngine.engineType
+        activeProject?.let { project -> seekToTimelineFrame(project, lastPlayheadFrame, forceSeek = true) }
+    }
+
+    private suspend fun resumePreviewAfterMediaOperation() = withContext(Dispatchers.Main.immediate) {
+        if (released || !mediaOperationSuspended) return@withContext
+        val wasPlaying = resumeWasPlaying
+        val type = resumeEngineType ?: preferredEngineType
+        resumeEngineType = null
+        resumeWasPlaying = false
+        mediaOperationSuspended = false
+        previewEngine.release()
+        val restored = createEngine(context, type)
+        restored.setColorGradePreviewMode(_colorGradingPreviewActive.value)
+        setupEngineListeners(restored)
+        previewEngine = restored
+        _engineTypeFlow.value = restored.engineType
+        activeProject?.let { project -> seekToTimelineFrame(project, lastPlayheadFrame, forceSeek = true) }
+        if (wasPlaying) play()
+    }
+
     fun release() {
         if (released) return
         released = true
+        mediaResourceRegistration.close()
         onPlayheadAdvanced = null
         onPlaybackEnded = null
         playheadJob?.cancel()

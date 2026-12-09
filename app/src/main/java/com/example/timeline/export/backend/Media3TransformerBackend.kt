@@ -7,8 +7,6 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -191,7 +189,6 @@ class Media3TransformerBackend internal constructor(
         diagnosticsStage("capabilities: query display, GLES context and Android codecs")
         runCatching { resolvedColorCapabilityProbe.probe(appContext) }.getOrNull()
     }
-    private val mainHandler = Handler(Looper.getMainLooper())
     private val activeExports = ConcurrentHashMap<String, ActiveExport>()
     private val activeMcrawCancellation = ConcurrentHashMap<String, AtomicBoolean>()
     @Volatile private var projectRef: TimelineProject? = null
@@ -239,7 +236,8 @@ class Media3TransformerBackend internal constructor(
 
     private data class ActiveExport(
         val transformer: Transformer,
-        val listener: Transformer.Listener
+        val listener: Transformer.Listener,
+        val looper: Media3TransformerLooper
     )
 
     override fun getCapabilities(): ExportBackendCapability {
@@ -325,12 +323,14 @@ class Media3TransformerBackend internal constructor(
     override suspend fun render(job: ExportJob, onProgress: (ExportProgress) -> Unit) {
         val startedAtMs = System.currentTimeMillis()
         var activeExport: ActiveExport? = null
+        var transformerLooper: Media3TransformerLooper? = null
         var succeeded = false
         var outputFile: File? = null
         var mcrawTempDirectory: File? = null
         var gapTempDirectory: File? = null
         var totalFrames = 0L
         var failureStage = "export setup"
+        val codecEventLog = BoundedCodecEventLog()
 
         try {
             val project = projectRef ?: error("The project must be validated before export.")
@@ -694,13 +694,14 @@ class Media3TransformerBackend internal constructor(
             val videoEncoderSettings = videoEncoderSettingsBuilder.build()
             val encoderFactoryBuilder = DefaultEncoderFactory.Builder(appContext)
                 .setRequestedVideoEncoderSettings(videoEncoderSettings)
-                .setEnableFallback(outputProfile == ExportVideoProfile.AVC_8_SDR_709 || outputProfile == ExportVideoProfile.HEVC_8_SDR_709)
+                .setEnableFallback(false)
             if (plan.includeAudio) {
                 encoderFactoryBuilder.setRequestedAudioEncoderSettings(
                     AudioEncoderSettings.Builder().setBitrate(job.settings.audioBitrate).build()
                 )
             }
-            val encoderFactory = encoderFactoryBuilder.build()
+            codecEventLog.add("encoder selection requested mime=${if (outputProfile == ExportVideoProfile.AVC_8_SDR_709) MimeTypes.VIDEO_H264 else MimeTypes.VIDEO_H265} size=${job.settings.resolutionWidth}x${job.settings.resolutionHeight} fps=${job.settings.frameRate.floatValue} bitrate=${job.settings.videoBitrate} requestedProfile=$requestedCodecProfile bitDepth=${job.settings.bitDepth}; this is requested config, not a guarantee of selected/output profile")
+            val encoderFactory = RecordingEncoderFactory(encoderFactoryBuilder.build(), codecEventLog::add)
 
             onProgress(
                 progress(
@@ -714,8 +715,11 @@ class Media3TransformerBackend internal constructor(
             )
 
             failureStage = "Media3 Transformer startup"
-            val transformer = withContext(Dispatchers.Main.immediate) {
+            val ownedLooper = Media3TransformerLooper("ExportTransformer-${job.jobId.take(24)}")
+            transformerLooper = ownedLooper
+            val transformer = ownedLooper.run {
                 val builtTransformer = Transformer.Builder(appContext)
+                    .setLooper(ownedLooper.looper)
                     .setVideoMimeType(if (outputProfile == ExportVideoProfile.AVC_8_SDR_709) MimeTypes.VIDEO_H264 else MimeTypes.VIDEO_H265)
                     .apply {
                         if (plan.includeAudio) setAudioMimeType(MimeTypes.AUDIO_AAC)
@@ -723,7 +727,7 @@ class Media3TransformerBackend internal constructor(
                     .setEncoderFactory(encoderFactory)
                     .addListener(listener)
                     .build()
-                val active = ActiveExport(builtTransformer, listener)
+                val active = ActiveExport(builtTransformer, listener, ownedLooper)
                 activeExports[job.jobId] = active
                 activeExport = active
                 builtTransformer.start(composition, targetOutputFile.absolutePath)
@@ -736,9 +740,7 @@ class Media3TransformerBackend internal constructor(
             while (!completion.isCompleted) {
                 currentCoroutineContext().ensureActive()
                 delay(PROGRESS_POLL_INTERVAL_MS)
-                val progressState = withContext(Dispatchers.Main.immediate) {
-                    transformer.getProgress(progressHolder)
-                }
+                val progressState = transformerLooper!!.run { transformer.getProgress(progressHolder) }
                 if (progressState == Transformer.PROGRESS_STATE_AVAILABLE) {
                     val transformerPercent = progressHolder.progress.coerceIn(0, 99)
                     val percent = mcrawProgressWeight +
@@ -784,12 +786,14 @@ class Media3TransformerBackend internal constructor(
             throw cancelled
         } catch (failure: Exception) {
             outputFile?.delete()
+            val diagnosticFailure = if (codecEventLog.snapshot().isEmpty()) failure else
+                IllegalStateException("Bounded codec lifecycle events:\n${codecEventLog.render()}", failure)
             runCatching {
                 CrashDiagnostics.recordFailure(
                     appContext,
                     title = "Video export failed",
                     stage = failureStage,
-                    error = failure
+                    error = diagnosticFailure
                 )
             }
             onProgress(
@@ -808,10 +812,13 @@ class Media3TransformerBackend internal constructor(
                             append("Requested HEVC Main10 profile; no 10-to-8-bit fallback was attempted. ")
                         }
                         append(describeTransformerFailure(failure))
+                        if (generateSequence(failure) { it.cause }.any { it is android.media.MediaCodec.CodecException }) {
+                            append("\n\nThe encoder failed during initialization; this does not identify why the device rejected allocation. No settings were changed. As an optional diagnostic only, you may explicitly choose a lower resolution/bitrate or another advertised codec in Export Settings; a successful retry would not by itself prove which factor mattered.")
+                        }
                         append("\n\nBuild commit: ${com.example.BuildConfig.GIT_COMMIT}")
                         append("\nAndroid API: ${Build.VERSION.SDK_INT}; device: ${Build.MANUFACTURER} ${Build.MODEL}")
                         append("\n\n")
-                        append(CrashDiagnostics.describeThrowable(failure))
+                        append(CrashDiagnostics.describeThrowable(diagnosticFailure))
                     }.take(28_000)
                 )
             )
@@ -819,11 +826,17 @@ class Media3TransformerBackend internal constructor(
             val active = activeExport ?: activeExports[job.jobId]
             activeExports.remove(job.jobId)
             activeMcrawCancellation.remove(job.jobId)
-            withContext(NonCancellable + Dispatchers.Main.immediate) {
-                active?.let {
-                    if (!succeeded) runCatching { it.transformer.cancel() }
-                    runCatching { it.transformer.removeListener(it.listener) }
+            withContext(NonCancellable) {
+                active?.let { current ->
+                    runCatching {
+                        current.looper.run {
+                            if (!succeeded) current.transformer.cancel()
+                            current.transformer.removeListener(current.listener)
+                        }
+                    }
                 }
+                transformerLooper?.close()
+                transformerLooper = null
             }
             mcrawTempDirectory?.deleteRecursively()
             gapTempDirectory?.deleteRecursively()
@@ -834,11 +847,7 @@ class Media3TransformerBackend internal constructor(
     override fun cancel(jobId: String) {
         activeMcrawCancellation[jobId]?.set(true)
         val active = activeExports[jobId] ?: return
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            runCatching { active.transformer.cancel() }
-        } else {
-            mainHandler.post { runCatching { active.transformer.cancel() } }
-        }
+        active.looper.post { runCatching { active.transformer.cancel() } }
     }
 
     override fun release() {
@@ -861,9 +870,16 @@ class Media3TransformerBackend internal constructor(
             val videoFormat = videoFormats.single()
             val expectedMime = if (profile == ExportVideoProfile.AVC_8_SDR_709) "video/avc" else "video/hevc"
             check(videoFormat.getString(MediaFormat.KEY_MIME) == expectedMime) { "Exported codec does not match requested $expectedMime profile." }
-            if (settings.bitDepth == 8 && profile != ExportVideoProfile.AVC_8_SDR_709) {
-                val requestedProfile = if (profile == ExportVideoProfile.AVC_8_SDR_709) MediaCodecInfo.CodecProfileLevel.AVCProfileHigh else MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
-                if (videoFormat.containsKey(MediaFormat.KEY_PROFILE)) check(videoFormat.getInteger(MediaFormat.KEY_PROFILE) == requestedProfile) { "Exported MP4 codec profile does not match the requested 8-bit profile." }
+            if (settings.bitDepth == 8 && videoFormat.containsKey(MediaFormat.KEY_PROFILE)) {
+                val outputProfile = videoFormat.getInteger(MediaFormat.KEY_PROFILE)
+                val matchesRequest = if (profile == ExportVideoProfile.AVC_8_SDR_709) {
+                    outputProfile == MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline ||
+                        outputProfile == MediaCodecInfo.CodecProfileLevel.AVCProfileMain ||
+                        outputProfile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
+                } else {
+                    outputProfile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+                }
+                check(matchesRequest) { "The MP4 reopened with a codec profile inconsistent with the requested 8-bit profile." }
             }
             if (settings.bitDepth == 10) {
                 val codecProfile = if (videoFormat.containsKey(MediaFormat.KEY_PROFILE)) videoFormat.getInteger(MediaFormat.KEY_PROFILE) else 0

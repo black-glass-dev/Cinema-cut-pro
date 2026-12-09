@@ -258,6 +258,10 @@ object CrashDiagnostics {
                 val throwable = current
                 appendLine(if (depth == 0) "Exception" else "Caused by")
                 appendLine("${throwable.javaClass.name}: ${throwable.message.orEmpty()}")
+                if (throwable is android.media.MediaCodec.CodecException) {
+                    appendLine("Codec diagnosticInfo: ${throwable.diagnosticInfo.take(240)}")
+                    appendLine("Codec transient: ${throwable.isTransient}; recoverable: ${throwable.isRecoverable}")
+                }
                 val stack = StringWriter().also { writer -> throwable.printStackTrace(PrintWriter(writer)) }.toString()
                 append(stack.lineSequence().take(96).joinToString("\n"))
                 current = throwable.cause

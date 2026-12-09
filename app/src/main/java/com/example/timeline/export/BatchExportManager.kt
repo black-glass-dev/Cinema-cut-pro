@@ -114,7 +114,7 @@ object BatchExportManager {
     fun cancelExport(context: Context) {
         ExportCancelController.cancel()
         currentBackend?.cancel(currentExport?.settings?.exportId ?: "")
-        currentBackend?.release()
+        // runExportInternal owns backend release after its Transformer teardown has completed.
         currentBackend = null
 
         ExportProgressRepository.updateState(ExportState.Idle)
@@ -142,10 +142,13 @@ object BatchExportManager {
         val jobId = settings.exportId
         val startTimeMs = System.currentTimeMillis()
         var selectedBackend: ExportBackend? = null
+        var mediaResourceLease: com.example.timeline.media.MediaResourceCoordinator.Lease? = null
         var shouldAdvanceQueue = false
-        CrashDiagnostics.beginExport(serviceContext, outputFile, "backend selection")
+        CrashDiagnostics.beginExport(serviceContext, outputFile, "media resource coordination")
 
         try {
+            CrashDiagnostics.updateExportStage(serviceContext, "resource coordination: waiting for proxy teardown and preview release")
+            mediaResourceLease = com.example.timeline.media.MediaResourceCoordinator.acquireExport()
             CrashDiagnostics.updateExportStage(serviceContext, "backend selection: construct factory and selector")
             val factory = ExportBackendFactory(serviceContext)
             val selector = ExportBackendSelector(factory)
@@ -354,6 +357,8 @@ object BatchExportManager {
         } finally {
             if (shouldAdvanceQueue) CrashDiagnostics.finishExport(serviceContext, "finished")
             runCatching { selectedBackend?.release() }
+            runCatching { mediaResourceLease?.release() }
+            mediaResourceLease = null
             if (currentBackend === selectedBackend) currentBackend = null
             if (shouldAdvanceQueue) {
                 synchronized(exportLock) {

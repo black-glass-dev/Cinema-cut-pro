@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -32,6 +33,7 @@ import com.example.timeline.engine.preview.PreviewTransformAdapter
 import com.example.timeline.media.MediaAsset
 import com.example.timeline.media.MediaAssetType
 import com.example.timeline.media.MotionCamRawFormat
+import com.example.timeline.media.MediaResourceCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -85,12 +87,34 @@ private fun VideoLayerPlayer(
     proxyMaxDimension: Int?
 ) {
     val context = LocalContext.current
-    val engine: PreviewEngine = remember(context, clip.id, asset.assetId) {
-        PreviewEngineFactory.createEngine(
-            context,
-            if (MotionCamRawFormat.isMcrawAsset(asset)) PreviewEngineType.MOTIONCAM_RAW
-            else PreviewEngineType.MEDIA3_FALLBACK
-        )
+    val engineType = if (MotionCamRawFormat.isMcrawAsset(asset)) PreviewEngineType.MOTIONCAM_RAW else PreviewEngineType.MEDIA3_FALLBACK
+    val engineState = remember(context, clip.id, asset.assetId) {
+        mutableStateOf<PreviewEngine?>(PreviewEngineFactory.createEngine(context, engineType))
+    }
+    val engine = engineState.value
+    val disposedState = remember(engineState) { mutableStateOf(false) }
+    val participant = remember(engineState, context, engineType) {
+        object : MediaResourceCoordinator.PreviewParticipant {
+            override suspend fun suspendForMediaOperation() = withContext(Dispatchers.Main.immediate) {
+                if (disposedState.value) return@withContext
+                val active = engineState.value ?: return@withContext
+                active.pause()
+                active.release()
+                engineState.value = null
+            }
+            override suspend fun resumeAfterMediaOperation() = withContext(Dispatchers.Main.immediate) {
+                if (!disposedState.value && engineState.value == null) {
+                    engineState.value = PreviewEngineFactory.createEngine(context, engineType)
+                }
+            }
+        }
+    }
+    DisposableEffect(participant) {
+        val registration = MediaResourceCoordinator.registerPreviewParticipant(participant)
+        onDispose {
+            disposedState.value = true
+            registration.close()
+        }
     }
     var forceOriginalSource by remember(asset.assetId, proxyMaxDimension) {
         androidx.compose.runtime.mutableStateOf(false)
@@ -104,7 +128,7 @@ private fun VideoLayerPlayer(
             forceOriginal = forceOriginalSource || !preferProxyPlayback
         )
     }
-    val playbackError by engine.currentError.collectAsState()
+    val playbackError = engine?.currentError?.collectAsState()?.value
     val fps = project.settings.getFpsRational()
     val sourceFrame = TimelineFrameResolver.resolveSourceFrame(playheadFrame, clip) ?: clip.sourceIn
     val sourcePositionUs = TimelineFrameResolver.convertFrameToMicroseconds(
@@ -115,7 +139,7 @@ private fun VideoLayerPlayer(
     val sourcePositionMs = sourcePositionUs / 1_000L
 
     DisposableEffect(engine) {
-        onDispose { engine.release() }
+        onDispose { engine?.release() }
     }
     LaunchedEffect(asset.assetId, playbackError, source?.isProxy) {
         if (source?.isProxy == true && playbackError != null) {
@@ -123,44 +147,48 @@ private fun VideoLayerPlayer(
         }
     }
     LaunchedEffect(engine, source?.uri, source?.mimeType, clip.id) {
+        val activeEngine = engine ?: return@LaunchedEffect
         val resolved = source ?: return@LaunchedEffect
         // ExoPlayer requests audio focus by default even when volume is zero. Since the overlay
         // players are silent, their focus request could pause the Main player on Android devices.
-        engine.setAudioFocusEnabled(false)
-        engine.setVolume(0f)
-        engine.setSource(
+        activeEngine.setAudioFocusEnabled(false)
+        activeEngine.setVolume(0f)
+        activeEngine.setSource(
             source = resolved,
             sourcePositionMs = sourcePositionMs,
             presentationTimeUs = sourcePositionUs,
             forceSeek = true
         )
-        if (isPlaying) engine.play() else engine.pause()
+        if (isPlaying) activeEngine.play() else activeEngine.pause()
     }
     LaunchedEffect(engine, playheadFrame, isPlaying, sourcePositionMs) {
+        val activeEngine = engine ?: return@LaunchedEffect
         if (source == null) return@LaunchedEffect
         if (isPlaying) {
-            if (!engine.isPlaying) engine.play()
+            if (!activeEngine.isPlaying) activeEngine.play()
             // Keep overlay decoders playing continuously. Seeking on small frame-to-frame drift
             // can repeatedly flush their codecs and starve Main's decoder during multi-track play.
             // Correct only large synchronization errors; paused scrubbing still seeks exactly.
-            val driftUs = sourcePositionUs - engine.currentPositionUs
-            if (kotlin.math.abs(driftUs) > 750_000L) engine.seekTo(sourcePositionUs)
+            val driftUs = sourcePositionUs - activeEngine.currentPositionUs
+            if (kotlin.math.abs(driftUs) > 750_000L) activeEngine.seekTo(sourcePositionUs)
         } else {
-            engine.pause()
-            engine.seekTo(sourcePositionUs)
+            activeEngine.pause()
+            activeEngine.seekTo(sourcePositionUs)
         }
     }
 
-    PlayerViewContainer(
-        previewEngine = engine,
-        clipTransform = clip.transform,
-        clipAdjustments = clip.adjustments,
-        playheadFrame = playheadFrame,
-        forceComposeBasicAdjustments = true,
-        projectWidth = project.settings.resolutionWidth,
-        projectHeight = project.settings.resolutionHeight,
-        modifier = Modifier.fillMaxSize()
-    )
+    engine?.let { activeEngine ->
+        PlayerViewContainer(
+            previewEngine = activeEngine,
+            clipTransform = clip.transform,
+            clipAdjustments = clip.adjustments,
+            playheadFrame = playheadFrame,
+            forceComposeBasicAdjustments = true,
+            projectWidth = project.settings.resolutionWidth,
+            projectHeight = project.settings.resolutionHeight,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
 }
 
 @Composable

@@ -769,7 +769,7 @@ class Media3TransformerBackend internal constructor(
                 error("Media3 completed without producing a non-empty MP4 file.")
             }
             failureStage = "MP4 output verification"
-            verifyPlayableMp4(outputFile, plan.includeAudio, job.settings, outputProfile)
+            verifyPlayableMp4(outputFile, plan.includeAudio, job.settings, outputProfile, codecEventLog::add)
 
             succeeded = true
             onProgress(
@@ -857,7 +857,13 @@ class Media3TransformerBackend internal constructor(
         projectRef = null
     }
 
-    private fun verifyPlayableMp4(outputFile: File, expectAudio: Boolean, settings: ExportSettings, profile: ExportVideoProfile) {
+    private fun verifyPlayableMp4(
+        outputFile: File,
+        expectAudio: Boolean,
+        settings: ExportSettings,
+        profile: ExportVideoProfile,
+        recordEvidence: (String) -> Unit,
+    ) {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(outputFile.absolutePath)
@@ -875,7 +881,7 @@ class Media3TransformerBackend internal constructor(
             if (settings.bitDepth == 10) {
                 val profilePresent = videoFormat.containsKey(MediaFormat.KEY_PROFILE)
                 val androidProfile = if (profilePresent) videoFormat.getInteger(MediaFormat.KEY_PROFILE).toString() else "unknown(missing)"
-                codecEventLog.add(
+                recordEvidence(
                     "output verification requestedBits=${settings.bitDepth} androidProfilePresent=$profilePresent androidProfile=$androidProfile " +
                         "nativeSource=${nativeTags?.optString("evidenceSource", "unavailable") ?: "unavailable"} " +
                         "nativeProfileIdc=${nativeTags?.optInt("codecProfileIdc", 0) ?: 0} " +

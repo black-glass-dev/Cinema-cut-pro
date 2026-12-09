@@ -29,7 +29,9 @@ def ffprobe(path):
 def app_probe(path, must_succeed=True):
     raw = run([str(HARNESS), str(path)])
     print(f"native probe {path.name}: {raw.strip()}")
-    out = json.loads(raw)
+    json_lines = [line for line in raw.splitlines() if line.strip().startswith("{")]
+    assert json_lines, f"native probe returned no JSON result: {raw}"
+    out = json.loads(json_lines[-1])
     assert out["ok"] is must_succeed, out
     return out
 
@@ -69,5 +71,8 @@ with tempfile.TemporaryDirectory(prefix="main10-probe-") as td:
         run(["ffprobe", "-v", "error", str(trunc)], check=False)
         # libavformat can recover some truncated files; success is acceptable only as UNKNOWN,
         # never as a valid Main10/Main output assertion.
-        malformed = app_probe(trunc, must_succeed=False)
+        app_probe(trunc, must_succeed=False)
+    invalid = root / "invalid.mp4"
+    invalid.write_bytes(b"not-an-mp4")
+    app_probe(invalid, must_succeed=False)
     print("fixture/reference/probe checks: PASS")

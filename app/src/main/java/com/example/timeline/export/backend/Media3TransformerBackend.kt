@@ -55,6 +55,7 @@ import com.example.timeline.export.model.ExportProgress
 import com.example.timeline.export.model.ExportSettings
 import com.example.timeline.export.model.ExportValidationResult
 import com.example.timeline.media.FrameRate
+import com.example.timeline.media.Media3TransformerLooper
 import com.example.timeline.media.MediaAsset
 import com.example.timeline.media.MotionCamRawFormat
 import com.example.timeline.media.DeviceColorCapabilities

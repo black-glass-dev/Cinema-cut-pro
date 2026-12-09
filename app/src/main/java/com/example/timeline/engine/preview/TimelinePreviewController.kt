@@ -164,8 +164,8 @@ class TimelinePreviewController(private val context: Context) {
     private var resumeWasPlaying = false
     private val mediaResourceRegistration = MediaResourceCoordinator.registerPreviewParticipant(
         object : MediaResourceCoordinator.PreviewParticipant {
-            override suspend fun suspendForMediaOperation() = suspendPreviewForMediaOperation()
-            override suspend fun resumeAfterMediaOperation() = resumePreviewAfterMediaOperation()
+            override suspend fun suspendForMediaOperation() { suspendPreviewForMediaOperation() }
+            override suspend fun resumeAfterMediaOperation() { resumePreviewAfterMediaOperation() }
         }
     )
 
@@ -841,7 +841,7 @@ class TimelinePreviewController(private val context: Context) {
         }
     }
 
-    private suspend fun suspendPreviewForMediaOperation() = withContext(Dispatchers.Main.immediate) {
+    private suspend fun suspendPreviewForMediaOperation(): Unit = withContext(Dispatchers.Main.immediate) {
         if (released) {
             releasedEngines.forEach { it.awaitReleaseCompletion() }
             return@withContext

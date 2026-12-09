@@ -6,7 +6,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.VideoEncoderSettings
-import kotlinx.coroutines.NonCancellable
 import com.example.timeline.export.backend.BoundedCodecEventLog
 import com.example.timeline.export.backend.RecordingEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -180,12 +179,10 @@ class Media3TranscoderBackend(private val context: Context) : TranscoderBackend 
             val active = transformer
             transformer = null
             try {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    if (active != null && !terminalCallbackReceived.get() && !completedSuccessfully.get()) {
-                        ownedLooper.runBlocking { active.cancel() }
-                    }
-                    if (!completedSuccessfully.get()) stagingFile.delete()
+                if (active != null && !terminalCallbackReceived.get() && !completedSuccessfully.get()) {
+                    ownedLooper.runBlocking { active.cancel() }
                 }
+                if (!completedSuccessfully.get()) stagingFile.delete()
             } finally {
                 if (transformerLooper === ownedLooper) transformerLooper = null
                 ownedLooper.close()

@@ -31,7 +31,7 @@ internal class Media3TransformerLooper(name: String) : Closeable {
     }
 
     /** Blocking bridge only for non-main teardown callbacks such as callbackFlow.awaitClose. */
-    fun runBlocking(block: () -> Unit, timeoutMs: Long = 45_000L): Boolean {
+    fun runBlocking(timeoutMs: Long = 45_000L, block: () -> Unit): Boolean {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Transformer teardown must not block the main thread." }
         val done = CountDownLatch(1)
         val failure = arrayOfNulls<Throwable>(1)

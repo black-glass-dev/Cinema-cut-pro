@@ -813,7 +813,7 @@ class Media3TransformerBackend internal constructor(
                             append("Requested HEVC Main10 profile; no 10-to-8-bit fallback was attempted. ")
                         }
                         append(describeTransformerFailure(failure))
-                        if (generateSequence(failure) { it.cause }.any { it is android.media.MediaCodec.CodecException }) {
+                        if (generateSequence<Throwable>(failure) { it.cause }.any { it is android.media.MediaCodec.CodecException }) {
                             append("\n\nThe encoder failed during initialization; this does not identify why the device rejected allocation. No settings were changed. As an optional diagnostic only, you may explicitly choose a lower resolution/bitrate or another advertised codec in Export Settings; a successful retry would not by itself prove which factor mattered.")
                         }
                         append("\n\nBuild commit: ${com.example.BuildConfig.GIT_COMMIT}")

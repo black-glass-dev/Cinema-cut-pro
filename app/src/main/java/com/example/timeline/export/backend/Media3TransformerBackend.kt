@@ -905,8 +905,10 @@ class Media3TransformerBackend internal constructor(
                     check(videoFormat.getInteger(MediaFormat.KEY_COLOR_STANDARD) == expectedStandard) { "Exported MP4 MediaFormat primaries tag mismatch." }
                 }
             }
-            check(videoFormat.getInteger(MediaFormat.KEY_WIDTH) > 0 && videoFormat.getInteger(MediaFormat.KEY_HEIGHT) > 0) {
-                "The exported MP4 video track has invalid dimensions."
+            val encodedWidth = videoFormat.getInteger(MediaFormat.KEY_WIDTH)
+            val encodedHeight = videoFormat.getInteger(MediaFormat.KEY_HEIGHT)
+            check(encodedWidth == settings.resolutionWidth && encodedHeight == settings.resolutionHeight) {
+                "The exported MP4 dimensions ${encodedWidth}x${encodedHeight} do not match the requested ${settings.resolutionWidth}x${settings.resolutionHeight}."
             }
             check(!videoFormat.containsKey(MediaFormat.KEY_DURATION) || videoFormat.getLong(MediaFormat.KEY_DURATION) > 0L) {
                 "The exported MP4 video track has no usable duration."

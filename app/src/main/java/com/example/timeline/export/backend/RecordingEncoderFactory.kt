@@ -5,6 +5,7 @@ import androidx.media3.common.Format
 import androidx.media3.transformer.Codec
 import androidx.media3.transformer.ExportException
 import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class BoundedCodecEventLog(private val capacity: Int = 40) {
     private val events = ArrayDeque<String>()
@@ -30,27 +31,49 @@ internal class RecordingEncoderFactory(
 
     private inline fun create(kind: String, format: Format, createCodec: () -> Codec): Codec {
         val threadName = Thread.currentThread().name.take(72)
-        record("codec create requested kind=$kind mime=${format.sampleMimeType} size=${format.width}x${format.height} fps=${format.frameRate} bitrate=${format.bitrate} profile=${format.codecs?.take(80) ?: "unspecified"} thread=$threadName")
+        safeRecord("codec create requested kind=$kind mime=${format.sampleMimeType} size=${format.width}x${format.height} fps=${format.frameRate} bitrate=${format.bitrate} profile=${format.codecs?.take(80) ?: "unspecified"} thread=$threadName")
         val codec = try {
             createCodec()
         } catch (failure: ExportException) {
-            record("codec create failed kind=$kind mime=${format.sampleMimeType} thread=$threadName type=${failure.javaClass.simpleName}")
-            val selectedName = Regex("name=([^} ,]+)").find(failure.message.orEmpty())?.groupValues?.getOrNull(1)
-            if (selectedName != null) recordAdvertisedCapabilities(selectedName, format, record)
+            safeRecord("codec create failed kind=$kind mime=${format.sampleMimeType} thread=$threadName type=${failure.javaClass.simpleName}")
+            val selectedName = runCatching {
+                Regex("name=([^} ,]+)").find(failure.message.orEmpty())?.groupValues?.getOrNull(1)
+            }.getOrNull()
+            if (selectedName != null) recordAdvertisedCapabilities(selectedName, format)
             throw failure
         } catch (failure: RuntimeException) {
-            record("codec create failed kind=$kind mime=${format.sampleMimeType} thread=$threadName type=${failure.javaClass.simpleName}")
+            safeRecord("codec create failed kind=$kind mime=${format.sampleMimeType} thread=$threadName type=${failure.javaClass.simpleName}")
             throw failure
         }
-        record("codec created kind=$kind name=${codec.name.take(100)} configuration=${codec.configurationFormat.sampleMimeType}:${codec.configurationFormat.width}x${codec.configurationFormat.height}@${codec.configurationFormat.frameRate} bitrate=${codec.configurationFormat.bitrate}")
-        recordAdvertisedCapabilities(codec.name, format, record)
-        return RecordingCodec(codec, kind, record)
+
+        // Read live codec properties once, before any release can occur. Every diagnostic below
+        // is best-effort; failures here must not leak the already-created codec or fail export.
+        val codecName = safeCodecName(codec)
+        val configuration = safeConfigurationSummary(codec)
+        val wrapped = RecordingCodec(codec, kind, codecName, record)
+        safeRecord("codec created kind=$kind name=$codecName configuration=$configuration")
+        recordAdvertisedCapabilities(codecName, format)
+        return wrapped
     }
 
-    private fun recordAdvertisedCapabilities(name: String, format: Format, record: (String) -> Unit) {
+    private fun safeCodecName(codec: Codec): String = runCatching {
+        codec.name.take(100).ifBlank { "unknown" }
+    }.getOrDefault("unavailable")
+
+    private fun safeConfigurationSummary(codec: Codec): String = runCatching {
+        val format = codec.configurationFormat
+        "${format.sampleMimeType}:${format.width}x${format.height}@${format.frameRate} bitrate=${format.bitrate}"
+    }.getOrDefault("unavailable")
+
+    private fun safeRecord(event: String) {
+        // Diagnostics must never replace a real codec result or lifecycle exception.
+        runCatching { record(event) }
+    }
+
+    private fun recordAdvertisedCapabilities(name: String, format: Format) {
         runCatching {
             val info = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.firstOrNull { it.name == name }
-                ?: return@runCatching record("advertised capabilities unavailable for selected codec=$name")
+                ?: return@runCatching safeRecord("advertised capabilities unavailable for selected codec=$name")
             val type = format.sampleMimeType ?: return@runCatching
             val caps = info.getCapabilitiesForType(type)
             val video = caps.videoCapabilities
@@ -61,21 +84,33 @@ internal class RecordingEncoderFactory(
             val surface = caps.colorFormats.contains(android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             val profileLevels = caps.profileLevels.joinToString(",") { "${it.profile}/${it.level}" }.take(240)
             val bitrateModes = (0..2).filter { encoder?.isBitrateModeSupported(it) == true }.joinToString(",")
-            record("selected codec advertised name=${info.name.take(100)} hardware=${if (android.os.Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated else "unknown"} sizeRateSupported=$sizeRate requested=${format.width}x${format.height}@${format.frameRate} bitrateRange=$bitrateRange bitrateModes=$bitrateModes surfaceInput=$surface profiles=$profileLevels")
-        }.onFailure { record("selected codec advertised capabilities query failed type=${it.javaClass.simpleName}") }
+            safeRecord("selected codec advertised name=${info.name.take(100)} hardware=${if (android.os.Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated else "unknown"} sizeRateSupported=$sizeRate requested=${format.width}x${format.height}@${format.frameRate} bitrateRange=$bitrateRange bitrateModes=$bitrateModes surfaceInput=$surface profiles=$profileLevels")
+        }.onFailure { safeRecord("selected codec advertised capabilities query failed type=${it.javaClass.simpleName}") }
     }
 
     private class RecordingCodec(
         private val delegate: Codec,
         private val kind: String,
+        private val cachedName: String,
         private val record: (String) -> Unit
     ) : Codec by delegate {
+        private val releaseStarted = AtomicBoolean(false)
+
         override fun release() {
+            if (!releaseStarted.compareAndSet(false, true)) {
+                safeRecord(record, "codec repeated release ignored kind=$kind name=$cachedName")
+                return
+            }
             try {
+                // Preserve any real Media3/delegate failure; only the optional log is protected.
                 delegate.release()
             } finally {
-                record("codec released kind=$kind name=${delegate.name.take(100)} thread=${Thread.currentThread().name.take(72)}")
+                safeRecord(record, "codec released kind=$kind name=$cachedName thread=${Thread.currentThread().name.take(72)}")
             }
+        }
+
+        private fun safeRecord(record: (String) -> Unit, event: String) {
+            runCatching { record(event) }
         }
     }
 }

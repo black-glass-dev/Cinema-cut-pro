@@ -871,6 +871,23 @@ class Media3TransformerBackend internal constructor(
             val videoFormat = videoFormats.single()
             val expectedMime = if (profile == ExportVideoProfile.AVC_8_SDR_709) "video/avc" else "video/hevc"
             check(videoFormat.getString(MediaFormat.KEY_MIME) == expectedMime) { "Exported codec does not match requested $expectedMime profile." }
+            val nativeTags = if (NativeColorEngine.isAvailable) runCatching { org.json.JSONObject(NativeColorEngine.nativeProbeFile(outputFile.absolutePath) ?: "{}") }.getOrNull() else null
+            if (settings.bitDepth == 10) {
+                val profilePresent = videoFormat.containsKey(MediaFormat.KEY_PROFILE)
+                val androidProfile = if (profilePresent) videoFormat.getInteger(MediaFormat.KEY_PROFILE).toString() else "unknown(missing)"
+                codecEventLog.add(
+                    "output verification requestedBits=${settings.bitDepth} androidProfilePresent=$profilePresent androidProfile=$androidProfile " +
+                        "nativeSource=${nativeTags?.optString("evidenceSource", "unavailable") ?: "unavailable"} " +
+                        "nativeProfileIdc=${nativeTags?.optInt("codecProfileIdc", 0) ?: 0} " +
+                        "nativeLumaDepth=${nativeTags?.optInt("lumaBitDepth", 0) ?: 0} " +
+                        "nativeChromaDepth=${nativeTags?.optInt("chromaBitDepth", 0) ?: 0} " +
+                        "nativeChromaFormat=${nativeTags?.optInt("chromaFormatIdc", 0) ?: 0} " +
+                        "mime=${videoFormat.getString(MediaFormat.KEY_MIME)} " +
+                        "dimensions=${videoFormat.getInteger(MediaFormat.KEY_WIDTH)}x${videoFormat.getInteger(MediaFormat.KEY_HEIGHT)} " +
+                        "colorStandard=${if (videoFormat.containsKey(MediaFormat.KEY_COLOR_STANDARD)) videoFormat.getInteger(MediaFormat.KEY_COLOR_STANDARD) else "unknown"} " +
+                        "colorTransfer=${if (videoFormat.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) videoFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER) else "unknown"}"
+                )
+            }
             if (settings.bitDepth == 8 && videoFormat.containsKey(MediaFormat.KEY_PROFILE)) {
                 val outputProfile = videoFormat.getInteger(MediaFormat.KEY_PROFILE)
                 val matchesRequest = if (profile == ExportVideoProfile.AVC_8_SDR_709) {
@@ -883,15 +900,37 @@ class Media3TransformerBackend internal constructor(
                 check(matchesRequest) { "The MP4 reopened with a codec profile inconsistent with the requested 8-bit profile." }
             }
             if (settings.bitDepth == 10) {
-                val codecProfile = if (videoFormat.containsKey(MediaFormat.KEY_PROFILE)) videoFormat.getInteger(MediaFormat.KEY_PROFILE) else 0
+                val androidProfilePresent = videoFormat.containsKey(MediaFormat.KEY_PROFILE)
+                val codecProfile = if (androidProfilePresent) videoFormat.getInteger(MediaFormat.KEY_PROFILE) else null
                 val expectedProfile = when (profile) {
                     ExportVideoProfile.HEVC_10_HDR10_PQ_2020 -> if (Build.VERSION.SDK_INT >= 29) MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 else 0
                     else -> if (Build.VERSION.SDK_INT >= 24) MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 else 0
                 }
-                val profileMatches = expectedProfile != 0 && codecProfile == expectedProfile
-                check(profileMatches) { "The MP4 did not reopen as the requested HEVC Main10 profile; refusing silent bit-depth downgrade." }
+                val lumaDepth = nativeTags?.optInt("lumaBitDepth", 0) ?: 0
+                val chromaDepth = nativeTags?.optInt("chromaBitDepth", 0) ?: 0
+                val bitstreamProfile = nativeTags?.optInt("codecProfileIdc", 0) ?: 0
+                val chromaFormat = nativeTags?.optInt("chromaFormatIdc", 0) ?: 0
+                val evidence = classifyMain10OutputEvidence(
+                    androidProfile = codecProfile,
+                    expectedAndroidProfiles = if (expectedProfile == 0) emptySet() else setOf(expectedProfile),
+                    ffmpegHevcProfileIdc = bitstreamProfile.takeIf { it != 0 },
+                    lumaBitDepth = lumaDepth.takeIf { it != 0 },
+                    chromaBitDepth = chromaDepth.takeIf { it != 0 },
+                    chromaFormatIdc = chromaFormat.takeIf { it != 0 },
+                )
+                when (evidence) {
+                    Main10EvidenceVerdict.VERIFIED -> Unit
+                    Main10EvidenceVerdict.MISMATCH -> throw IllegalStateException(
+                        "Confirmed Main10 output mismatch: Android profile=${codecProfile ?: "missing"}, FFmpeg HEVC profile IDC=$bitstreamProfile, luma depth=$lumaDepth, chroma depth=$chromaDepth."
+                    )
+                    Main10EvidenceVerdict.CONFLICT -> throw IllegalStateException(
+                        "Conflicting Main10 output evidence: Android profile=${codecProfile ?: "missing"}, FFmpeg HEVC profile IDC=$bitstreamProfile, luma depth=$lumaDepth, chroma depth=$chromaDepth."
+                    )
+                    Main10EvidenceVerdict.UNKNOWN -> throw IllegalStateException(
+                        "Could not verify Main10 output: Android profile=${codecProfile ?: "missing"}, FFmpeg HEVC profile IDC=$bitstreamProfile, luma depth=$lumaDepth, chroma depth=$chromaDepth, chroma format=$chromaFormat; zero means unavailable/unknown."
+                    )
+                }
             }
-            val nativeTags = if (NativeColorEngine.isAvailable) runCatching { org.json.JSONObject(NativeColorEngine.nativeProbeFile(outputFile.absolutePath) ?: "{}") }.getOrNull() else null
             val expectedTransfer = when (profile) { ExportVideoProfile.HEVC_10_HLG_2020 -> 18; ExportVideoProfile.HEVC_10_HDR10_PQ_2020 -> 16; ExportVideoProfile.AVC_8_SDR_709, ExportVideoProfile.HEVC_8_SDR_709, ExportVideoProfile.HEVC_10_SDR_MAIN10 -> 1; else -> 0 }
             if (nativeTags != null && expectedTransfer != 0 && nativeTags.has("transfer")) {
                 check(nativeTags.optInt("transfer") == expectedTransfer) { "Exported MP4 CICP transfer tag does not match the requested color profile." }

@@ -3,6 +3,7 @@ package com.example.timeline.media
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -37,7 +38,7 @@ class MediaResourceCoordinatorTest {
         val secondStarted = CompletableDeferred<Unit>()
         val releaseSecond = CompletableDeferred<Unit>()
         try {
-            val first = async {
+            val first = async(start = CoroutineStart.UNDISPATCHED) {
                 val lease = MediaResourceCoordinator.acquireExport()
                 firstStarted.complete(Unit)
                 try { releaseFirst.await() } finally { lease.release() }
@@ -49,7 +50,7 @@ class MediaResourceCoordinatorTest {
                 try { releaseSecond.await() } finally { lease.release() }
             }
             val proxyStarted = CompletableDeferred<Unit>()
-            val proxy = async {
+            val proxy = async(start = CoroutineStart.UNDISPATCHED) {
                 val lease = MediaResourceCoordinator.acquireProxy()
                 proxyStarted.complete(Unit)
                 lease.release()
@@ -67,6 +68,18 @@ class MediaResourceCoordinatorTest {
             reg2.close()
             reg1.close()
         }
+    }
+
+    @Test
+    fun cancelledQueuedExportDoesNotStrandProxyGateOrResourceMutex() = runBlocking {
+        val firstLease = MediaResourceCoordinator.acquireExport()
+        val queuedExport = async(start = CoroutineStart.UNDISPATCHED) {
+            MediaResourceCoordinator.acquireExport()
+        }
+        queuedExport.cancelAndJoin()
+        firstLease.release()
+        val proxy = withTimeout(3_000) { MediaResourceCoordinator.acquireProxy() }
+        proxy.release()
     }
 
     @Test

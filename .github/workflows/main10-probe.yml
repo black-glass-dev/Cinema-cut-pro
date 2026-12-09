@@ -1,0 +1,30 @@
+name: Main10 probe fixture verification
+
+on:
+  push:
+    branches:
+      - 'arena/*-cinema-cut-pro'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hevc-fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host FFmpeg development tools and HEVC encoder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ pkg-config ffmpeg libavformat-dev libavcodec-dev libavutil-dev libx265-dev python3
+          ffmpeg -version
+          ffprobe -version
+          ffmpeg -hide_banner -encoders | grep -E 'libx265| hevc_' || true
+      - name: Build the app's actual native probe with host FFmpeg
+        run: |
+          cmake -S tools -B /tmp/main10-probe-build
+          cmake --build /tmp/main10-probe-build --verbose
+      - name: Generate and compare Main/Main10 fixtures
+        run: python3 tools/test_main10_probe.py /tmp/main10-probe-build/main10_probe_harness

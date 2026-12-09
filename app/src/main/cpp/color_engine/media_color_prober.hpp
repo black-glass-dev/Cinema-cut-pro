@@ -2,6 +2,7 @@
 #include "color_types.hpp"
 #include <span>
 #include <array>
+#include <cstdint>
 
 namespace cinema::color {
 enum class LogProfile : std::uint8_t { none, apple_log, apple_log2, sony_slog2, sony_slog3, canon_log, canon_log2, canon_log3, panasonic_vlog, fuji_flog, fuji_flog2, dji_dlog, dji_dlog_m, samsung_log };

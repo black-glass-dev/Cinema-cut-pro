@@ -55,13 +55,12 @@ class VerifiedExportOutputPolicyTest {
         assertEquals("project-data", File(f.root, "project.json").readText())
     }
 
-    @Test fun existingOutputPathIsRejectedWithoutDeletingIt() {
+    @Test fun existingUserSelectedPathIsRejectedAndNeverDeleted() {
         val f = fixture()
-        f.staging.writeText("preexisting")
-        assertFalse(f.policy.destinationIsAvailable(f.staging))
-        assertFalse(f.policy.cleanupStaging(f.staging))
-        assertEquals("preexisting", f.staging.readText())
+        assertFalse(f.policy.destinationIsAvailable(f.userFile))
+        assertFalse(f.policy.cleanupStaging(f.userFile))
         assertEquals("user-data", f.userFile.readText())
+        assertEquals("project-data", File(f.root, "project.json").readText())
     }
 
     @Test fun cancellationUsesFailureCleanupAndNeverReportsSuccess() {

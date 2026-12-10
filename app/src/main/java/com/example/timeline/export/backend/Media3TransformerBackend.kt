@@ -997,18 +997,33 @@ class Media3TransformerBackend internal constructor(
                     )
                 }
             }
-            val expectedTransfer = when (profile) { ExportVideoProfile.HEVC_10_HLG_2020 -> 18; ExportVideoProfile.HEVC_10_HDR10_PQ_2020 -> 16; ExportVideoProfile.AVC_8_SDR_709, ExportVideoProfile.HEVC_8_SDR_709, ExportVideoProfile.HEVC_10_SDR_MAIN10 -> 1; else -> 0 }
-            if (nativeTags != null && expectedTransfer != 0 && nativeTags.has("transfer")) {
-                check(nativeTags.optInt("transfer") == expectedTransfer) { "Exported MP4 CICP transfer tag does not match the requested color profile." }
-                val expectedPrimaries = if (settings.colorOutput == com.example.timeline.export.model.ExportColorSettings.ColorOutput.Rec709) 1 else 9
-                check(nativeTags.optInt("primaries") == expectedPrimaries) { "Exported MP4 CICP primaries tag does not match the requested color profile." }
-            } else if (Build.VERSION.SDK_INT >= 24 && videoFormat.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
-                val expectedAndroidTransfer = when (profile) { ExportVideoProfile.HEVC_10_HLG_2020 -> MediaFormat.COLOR_TRANSFER_HLG; ExportVideoProfile.HEVC_10_HDR10_PQ_2020 -> MediaFormat.COLOR_TRANSFER_ST2084; else -> MediaFormat.COLOR_TRANSFER_SDR_VIDEO }
-                check(videoFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER) == expectedAndroidTransfer) { "Exported MP4 MediaFormat transfer tag mismatch." }
-                if (videoFormat.containsKey(MediaFormat.KEY_COLOR_STANDARD)) {
-                    val expectedStandard = if (settings.colorOutput == com.example.timeline.export.model.ExportColorSettings.ColorOutput.Rec709) MediaFormat.COLOR_STANDARD_BT709 else MediaFormat.COLOR_STANDARD_BT2020
-                    check(videoFormat.getInteger(MediaFormat.KEY_COLOR_STANDARD) == expectedStandard) { "Exported MP4 MediaFormat primaries tag mismatch." }
-                }
+            val expectedTransfer = when (profile) {
+                ExportVideoProfile.HEVC_10_HLG_2020 -> 18
+                ExportVideoProfile.HEVC_10_HDR10_PQ_2020 -> 16
+                ExportVideoProfile.AVC_8_SDR_709, ExportVideoProfile.HEVC_8_SDR_709, ExportVideoProfile.HEVC_10_SDR_MAIN10 -> 1
+                else -> 0
+            }
+            val expectedPrimaries = if (settings.colorOutput == com.example.timeline.export.model.ExportColorSettings.ColorOutput.Rec709) 1 else 9
+            if (expectedTransfer != 0) {
+                val ffmpegTransferRaw = nativeTags?.takeIf { it.has("transfer") }?.optInt("transfer")
+                val ffmpegPrimariesRaw = nativeTags?.takeIf { it.has("primaries") }?.optInt("primaries")
+                val androidTransferRaw = videoFormat.takeIf { it.containsKey(MediaFormat.KEY_COLOR_TRANSFER) }
+                    ?.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
+                val androidPrimariesRaw = videoFormat.takeIf { it.containsKey(MediaFormat.KEY_COLOR_STANDARD) }
+                    ?.getInteger(MediaFormat.KEY_COLOR_STANDARD)
+                val transferCheck = verifyColorSignal(
+                    "transfer", expectedTransfer, ffmpegTransferRaw, androidTransferRaw,
+                    androidColorTransferToCicp(androidTransferRaw),
+                    androidColorTransferName(androidTransferRaw)
+                )
+                val primariesCheck = verifyColorSignal(
+                    "primaries", expectedPrimaries, ffmpegPrimariesRaw, androidPrimariesRaw,
+                    androidColorStandardToCicp(androidPrimariesRaw),
+                    androidColorStandardName(androidPrimariesRaw)
+                )
+                recordEvidence("output CICP verification ${transferCheck.diagnostic}; ${primariesCheck.diagnostic}")
+                check(transferCheck.verdict == ColorSignalVerdict.MATCH) { colorSignalFailure(transferCheck) }
+                check(primariesCheck.verdict == ColorSignalVerdict.MATCH) { colorSignalFailure(primariesCheck) }
             }
             val encodedWidth = videoFormat.getInteger(MediaFormat.KEY_WIDTH)
             val encodedHeight = videoFormat.getInteger(MediaFormat.KEY_HEIGHT)

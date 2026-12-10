@@ -63,7 +63,7 @@ fun ExportCodecPanel(
                     onSettingsChanged(updated)
                 }
                 val enabled = index != 2 || !main10SdrUnavailable
-                ExportMicroPill(label, selected, click, enabled = enabled)
+                ExportMicroPill(label, selected, enabled = enabled, onClick = click)
             }
         }
         Text(
@@ -80,7 +80,7 @@ fun ExportCodecPanel(
 }
 
 @Composable
-internal fun ExportMicroPill(label: String, selected: Boolean, onClick: () -> Unit, enabled: Boolean = true) {
+internal fun ExportMicroPill(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val shape = RoundedCornerShape(6.dp)

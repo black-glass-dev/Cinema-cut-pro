@@ -31,7 +31,7 @@ fun ExportColorPanel(
 ) {
     val profiles = listOf(
         "Rec.709 SDR" to ExportColorSettings.ColorOutput.Rec709,
-        "Rec.2020 10-bit" to ExportColorSettings.ColorOutput.Rec2020,
+        "Rec.2020 SDR · unavailable" to ExportColorSettings.ColorOutput.Rec2020,
         "HLG HDR" to ExportColorSettings.ColorOutput.HLG,
         "HDR10 PQ" to ExportColorSettings.ColorOutput.PQ
     )
@@ -40,7 +40,8 @@ fun ExportColorPanel(
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             profiles.forEach { (label, profile) ->
                 val selected = settings.colorOutput == profile
-                ExportMicroPill(label, selected) {
+                val enabled = profile != ExportColorSettings.ColorOutput.Rec2020 || canSelectRec2020Sdr10Bit()
+                ExportMicroPill(label, selected, enabled = enabled) {
                     val updated = when (profile) {
                         ExportColorSettings.ColorOutput.Rec709 -> settings.copy(exportHDR = false, colorOutput = profile)
                         ExportColorSettings.ColorOutput.Rec2020 -> settings.copy(codec = ExportCodec.H265, bitDepth = 10, exportHDR = false, colorOutput = profile)
@@ -50,6 +51,10 @@ fun ExportColorPanel(
                 }
             }
         }
+        Text(
+            "Rec.2020 SDR/Main10 is unavailable in the current 8-bit SDR effect graph. HLG/PQ remain explicit HDR transfers and are never selected automatically.",
+            color = Color(0xFF7E8796), fontSize = 9.5.sp
+        )
         Row(
             Modifier.horizontalScroll(rememberScrollState()).background(Color(0xFF0C0E12), MaterialTheme.shapes.small),
             verticalAlignment = Alignment.CenterVertically,

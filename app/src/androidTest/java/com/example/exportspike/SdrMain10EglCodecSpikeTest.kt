@@ -38,13 +38,13 @@ class SdrMain10EglCodecSpikeTest {
                 val caps = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)
                 caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface) &&
                     caps.profileLevels.any { it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 } &&
-                    caps.videoCapabilities.areSizeAndRateSupported(width, height, fps.toDouble())
+                    caps.videoCapabilities?.areSizeAndRateSupported(width, height, fps.toDouble()) == true
             }.getOrDefault(false)
         }
         assumeTrue("No queried HEVC Main10 surface encoder supports ${width}x${height}@${fps}.", codec != null)
         val selected = requireNotNull(codec)
         val capabilities = selected.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)
-        Log.i(tag, "advertised codec=${selected.name} profileLevels=${capabilities.profileLevels.joinToString { "${it.profile}:${it.level}" }} surfaceInput=true sizeRate=${capabilities.videoCapabilities.areSizeAndRateSupported(width, height, fps.toDouble())}")
+        Log.i(tag, "advertised codec=${selected.name} profileLevels=${capabilities.profileLevels.joinToString { "${it.profile}:${it.level}" }} surfaceInput=true sizeRate=${capabilities.videoCapabilities?.areSizeAndRateSupported(width, height, fps.toDouble()) == true}")
 
         val output = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "sdr-main10-egl-spike.mp4")
         var encoder: MediaCodec? = null

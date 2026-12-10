@@ -11,3 +11,9 @@
 - Exact verifier policy remains fail-closed on absent/unspecified exact evidence; Android's generic SDR transfer stays observed raw, not normalized to exact CICP 1.
 - Android Gradle/JVM CI on spike commit `a909fbc` hit Maven Central HTTP 429 during dependency resolution before compilation; instrumentation compile result is therefore pending, not a code failure or pass.
 - Next checks: retry non-release CI when dependencies resolve, run F23 diagnostic export to capture #274 values, and separately add color-managed pixel/reference coverage before claiming conversion.
+
+- Retry CI reached Kotlin compilation and exposed nullable Android codec `videoCapabilities` access plus an existing unresolved Compose assertion import in the pre-existing device test.
+- Fixed the codec query to handle a missing capability object as unsupported and replaced the broken assertion import with a semantics-node assertion.
+- No hardware runner was available; the instrumentation path remains unexecuted on emulator/F23 and reports no numerical decoded-ramp evidence.
+- The AVC generated fixture job is green on both `4d1d756` and `a909fbc`; FFmpeg/FFprobe/container observations are separate fixture evidence, not F23 export proof.
+- Rerun Android compile/JVM CI after these compile fixes; keep Main10 SDR disabled and investigate actual Media3 pixel conversion separately.

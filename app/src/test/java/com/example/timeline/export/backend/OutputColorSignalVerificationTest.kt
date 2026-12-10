@@ -34,7 +34,7 @@ class OutputColorSignalVerificationTest {
         assertEquals(ColorSignalVerdict.MISMATCH, result.verdict)
         assertTrue(result.diagnostic, result.diagnostic.contains("requested CICP=1"))
         assertTrue(result.diagnostic, result.diagnostic.contains("FFmpeg codec-parameter CICP=9"))
-        assertTrue(result.diagnostic, result.diagnostic.contains("Android raw=1"))
+        assertTrue(result.diagnostic, result.diagnostic.contains("Android raw=0 (unspecified)"))
         assertTrue(colorSignalFailure(result).contains("signal disagrees"))
     }
 

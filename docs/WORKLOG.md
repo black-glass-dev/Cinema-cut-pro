@@ -17,3 +17,4 @@
 - No hardware runner was available; the instrumentation path remains unexecuted on emulator/F23 and reports no numerical decoded-ramp evidence.
 - The AVC generated fixture job is green on both `4d1d756` and `a909fbc`; FFmpeg/FFprobe/container observations are separate fixture evidence, not F23 export proof.
 - Rerun Android compile/JVM CI after these compile fixes; keep Main10 SDR disabled and investigate actual Media3 pixel conversion separately.
+- Follow-up compile showed the existing Compose test's `fetchSemanticsNodes` was internal in the resolved test API; changed it to the public `assertIsDisplayed` assertion, leaving UI behavior unchanged.

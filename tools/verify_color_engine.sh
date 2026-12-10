@@ -25,6 +25,7 @@ SOURCES=(
   "$COLOR_DIR/lut_engine.cpp"
   "$COLOR_DIR/scopes.cpp"
   "$COLOR_DIR/media_color_prober.cpp"
+  "$COLOR_DIR/hevc_sps_probe.cpp"
   "$COLOR_DIR/color_engine_tests.cpp"
 )
 FLAGS=(-std=c++23 -Wall -Wextra -Wpedantic -O2 -I"$COLOR_DIR")

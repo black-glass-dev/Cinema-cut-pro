@@ -6,7 +6,8 @@ constexpr std::size_t kMaxConfig = 1U << 20;
 struct Bits {
   const std::vector<std::uint8_t>& b; std::size_t bit{};
   bool read(unsigned n, std::uint32_t& out) noexcept {
-    if(n>32 || bit+n>b.size()*8U) return false; out=0;
+    if(n>32 || bit+n>b.size()*8U) return false;
+    out=0;
     for(unsigned i=0;i<n;++i,++bit) out=(out<<1U)|((b[bit/8U]>>(7U-bit%8U))&1U);
     return true;
   }

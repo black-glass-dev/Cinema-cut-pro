@@ -784,9 +784,10 @@ class Media3TransformerBackend internal constructor(
             if (!outputFile.isFile || outputFile.length() <= 0L) {
                 error("Media3 completed without producing a non-empty MP4 file.")
             }
-            failureStage = "MP4 output verification"
-            onProgress(progress(job.jobId, ExportJobStatus.ENCODING, 99, totalFrames, startedAtMs, "Finalizing / verifying output"))
+            onProgress(progress(job.jobId, ExportJobStatus.ENCODING, 99, totalFrames, startedAtMs, "Finalizing output"))
             val stagingOutput = outputFile ?: error("No app-owned staging output was created.")
+            failureStage = "MP4 output verification"
+            onProgress(progress(job.jobId, ExportJobStatus.ENCODING, 99, totalFrames, startedAtMs, "Verifying output"))
             verifiedOutputPolicy.verifyBeforeSuccess(stagingOutput) { staging ->
                 verifyPlayableMp4(staging, plan.includeAudio, job.settings, outputProfile, codecEventLog::add)
             }

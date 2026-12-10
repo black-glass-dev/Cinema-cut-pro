@@ -9,6 +9,7 @@ import com.google.common.collect.ImmutableList
 /** Strict SDR Main10 selection. Advertised levels are filtered by HEVC Annex A limits and Android's size/rate/bitrate capabilities. */
 internal data class Main10EncoderChoice(val info: MediaCodecInfo, val profile: Int, val level: Int)
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal object StrictHevcMain10Selection {
     private data class LevelLimit(val value: Int, val maxLumaSamples: Long, val maxLumaSamplesPerSecond: Long, val mainTierBps: Long, val highTierBps: Long?)
     private val levels by lazy {

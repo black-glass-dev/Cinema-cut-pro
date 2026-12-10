@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class StrictHevcMain10SelectionTest {
     @Test fun noAdvertisedEncodersFailsClosed() {
         assertNull(StrictHevcMain10Selection.choose(emptyList(), 3840, 1632, 25f, 100_000_000))

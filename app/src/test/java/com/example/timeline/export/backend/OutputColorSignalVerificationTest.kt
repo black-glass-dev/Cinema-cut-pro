@@ -27,9 +27,9 @@ class OutputColorSignalVerificationTest {
 
     @Test fun wrongExactCicpIsMismatchAndDiagnosticsIdentifyRequestAndSources() {
         val result = verifyColorSignal(
-            "primaries", 1, 9, MediaFormat.COLOR_STANDARD_BT709,
-            androidColorStandardToCicp(MediaFormat.COLOR_STANDARD_BT709),
-            androidColorStandardName(MediaFormat.COLOR_STANDARD_BT709)
+            "primaries", 1, 9, MediaFormat.COLOR_STANDARD_UNSPECIFIED,
+            androidColorStandardToCicp(MediaFormat.COLOR_STANDARD_UNSPECIFIED),
+            androidColorStandardName(MediaFormat.COLOR_STANDARD_UNSPECIFIED)
         )
         assertEquals(ColorSignalVerdict.MISMATCH, result.verdict)
         assertTrue(result.diagnostic, result.diagnostic.contains("requested CICP=1"))

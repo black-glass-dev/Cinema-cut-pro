@@ -9,6 +9,7 @@ import android.media.MediaMuxer
 import android.opengl.EGL14
 import android.opengl.EGLExt
 import android.opengl.GLES20
+import android.opengl.GLES30
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,6 +22,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.IntBuffer
 
 /**
  * Non-production, manually-run device experiment. This test is not used by normal export.
@@ -28,6 +30,7 @@ import java.nio.ByteOrder
  */
 @RunWith(AndroidJUnit4::class)
 class SdrMain10EglCodecSpikeTest {
+    private companion object { const val EGL_OPENGL_ES3_BIT_KHR = 0x0040 }
     @Test fun syntheticSdrRampThroughQueriedMain10SurfaceEncoder() {
         val tag = "SdrMain10Spike"
         val width = 320
@@ -92,7 +95,7 @@ class SdrMain10EglCodecSpikeTest {
             val count = IntArray(1)
             val attrs = intArrayOf(
                 EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
-                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
                 EGL14.EGL_RED_SIZE, 10, EGL14.EGL_GREEN_SIZE, 10, EGL14.EGL_BLUE_SIZE, 10,
                 EGL14.EGL_ALPHA_SIZE, 2, EGL14.EGL_NONE
             )
@@ -105,7 +108,7 @@ class SdrMain10EglCodecSpikeTest {
             }
             assumeTrue("Chosen EGL channel bits are below RGB10: $actualBits", actualBits.take(3).all { it >= 10 })
             Log.i(tag, "EGL version=${versions[0]}.${versions[1]} configRGBAbits=$actualBits requestedRGB10=true")
-            val contextAttrs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
+            val contextAttrs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
             eglContext = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT, contextAttrs, 0)
             assumeTrue("EGL context creation failed", eglContext != EGL14.EGL_NO_CONTEXT)
             eglSurface = EGL14.eglCreateWindowSurface(display, config, inputSurface, intArrayOf(EGL14.EGL_NONE), 0)
@@ -115,14 +118,24 @@ class SdrMain10EglCodecSpikeTest {
             GLES20.glUseProgram(program)
             val position = GLES20.glGetAttribLocation(program, "aPosition")
             val widthUniform = GLES20.glGetUniformLocation(program, "uWidth")
+            val heightUniform = GLES20.glGetUniformLocation(program, "uHeight")
             GLES20.glUniform1f(widthUniform, width.toFloat())
+            GLES20.glUniform1f(heightUniform, height.toFloat())
             val vertices = floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
             val vertexBuffer = ByteBuffer.allocateDirect(vertices.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(vertices).apply { position(0) }
             GLES20.glViewport(0, 0, width, height)
+            var observedEglDistinctRedLevels: Int? = null
             for (frame in 0 until fps * 2) {
                 GLES20.glVertexAttribPointer(position, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer)
                 GLES20.glEnableVertexAttribArray(position)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                if (frame == 0) {
+                    observedEglDistinctRedLevels = readRgb10DistinctRedLevels(width, height)
+                    Log.i(tag, "EGL surface RGB10 readback distinct horizontal red levels=${observedEglDistinctRedLevels ?: "unavailable"} (8-bit bottleneck threshold is <=256)")
+                    if (observedEglDistinctRedLevels != null) check(observedEglDistinctRedLevels!! > 256) {
+                        "EGL input-surface readback shows at most 8-bit distinct levels: $observedEglDistinctRedLevels"
+                    }
+                }
                 EGLExt.eglPresentationTimeANDROID(display, eglSurface, frame * 1_000_000_000L / fps)
                 check(EGL14.eglSwapBuffers(display, eglSurface))
                 sampleCount += drainEncoder(activeEncoder, activeMuxer, info, { idx -> track = idx }, { muxerStarted = true }, { muxerStarted }, { eosReached = true }, { track })
@@ -165,7 +178,7 @@ class SdrMain10EglCodecSpikeTest {
             }
             // This proves the EGL input surface config and output SPS, not grading-path precision.
             // The spike has no decode-and-compare reference implementation yet.
-            Log.i(tag, "syntheticRamp rendered ${width} horizontal luma levels (x=gl_FragCoord.x/width); EGL RGB channel bits=$actualBits; decoded numerical comparison=NOT IMPLEMENTED")
+            Log.i(tag, "synthetic pattern has horizontal red ramp plus solid red/green/blue patches; EGL surface distinct red levels=${observedEglDistinctRedLevels ?: "unavailable"}; EGL RGB channel bits=$actualBits; decoded numerical comparison=NOT IMPLEMENTED")
         } catch (unsupported: UnsupportedOperationException) {
             assumeNoException("Codec/EGL configuration unsupported on this device", unsupported)
         } finally {
@@ -184,9 +197,23 @@ class SdrMain10EglCodecSpikeTest {
         }
     }
 
+    /** Reads actual 10:10:10:2 window-buffer samples when the GLES implementation permits it. */
+    private fun readRgb10DistinctRedLevels(width: Int, height: Int): Int? {
+        var priorError = GLES30.glGetError()
+        var attempts = 0
+        while (priorError != GLES30.GL_NO_ERROR && attempts++ < 8) priorError = GLES30.glGetError()
+        if (priorError != GLES30.GL_NO_ERROR) return null
+        val packed = ByteBuffer.allocateDirect(width * Int.SIZE_BYTES).order(ByteOrder.nativeOrder()).asIntBuffer()
+        GLES30.glReadPixels(0, height / 2, width, 1, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, packed)
+        if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return null
+        val redLevels = HashSet<Int>()
+        for (i in 0 until width) redLevels += packed.get(i) and 0x3ff
+        return redLevels.size
+    }
+
     private fun createProgram(): Int {
         val vertex = "attribute vec2 aPosition; void main(){ gl_Position=vec4(aPosition,0.0,1.0); }"
-        val fragment = "precision highp float; uniform float uWidth; void main(){ float x=gl_FragCoord.x/uWidth; gl_FragColor=vec4(x,0.25,0.5,1.0); }"
+        val fragment = "precision highp float; uniform float uWidth; uniform float uHeight; void main(){ float x=gl_FragCoord.x/uWidth; float y=gl_FragCoord.y/uHeight; if(y<0.15) gl_FragColor=vec4(1.0,0.0,0.0,1.0); else if(y<0.30) gl_FragColor=vec4(0.0,1.0,0.0,1.0); else if(y<0.45) gl_FragColor=vec4(0.0,0.0,1.0,1.0); else gl_FragColor=vec4(x,0.25,0.5,1.0); }"
         fun shader(type: Int, source: String): Int = GLES20.glCreateShader(type).also {
             GLES20.glShaderSource(it, source); GLES20.glCompileShader(it)
             val ok = IntArray(1); GLES20.glGetShaderiv(it, GLES20.GL_COMPILE_STATUS, ok, 0)

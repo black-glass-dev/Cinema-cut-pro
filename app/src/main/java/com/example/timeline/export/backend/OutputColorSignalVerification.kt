@@ -34,6 +34,26 @@ internal fun verifyColorSignal(
     return ColorSignalCheck(verdict, diagnostic)
 }
 
+internal fun ffmpegRangeToVerification(value: Int?): Int? = when (value) {
+    1 -> 1 // AVCOL_RANGE_MPEG = limited
+    2 -> 2 // AVCOL_RANGE_JPEG = full
+    else -> null
+}
+
+internal fun androidColorRangeToVerification(value: Int?): Int? = when (value) {
+    MediaFormat.COLOR_RANGE_LIMITED -> 1
+    MediaFormat.COLOR_RANGE_FULL -> 2
+    else -> null
+}
+
+internal fun androidColorRangeName(value: Int?): String = when (value) {
+    null -> "absent"
+    MediaFormat.COLOR_RANGE_LIMITED -> "COLOR_RANGE_LIMITED"
+    MediaFormat.COLOR_RANGE_FULL -> "COLOR_RANGE_FULL"
+    0 -> "unspecified"
+    else -> "unknown Android range enum"
+}
+
 internal fun androidColorTransferName(value: Int?): String = when (value) {
     null -> "absent"
     MediaFormat.COLOR_TRANSFER_SDR_VIDEO -> "COLOR_TRANSFER_SDR_VIDEO (generic SDR curve; not an exact CICP mapping)"

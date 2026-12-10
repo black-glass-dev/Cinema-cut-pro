@@ -239,7 +239,9 @@ class Media3TransformerBackend internal constructor(
         val tracks: List<ExportVideoTrackPlan>,
         val outputFrameCount: Long,
         val includeAudio: Boolean,
-        val hasHdrInput: Boolean
+        val hasHdrInput: Boolean,
+        val sourceColorEvidence: List<SourceColorEvidence>,
+        val outputColorPlan: ExportColorPlan,
     )
 
     private data class ActiveExport(
@@ -349,6 +351,9 @@ class Media3TransformerBackend internal constructor(
             val isCancelled = { cancellationFlag.get() || renderJob?.isActive == false }
             failureStage = "export plan validation"
             val plan = createPlanOrThrow(job.settings, project)
+            plan.sourceColorEvidence.forEach { evidence ->
+                codecEventLog.add("source color evidence source=${evidence.evidenceSource} androidStandard=${evidence.androidColorStandard ?: "absent"} androidTransfer=${evidence.androidColorTransfer ?: "absent"} androidRange=${evidence.androidColorRange ?: "absent"} nativeProbedBitDepth=${evidence.probedBitDepth ?: "unknown"}")
+            }
             totalFrames = plan.outputFrameCount
             val targetOutputFile = File(job.outputUri ?: error("No output file was provided."))
             require(targetOutputFile.parentFile?.isDirectory == true) { "The export output directory is unavailable." }
@@ -789,7 +794,7 @@ class Media3TransformerBackend internal constructor(
             failureStage = "MP4 output verification"
             onProgress(progress(job.jobId, ExportJobStatus.ENCODING, 99, totalFrames, startedAtMs, "Verifying output"))
             verifiedOutputPolicy.verifyBeforeSuccess(stagingOutput) { staging ->
-                verifyPlayableMp4(staging, plan.includeAudio, job.settings, outputProfile, codecEventLog::add)
+                verifyPlayableMp4(staging, plan.includeAudio, job.settings, outputProfile, plan.outputColorPlan, codecEventLog::add)
             }
 
             succeeded = true
@@ -883,6 +888,7 @@ class Media3TransformerBackend internal constructor(
         expectAudio: Boolean,
         settings: ExportSettings,
         profile: ExportVideoProfile,
+        outputColorPlan: ExportColorPlan,
         recordEvidence: (String) -> Unit,
     ) {
         val extractor = MediaExtractor()
@@ -997,13 +1003,9 @@ class Media3TransformerBackend internal constructor(
                     )
                 }
             }
-            val expectedTransfer = when (profile) {
-                ExportVideoProfile.HEVC_10_HLG_2020 -> 18
-                ExportVideoProfile.HEVC_10_HDR10_PQ_2020 -> 16
-                ExportVideoProfile.AVC_8_SDR_709, ExportVideoProfile.HEVC_8_SDR_709, ExportVideoProfile.HEVC_10_SDR_MAIN10 -> 1
-                else -> 0
-            }
-            val expectedPrimaries = if (settings.colorOutput == com.example.timeline.export.model.ExportColorSettings.ColorOutput.Rec709) 1 else 9
+            val expectedTransfer = outputColorPlan.expectedTransferCicp
+            val expectedPrimaries = outputColorPlan.expectedPrimariesCicp
+            recordEvidence("output color plan expectedCicp primaries=$expectedPrimaries transfer=$expectedTransfer matrix=${outputColorPlan.expectedMatrixCicp} fullRange=${outputColorPlan.expectedFullRange}; intent is not output proof")
             if (expectedTransfer != 0) {
                 val ffmpegTransferRaw = nativeTags?.takeIf { it.has("transfer") }?.optInt("transfer")
                 val ffmpegPrimariesRaw = nativeTags?.takeIf { it.has("primaries") }?.optInt("primaries")
@@ -1021,9 +1023,25 @@ class Media3TransformerBackend internal constructor(
                     androidColorStandardToCicp(androidPrimariesRaw),
                     androidColorStandardName(androidPrimariesRaw)
                 )
-                recordEvidence("output CICP verification ${transferCheck.diagnostic}; ${primariesCheck.diagnostic}")
+                val ffmpegMatrixRaw = nativeTags?.takeIf { it.has("matrix") }?.optInt("matrix")
+                val matrixCheck = verifyColorSignal(
+                    "matrix", outputColorPlan.expectedMatrixCicp, ffmpegMatrixRaw, null, null,
+                    "not exposed as an independent MediaFormat matrix field"
+                )
+                val ffmpegRangeRaw = nativeTags?.takeIf { it.has("range") }?.optInt("range")
+                val androidRangeRaw = videoFormat.takeIf { it.containsKey(MediaFormat.KEY_COLOR_RANGE) }
+                    ?.getInteger(MediaFormat.KEY_COLOR_RANGE)
+                val rangeCheck = verifyColorSignal(
+                    "range (normalized: limited=1, full=2)",
+                    if (outputColorPlan.expectedFullRange) 2 else 1,
+                    ffmpegRangeToVerification(ffmpegRangeRaw), androidRangeRaw,
+                    androidColorRangeToVerification(androidRangeRaw), androidColorRangeName(androidRangeRaw)
+                )
+                recordEvidence("output signal verification ${transferCheck.diagnostic}; ${primariesCheck.diagnostic}; ${matrixCheck.diagnostic}; ${rangeCheck.diagnostic}")
                 check(transferCheck.verdict == ColorSignalVerdict.MATCH) { colorSignalFailure(transferCheck) }
                 check(primariesCheck.verdict == ColorSignalVerdict.MATCH) { colorSignalFailure(primariesCheck) }
+                check(matrixCheck.verdict == ColorSignalVerdict.MATCH) { colorSignalFailure(matrixCheck) }
+                check(rangeCheck.verdict == ColorSignalVerdict.MATCH) { colorSignalFailure(rangeCheck) }
             }
             val encodedWidth = videoFormat.getInteger(MediaFormat.KEY_WIDTH)
             val encodedHeight = videoFormat.getInteger(MediaFormat.KEY_HEIGHT)
@@ -1612,7 +1630,11 @@ class Media3TransformerBackend internal constructor(
             tracks = trackPlans,
             outputFrameCount = outputFrames,
             includeAudio = includeAudio,
-            hasHdrInput = allClipPlans.any { it.asset.metadata.videoStreams.any { stream -> stream.isHdr } }
+            hasHdrInput = allClipPlans.any { it.asset.metadata.videoStreams.any { stream -> stream.isHdr } },
+            sourceColorEvidence = allClipPlans.mapNotNull { clip ->
+                clip.asset.metadata.videoStreams.firstOrNull()?.let(SourceColorEvidence::from)
+            },
+            outputColorPlan = ExportColorPlan.from(settings)
         )
     }
 

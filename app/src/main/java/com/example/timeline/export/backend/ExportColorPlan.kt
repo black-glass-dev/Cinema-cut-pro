@@ -1,0 +1,46 @@
+package com.example.timeline.export.backend
+
+import com.example.timeline.export.model.ExportColorSettings
+import com.example.timeline.export.model.ExportSettings
+import com.example.timeline.media.VideoStreamInfo
+
+/** A snapshot of source observations; null remains unknown and is never filled from a guess. */
+internal data class SourceColorEvidence(
+    val androidColorStandard: Int?,
+    val androidColorTransfer: Int?,
+    val androidColorRange: Int?,
+    val probedBitDepth: Int?,
+    val evidenceSource: String = "MediaExtractor MediaFormat + existing native depth probe",
+) {
+    companion object {
+        fun from(stream: VideoStreamInfo) = SourceColorEvidence(
+            androidColorStandard = stream.colorStandard,
+            androidColorTransfer = stream.colorTransfer,
+            androidColorRange = stream.colorRange,
+            probedBitDepth = stream.bitDepth,
+        )
+    }
+}
+
+/** Derived export intent; it describes requirements, not evidence that the encoder honored them. */
+internal data class ExportColorPlan(
+    val expectedPrimariesCicp: Int,
+    val expectedTransferCicp: Int,
+    val expectedMatrixCicp: Int,
+    val expectedFullRange: Boolean,
+) {
+    companion object {
+        fun from(settings: ExportSettings): ExportColorPlan {
+            val rec2020 = settings.colorOutput != ExportColorSettings.ColorOutput.Rec709
+            val transfer = when {
+                settings.exportHDR && settings.colorOutput == ExportColorSettings.ColorOutput.HLG -> 18
+                settings.exportHDR && settings.colorOutput == ExportColorSettings.ColorOutput.PQ -> 16
+                else -> 1
+            }
+            val primaries = if (rec2020) 9 else 1
+            // Current MP4 AVC/HEVC output policy is video-range. No implicit range conversion
+            // is represented here; verification separately checks available signaling.
+            return ExportColorPlan(primaries, transfer, primaries, expectedFullRange = false)
+        }
+    }
+}

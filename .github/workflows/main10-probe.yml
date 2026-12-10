@@ -31,6 +31,11 @@ jobs:
         run: |
           set -o pipefail
           python3 -u tools/test_main10_probe.py /tmp/main10-probe-build/main10_probe_harness 2>&1 | tee main10-fixtures.log
+      - name: Generate and compare independently tagged AVC Rec.709 fixture
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -u tools/test_avc_color_fixture.py /tmp/main10-probe-build/main10_probe_harness 2>&1 | tee avc-color-fixture.log
       - name: Publish fixture comparison log in the job summary
         if: always()
         run: |

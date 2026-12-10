@@ -55,6 +55,16 @@ class OutputColorSignalVerificationTest {
         assertTrue(colorSignalFailure(result).contains("contradict each other"))
     }
 
+    @Test fun matrixAndRangeCanBeVerifiedWithoutInventingAndroidMatrixEvidence() {
+        assertEquals(1, ffmpegRangeToVerification(1))
+        assertEquals(2, ffmpegRangeToVerification(2))
+        assertTrue(ffmpegRangeToVerification(0) == null)
+        assertEquals(1, androidColorRangeToVerification(MediaFormat.COLOR_RANGE_LIMITED))
+        assertEquals(2, androidColorRangeToVerification(MediaFormat.COLOR_RANGE_FULL))
+        assertEquals(ColorSignalVerdict.MATCH, verifyColorSignal("matrix", 1, 1, null, null, "not exposed").verdict)
+        assertEquals(ColorSignalVerdict.UNKNOWN, verifyColorSignal("matrix", 1, null, null, null, "not exposed").verdict)
+    }
+
     @Test fun androidSdrTransferIsNotMisrepresentedAsExactBt709Cicp() {
         assertTrue(androidColorTransferToCicp(MediaFormat.COLOR_TRANSFER_SDR_VIDEO) == null)
         assertEquals(18, androidColorTransferToCicp(MediaFormat.COLOR_TRANSFER_HLG))

@@ -58,6 +58,28 @@ void walk(std::span<const std::uint8_t> data,std::size_t begin,std::size_t end,u
       if(payload_size<4) { state.malformed=true; return; }
       state.meta.has_dolby_vision_configuration=true;
     }
+    // stsd is a FullBox containing sample-entry boxes. Visual sample entries have a
+    // fixed 78-byte payload before their child boxes (including colr/nclx).
+    if(type(name,"stsd")) {
+      if(payload_size<8) { state.malformed=true; return; }
+      const std::uint32_t entries=be32(payload+4);
+      if(entries>1024) { state.malformed=true; return; }
+      std::size_t entry=p+header+8;
+      for(std::uint32_t i=0;i<entries;++i) {
+        if(entry>box_end||box_end-entry<8) { state.malformed=true; return; }
+        const auto* eh=data.data()+entry;
+        const std::uint32_t entry_size=be32(eh);
+        if(entry_size<8||entry_size>box_end-entry) { state.malformed=true; return; }
+        const bool visual=type(eh+4,"avc1")||type(eh+4,"avc3")||type(eh+4,"hvc1")||type(eh+4,"hev1")||type(eh+4,"mp4v");
+        if(visual) {
+          if(entry_size<86) { state.malformed=true; return; }
+          walk(data,entry+86,entry+entry_size,depth+1,state);
+          if(state.malformed)return;
+        }
+        entry+=entry_size;
+      }
+      if(entry!=box_end) { state.malformed=true; return; }
+    }
     // Traverse known ISO BMFF containers. meta carries a FullBox header before children.
     const bool container=type(name,"moov")||type(name,"trak")||type(name,"mdia")||type(name,"minf")||type(name,"stbl")||type(name,"meta")||type(name,"iprp")||type(name,"ipco")||type(name,"edts")||type(name,"udta");
     if(container) {

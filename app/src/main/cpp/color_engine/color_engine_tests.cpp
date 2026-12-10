@@ -2,6 +2,7 @@
 #include "grade_processor_cpu.hpp"
 #include "lut_engine.hpp"
 #include "media_color_prober.hpp"
+#include "hevc_sps_probe.hpp"
 #include "scopes.hpp"
 #include "sha256.hpp"
 #include "transfer_functions.hpp"
@@ -18,6 +19,9 @@ namespace {
 int failures=0;
 void check(bool ok,const char* name) { if(!ok) { std::cerr<<"FAIL: "<<name<<'\n'; ++failures; } }
 bool near(float a,float b,float e=2e-4F) { return std::fabs(a-b)<=e; }
+struct BitWriter { std::vector<std::uint8_t> bytes; unsigned used{}; void bit(unsigned v){ if(used==0) bytes.push_back(0); bytes.back()|=static_cast<std::uint8_t>((v&1U)<<(7U-used)); used=(used+1U)%8U; } void bits(std::uint32_t v,unsigned n){for(unsigned i=0;i<n;++i)bit((v>>(n-i-1U))&1U);} void ue(std::uint32_t v){const auto code=v+1U;unsigned n=0;for(auto x=code;x>1;x>>=1U)++n;for(unsigned i=0;i<n;++i)bit(0);bits(code,n+1U);} };
+std::vector<std::uint8_t> synthetic_sps(unsigned depth){BitWriter w;w.bits(0,4);w.bits(0,3);w.bit(1);w.bits(0,32);w.bits(0,32);w.bits(0,32);w.ue(0);w.ue(1);w.ue(64);w.ue(48);w.bit(0);w.ue(depth-8);w.ue(depth-8);w.bit(1);std::vector<std::uint8_t> nal{0x42,0x01};nal.insert(nal.end(),w.bytes.begin(),w.bytes.end());return nal;}
+std::vector<std::uint8_t> hvcc_fixture(unsigned profile,const std::vector<std::vector<std::uint8_t>>& sps){std::vector<std::uint8_t> b(23,0);b[0]=1;b[1]=static_cast<std::uint8_t>(profile);b[22]=sps.empty()?0:1;if(!sps.empty()){b.push_back(0x80|33);b.push_back(static_cast<std::uint8_t>(sps.size()>>8));b.push_back(static_cast<std::uint8_t>(sps.size()));for(const auto& n:sps){b.push_back(static_cast<std::uint8_t>(n.size()>>8));b.push_back(static_cast<std::uint8_t>(n.size()));b.insert(b.end(),n.begin(),n.end());}}return b;}
 void transfer_tests() {
   check(near(encode_srgb(0.0F),0.0F)&&near(encode_srgb(1.0F),1.0F),"sRGB anchors");
   check(near(encode_srgb(0.0031308F),0.0404499F,2e-5F),"sRGB toe");
@@ -111,6 +115,20 @@ void cpu_and_scope_tests() {
   check(!compute_scopes(pixels,{0,0,256,true}),"invalid scope dimensions rejected");
 }
 void metadata_and_fuzz_tests() {
+  const auto main8=parse_hvcc_sps_depth(hvcc_fixture(1,{synthetic_sps(8)}));
+  check(main8.found&&!main8.malformed&&main8.configuration_profile_idc==1&&main8.luma_bit_depth==8&&main8.chroma_bit_depth==8,"HEVC Main profile SPS 8-bit depth");
+  const auto main10=parse_hvcc_sps_depth(hvcc_fixture(2,{synthetic_sps(10)}));
+  check(main10.found&&!main10.malformed&&main10.configuration_profile_idc==2&&main10.luma_bit_depth==10&&main10.chroma_bit_depth==10,"HEVC Main10 SPS 10-bit depth");
+  const auto main10eight=parse_hvcc_sps_depth(hvcc_fixture(2,{synthetic_sps(8)}));
+  check(main10eight.found&&!main10eight.malformed&&main10eight.configuration_profile_idc==2&&main10eight.luma_bit_depth==8,"HEVC Main10 profile with 8-bit SPS depth");
+  const auto noSps=parse_hvcc_sps_depth(hvcc_fixture(2,{}));
+  check(!noSps.found&&!noSps.malformed,"HEVC missing SPS remains unknown");
+  const auto conflict=parse_hvcc_sps_depth(hvcc_fixture(2,{synthetic_sps(8),synthetic_sps(10)}));
+  check(conflict.found&&conflict.conflicting,"HEVC conflicting SPS configurations reported");
+  std::vector<std::uint8_t> malformed(23,0); malformed[0]=1; malformed[22]=1;
+  check(parse_hvcc_sps_depth(malformed).malformed,"HEVC malformed hvcC rejected");
+  auto badSps=hvcc_fixture(2,{synthetic_sps(10)}); badSps.pop_back();
+  check(parse_hvcc_sps_depth(badSps).malformed,"HEVC malformed SPS rejected");
   const std::uint8_t fixture[]={0,0,0,19,'c','o','l','r','n','c','l','x',0,9,0,16,0,9,0x80};
   const auto parsed=probe_iso_bmff_color(fixture);
   check(parsed&&parsed.value.has_nclx&&parsed.value.primaries==9&&parsed.value.transfer==16&&parsed.value.full_range,"ISO BMFF nclx fixture");

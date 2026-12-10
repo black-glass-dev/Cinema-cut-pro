@@ -907,10 +907,17 @@ class Media3TransformerBackend internal constructor(
                         "nativeProfileIdc=${nativeTags?.optInt("codecProfileIdc", 0) ?: 0} " +
                         "nativeLumaDepth=${nativeTags?.optInt("lumaBitDepth", 0) ?: 0} " +
                         "nativeChromaDepth=${nativeTags?.optInt("chromaBitDepth", 0) ?: 0} " +
+                        "rawSampleDepth=${nativeTags?.optInt("rawSampleDepth", 0) ?: 0} " +
+                        "pixFmt=${nativeTags?.optString("resolvedPixelFormat", "unknown") ?: "unknown"} " +
+                        "descriptorDepth=${nativeTags?.optInt("descriptorLumaDepth", 0) ?: 0}/${nativeTags?.optInt("descriptorChromaDepth", 0) ?: 0} " +
+                        "spsDepth=${nativeTags?.optInt("spsLumaDepth", 0) ?: 0}/${nativeTags?.optInt("spsChromaDepth", 0) ?: 0} " +
+                        "spsFound=${nativeTags?.optBoolean("spsFound", false) ?: false} depthConflict=${nativeTags?.optBoolean("depthConflict", false) ?: false} " +
                         "nativeChromaFormat=${nativeTags?.optInt("chromaFormatIdc", 0) ?: 0} " +
                         "mime=${videoFormat.getString(MediaFormat.KEY_MIME)} " +
                         "dimensions=${videoFormat.getInteger(MediaFormat.KEY_WIDTH)}x${videoFormat.getInteger(MediaFormat.KEY_HEIGHT)} " +
                         "colorStandard=${if (videoFormat.containsKey(MediaFormat.KEY_COLOR_STANDARD)) videoFormat.getInteger(MediaFormat.KEY_COLOR_STANDARD) else "unknown"} " +
+                        "outputLevel=${if (videoFormat.containsKey(MediaFormat.KEY_LEVEL)) videoFormat.getInteger(MediaFormat.KEY_LEVEL) else "unknown"} " +
+                        "outputColorFormat=${if (videoFormat.containsKey(MediaFormat.KEY_COLOR_FORMAT)) videoFormat.getInteger(MediaFormat.KEY_COLOR_FORMAT) else "unknown"} " +
                         "colorTransfer=${if (videoFormat.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) videoFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER) else "unknown"}"
                 )
             }
@@ -936,6 +943,19 @@ class Media3TransformerBackend internal constructor(
                 val chromaDepth = nativeTags?.optInt("chromaBitDepth", 0) ?: 0
                 val bitstreamProfile = nativeTags?.optInt("codecProfileIdc", 0) ?: 0
                 val chromaFormat = nativeTags?.optInt("chromaFormatIdc", 0) ?: 0
+                val spsFound = nativeTags?.optBoolean("spsFound", false) ?: false
+                val spsMalformed = nativeTags?.optBoolean("spsMalformed", false) ?: false
+                val spsConflict = nativeTags?.optBoolean("spsConflicting", false) ?: false
+                val depthConflict = nativeTags?.optBoolean("depthConflict", false) ?: false
+                val spsLumaDepth = nativeTags?.optInt("spsLumaDepth", 0) ?: 0
+                val spsChromaDepth = nativeTags?.optInt("spsChromaDepth", 0) ?: 0
+                if (spsMalformed || spsConflict || depthConflict) {
+                    throw IllegalStateException("Conflicting or malformed encoded-depth evidence: SPS=$spsLumaDepth/$spsChromaDepth, FFmpeg descriptor=$lumaDepth/$chromaDepth, rawSampleDepth=${nativeTags?.optInt("rawSampleDepth", 0) ?: 0}, pixelFormat=${nativeTags?.optString("resolvedPixelFormat", "unknown") ?: "unknown"}.")
+                }
+                if (!spsFound) throw IllegalStateException("Could not independently read HEVC SPS bit depth from the MP4 configuration; refusing to certify Main10 output.")
+                if (spsLumaDepth != 10 || spsChromaDepth != 10) {
+                    throw IllegalStateException("HEVC SPS confirms coded depth $spsLumaDepth/$spsChromaDepth, not 10/10; Android profile=$codecProfile does not establish sample depth.")
+                }
                 val evidence = classifyMain10OutputEvidence(
                     androidProfile = codecProfile,
                     expectedAndroidProfiles = if (expectedProfile == 0) emptySet() else setOf(expectedProfile),
@@ -1618,7 +1638,7 @@ class Media3TransformerBackend internal constructor(
         val remaining = if (fraction > 0f && fraction < 1f) {
             ((elapsed / fraction) - elapsed).toLong().coerceAtLeast(0L)
         } else 0L
-        val rendered = (totalFrames * fraction).toLong().coerceIn(0L, totalFrames)
+        val rendered = if (stage.contains("finaliz", ignoreCase = true) || stage.contains("verif", ignoreCase = true)) totalFrames else (totalFrames * fraction).toLong().coerceIn(0L, totalFrames)
         return ExportProgress(
             jobId = jobId,
             status = status,

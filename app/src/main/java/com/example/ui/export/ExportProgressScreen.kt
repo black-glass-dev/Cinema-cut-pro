@@ -69,7 +69,7 @@ fun ExportProgressScreen(
                         }
                         if (state.estimatedRemainingMs > 0) {
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text("Est. Remaining: ${state.estimatedRemainingMs / 1000}s", style = MaterialTheme.typography.bodyMedium)
+                            Text("Est. Remaining: ${((state.estimatedRemainingMs + 999L) / 1000L).coerceAtLeast(1L)}s", style = MaterialTheme.typography.bodyMedium)
                         }
 
                         val queueState by BatchExportManager.queueState.collectAsState()

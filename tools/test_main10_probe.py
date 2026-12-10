@@ -5,6 +5,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import re
 
 HARNESS = pathlib.Path(sys.argv[1]).resolve()
 
@@ -57,6 +58,14 @@ with tempfile.TemporaryDirectory(prefix="main10-probe-") as td:
         got = app_probe(path)
         expected = 1 if depth == 8 else 2
         assert (got["profileIdc"], got["lumaBitDepth"], got["chromaBitDepth"], got["chromaFormatIdc"]) == (expected, depth, depth, 1), got
+        assert got["spsFound"] and not got["spsMalformed"] and not got["spsConflict"], got
+        assert (got["spsLumaDepth"], got["spsChromaDepth"], got["depthConflict"]) == (depth, depth, False), got
+        # Independent FFmpeg trace_headers reference parses the coded SPS syntax, not AVPixelFormat.
+        trace = run(["ffmpeg", "-hide_banner", "-loglevel", "trace", "-i", str(path), "-map", "0:v:0", "-c:v", "copy", "-bsf:v", "trace_headers", "-f", "null", "-"])
+        luma = re.findall(r"bit_depth_luma_minus8\s+(\d+)", trace)
+        chroma = re.findall(r"bit_depth_chroma_minus8\s+(\d+)", trace)
+        assert luma and chroma and int(luma[-1]) + 8 == depth and int(chroma[-1]) + 8 == depth, trace
+        print(f"trace_headers SPS reference: luma={int(luma[-1])+8} chroma={int(chroma[-1])+8}")
         assert (got["width"], got["height"]) == (64, 48), got
         assert (got["width"], got["height"]) == (ref["width"], ref["height"]), (got, ref)
         comparison = {"fixture": label, "ffprobe": ref, "nativeProbe": got}

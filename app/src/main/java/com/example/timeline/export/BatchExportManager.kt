@@ -213,7 +213,7 @@ object BatchExportManager {
                 val now = System.currentTimeMillis()
                 val elapsedMs = now - startTimeMs
                 val percentFinished = (progress.progressPercent / 100f).coerceIn(0f, 1f)
-                val estimatedRemaining = if (progress.currentStage.contains("finaliz", ignoreCase = true) || progress.currentStage.contains("verif", ignoreCase = true)) 0L else if (percentFinished > 0f && percentFinished < 1f) {
+                val estimatedRemaining = if (percentFinished >= 0.99f || progress.currentStage.contains("finaliz", ignoreCase = true) || progress.currentStage.contains("verif", ignoreCase = true)) 0L else if (percentFinished > 0f && percentFinished < 1f) {
                     ((elapsedMs / percentFinished) - elapsedMs).toLong().coerceAtLeast(0L)
                 } else 0L
 

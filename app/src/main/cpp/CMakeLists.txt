@@ -21,6 +21,7 @@ add_library(
         color_engine/grade_processor_cpu.cpp
         color_engine/lut_engine.cpp
         color_engine/media_color_prober.cpp
+        color_engine/hevc_sps_probe.cpp
         color_engine/scopes.cpp
         color_engine/sha256.cpp
         color_engine/transfer_functions.cpp)

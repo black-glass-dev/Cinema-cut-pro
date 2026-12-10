@@ -694,23 +694,30 @@ class Media3TransformerBackend internal constructor(
                 ExportVideoProfile.HEVC_10_HLG_2020, ExportVideoProfile.HEVC_10_SDR_MAIN10 -> MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10
                 ExportVideoProfile.HEVC_10_HDR10_PQ_2020 -> if (Build.VERSION.SDK_INT >= 29) MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 else error("HDR10 Main10 profile requires Android 10 or newer")
             }
+            val strictSdrMain10 = outputProfile == ExportVideoProfile.HEVC_10_SDR_MAIN10
+            val main10Choice = if (strictSdrMain10) {
+                StrictHevcMain10Selection.selectDefault(job.settings.resolutionWidth, job.settings.resolutionHeight, job.settings.frameRate.floatValue, job.settings.videoBitrate)
+                    ?: error("No HEVC encoder advertises Main10 at a level/tier compatible with ${job.settings.resolutionWidth}x${job.settings.resolutionHeight}@${job.settings.frameRate.floatValue} fps and ${job.settings.videoBitrate} bps. Choose a supported size, frame rate, or bitrate; 10-bit fallback is disabled.")
+            } else null
+            val requestedCodecLevel = main10Choice?.level ?: VideoEncoderSettings.NO_VALUE
             val videoEncoderSettingsBuilder = VideoEncoderSettings.Builder()
                 .setBitrate(job.settings.videoBitrate)
                 .setBitrateMode(videoBitrateMode)
                 .setiFrameIntervalSeconds(job.settings.keyframeInterval.toFloat())
             if (outputProfile != ExportVideoProfile.AVC_8_SDR_709) {
-                videoEncoderSettingsBuilder.setEncodingProfileLevel(requestedCodecProfile, VideoEncoderSettings.NO_VALUE)
+                videoEncoderSettingsBuilder.setEncodingProfileLevel(requestedCodecProfile, requestedCodecLevel)
             }
             val videoEncoderSettings = videoEncoderSettingsBuilder.build()
             val encoderFactoryBuilder = DefaultEncoderFactory.Builder(appContext)
                 .setRequestedVideoEncoderSettings(videoEncoderSettings)
                 .setEnableFallback(false)
+            if (main10Choice != null) encoderFactoryBuilder.setVideoEncoderSelector(StrictHevcMain10Selection.selector(main10Choice))
             if (plan.includeAudio) {
                 encoderFactoryBuilder.setRequestedAudioEncoderSettings(
                     AudioEncoderSettings.Builder().setBitrate(job.settings.audioBitrate).build()
                 )
             }
-            codecEventLog.add("encoder selection requested mime=${if (outputProfile == ExportVideoProfile.AVC_8_SDR_709) MimeTypes.VIDEO_H264 else MimeTypes.VIDEO_H265} size=${job.settings.resolutionWidth}x${job.settings.resolutionHeight} fps=${job.settings.frameRate.floatValue} bitrate=${job.settings.videoBitrate} requestedProfile=$requestedCodecProfile bitDepth=${job.settings.bitDepth}; this is requested config, not a guarantee of selected/output profile")
+            codecEventLog.add("encoder selection requested mime=${if (outputProfile == ExportVideoProfile.AVC_8_SDR_709) MimeTypes.VIDEO_H264 else MimeTypes.VIDEO_H265} size=${job.settings.resolutionWidth}x${job.settings.resolutionHeight} fps=${job.settings.frameRate.floatValue} bitrate=${job.settings.videoBitrate} requestedProfile=$requestedCodecProfile requestedLevel=$requestedCodecLevel selectedCodec=${main10Choice?.info?.name?.take(100) ?: "Media3 selector"} bitDepth=${job.settings.bitDepth}; requested/advertised settings are not proof of configured encoder or output")
             val encoderFactory = RecordingEncoderFactory(encoderFactoryBuilder.build(), codecEventLog::add)
 
             onProgress(
@@ -778,6 +785,7 @@ class Media3TransformerBackend internal constructor(
                 error("Media3 completed without producing a non-empty MP4 file.")
             }
             failureStage = "MP4 output verification"
+            onProgress(progress(job.jobId, ExportJobStatus.ENCODING, 99, totalFrames, startedAtMs, "Finalizing / verifying output"))
             val stagingOutput = outputFile ?: error("No app-owned staging output was created.")
             verifiedOutputPolicy.verifyBeforeSuccess(stagingOutput) { staging ->
                 verifyPlayableMp4(staging, plan.includeAudio, job.settings, outputProfile, codecEventLog::add)

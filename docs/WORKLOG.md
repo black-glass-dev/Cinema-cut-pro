@@ -5,3 +5,9 @@
 - Added generated AVC Rec.709 reference fixture checks for FFprobe stream tags and app ISO-BMFF `nclx` parsing; extended bounded `stsd` sample-entry traversal so the app probe can inspect actual AVC sample-entry `colr` boxes.
 - Added an isolated instrumentation-only EGL RGB10 + queried HEVC Main10 surface encoder / MP4 mux experiment with SPS and SDR metadata checks; it is not wired to export and decoded numerical comparison remains unimplemented.
 - CI compiles the instrumentation spike and runs JVM/native fixture suites without building or publishing an APK; hardware execution remains F23-unverified.
+
+- Rechecked Media3 color flow: no explicit requested-output gamut/transfer conversion is configured in this backend; color intent presently drives profile/verification, so Rec.709 output is not a promise to transform arbitrary source pixels.
+- CI generated an AVC High/yuv420p test MP4 and independently checked FFprobe primaries, transfer, matrix and TV range against the app's `colr/nclx` parser; all fixture assertions passed.
+- Exact verifier policy remains fail-closed on absent/unspecified exact evidence; Android's generic SDR transfer stays observed raw, not normalized to exact CICP 1.
+- Android Gradle/JVM CI on spike commit `a909fbc` hit Maven Central HTTP 429 during dependency resolution before compilation; instrumentation compile result is therefore pending, not a code failure or pass.
+- Next checks: retry non-release CI when dependencies resolve, run F23 diagnostic export to capture #274 values, and separately add color-managed pixel/reference coverage before claiming conversion.

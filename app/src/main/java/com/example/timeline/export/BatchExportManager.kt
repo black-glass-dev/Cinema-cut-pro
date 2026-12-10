@@ -193,10 +193,9 @@ object BatchExportManager {
 
             CrashDiagnostics.updateExportStage(serviceContext, "backend prepare")
             if (!backend.prepare(job)) {
-                val errorMsg = "The MP4 export backend could not prepare the output file."
+                val errorMsg = "The MP4 export backend could not prepare the app-owned staging file. Existing files were left untouched."
                 ExportProgressRepository.updateState(ExportState.Error(errorMsg))
                 ExportNotification.showErrorNotification(serviceContext, errorMsg)
-                outputFile.delete()
                 shouldAdvanceQueue = true
                 return
             }

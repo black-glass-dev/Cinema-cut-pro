@@ -190,6 +190,13 @@ class Media3TransformerBackend internal constructor(
         diagnosticsStage("capabilities: query display, GLES context and Android codecs")
         runCatching { resolvedColorCapabilityProbe.probe(appContext) }.getOrNull()
     }
+    private val verifiedOutputPolicy = VerifiedExportOutputPolicy(
+        File(
+            appContext.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)
+                ?: File(appContext.filesDir, android.os.Environment.DIRECTORY_MOVIES),
+            ".cinema_cut_pro_staging"
+        )
+    )
     private val activeExports = ConcurrentHashMap<String, ActiveExport>()
     private val activeMcrawCancellation = ConcurrentHashMap<String, AtomicBoolean>()
     @Volatile private var projectRef: TimelineProject? = null
@@ -288,9 +295,9 @@ class Media3TransformerBackend internal constructor(
         if (!parent.exists() && !parent.mkdirs()) return false
         if (!parent.isDirectory || !parent.canWrite()) return false
 
-        // Transformer creates/truncates its output itself. Remove only the target file, never a
-        // parent directory; a unique timestamped name is used by the export UI.
-        if (output.exists() && !output.delete()) return false
+        // Never delete/replace a pre-existing path during prepare. The supplied path must be the
+        // app-owned temporary export file; user-visible publication occurs only after verification.
+        if (!verifiedOutputPolicy.destinationIsAvailable(output)) return false
         return prepareLutData(project)
     }
 
@@ -344,11 +351,13 @@ class Media3TransformerBackend internal constructor(
             val plan = createPlanOrThrow(job.settings, project)
             totalFrames = plan.outputFrameCount
             val targetOutputFile = File(job.outputUri ?: error("No output file was provided."))
-            outputFile = targetOutputFile
             require(targetOutputFile.parentFile?.isDirectory == true) { "The export output directory is unavailable." }
-            if (targetOutputFile.exists() && !targetOutputFile.delete()) {
-                error("The existing output file could not be replaced.")
+            check(verifiedOutputPolicy.destinationIsAvailable(targetOutputFile)) {
+                "The app-owned export staging file already exists or is outside the staging directory; it was left untouched."
             }
+            // This path is the app-owned temporary output created by ExportScreen, not the user's
+            // selected destination. BatchExportManager publishes it only after COMPLETED status.
+            outputFile = targetOutputFile
 
             val mcrawSources = plan.tracks.flatMap { it.clips }.filter { MotionCamRawFormat.isMcrawAsset(it.asset) }
             val mcrawIntermediates = mutableMapOf<String, McrawIntermediateClip>()
@@ -769,7 +778,10 @@ class Media3TransformerBackend internal constructor(
                 error("Media3 completed without producing a non-empty MP4 file.")
             }
             failureStage = "MP4 output verification"
-            verifyPlayableMp4(outputFile, plan.includeAudio, job.settings, outputProfile, codecEventLog::add)
+            val stagingOutput = outputFile ?: error("No app-owned staging output was created.")
+            verifiedOutputPolicy.verifyBeforeSuccess(stagingOutput) { staging ->
+                verifyPlayableMp4(staging, plan.includeAudio, job.settings, outputProfile, codecEventLog::add)
+            }
 
             succeeded = true
             onProgress(
@@ -783,10 +795,10 @@ class Media3TransformerBackend internal constructor(
                 )
             )
         } catch (cancelled: CancellationException) {
-            outputFile?.delete()
+            verifiedOutputPolicy.cleanupStaging(outputFile)
             throw cancelled
         } catch (failure: Exception) {
-            outputFile?.delete()
+            verifiedOutputPolicy.cleanupStaging(outputFile)
             val diagnosticFailure = if (codecEventLog.snapshot().isEmpty()) failure else
                 IllegalStateException("Bounded codec lifecycle events:\n${codecEventLog.render()}", failure)
             runCatching {
@@ -841,7 +853,7 @@ class Media3TransformerBackend internal constructor(
             }
             mcrawTempDirectory?.deleteRecursively()
             gapTempDirectory?.deleteRecursively()
-            if (!succeeded) outputFile?.delete()
+            if (!succeeded) verifiedOutputPolicy.cleanupStaging(outputFile)
         }
     }
 

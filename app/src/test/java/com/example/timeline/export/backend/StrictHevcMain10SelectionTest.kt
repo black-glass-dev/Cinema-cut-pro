@@ -8,8 +8,10 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class StrictHevcMain10SelectionTest {
     private val main10 = MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10
     private fun level(name: String): Int = MediaCodecInfo.CodecProfileLevel::class.java.getField(name).getInt(null)

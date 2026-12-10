@@ -916,22 +916,41 @@ class Media3TransformerBackend internal constructor(
                         "nativeChromaFormat=${nativeTags?.optInt("chromaFormatIdc", 0) ?: 0} " +
                         "mime=${videoFormat.getString(MediaFormat.KEY_MIME)} " +
                         "dimensions=${videoFormat.getInteger(MediaFormat.KEY_WIDTH)}x${videoFormat.getInteger(MediaFormat.KEY_HEIGHT)} " +
+                        "outputFrameRate=${if (videoFormat.containsKey(MediaFormat.KEY_FRAME_RATE)) videoFormat.getInteger(MediaFormat.KEY_FRAME_RATE) else "unknown"} " +
+                        "outputBitrate=${if (videoFormat.containsKey(MediaFormat.KEY_BIT_RATE)) videoFormat.getInteger(MediaFormat.KEY_BIT_RATE) else "unknown"} " +
                         "colorStandard=${if (videoFormat.containsKey(MediaFormat.KEY_COLOR_STANDARD)) videoFormat.getInteger(MediaFormat.KEY_COLOR_STANDARD) else "unknown"} " +
                         "outputLevel=${if (videoFormat.containsKey(MediaFormat.KEY_LEVEL)) videoFormat.getInteger(MediaFormat.KEY_LEVEL) else "unknown"} " +
                         "outputColorFormat=${if (videoFormat.containsKey(MediaFormat.KEY_COLOR_FORMAT)) videoFormat.getInteger(MediaFormat.KEY_COLOR_FORMAT) else "unknown"} " +
                         "colorTransfer=${if (videoFormat.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) videoFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER) else "unknown"}"
                 )
             }
-            if (settings.bitDepth == 8 && videoFormat.containsKey(MediaFormat.KEY_PROFILE)) {
-                val outputProfile = videoFormat.getInteger(MediaFormat.KEY_PROFILE)
-                val matchesRequest = if (profile == ExportVideoProfile.AVC_8_SDR_709) {
-                    outputProfile == MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline ||
-                        outputProfile == MediaCodecInfo.CodecProfileLevel.AVCProfileMain ||
-                        outputProfile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
-                } else {
-                    outputProfile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+            if (settings.bitDepth == 8) {
+                val androidProfile = videoFormat.takeIf { it.containsKey(MediaFormat.KEY_PROFILE) }
+                    ?.getInteger(MediaFormat.KEY_PROFILE)
+                val expectedProfiles = if (profile == ExportVideoProfile.AVC_8_SDR_709) {
+                    setOf(MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline, MediaCodecInfo.CodecProfileLevel.AVCProfileMain, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+                } else setOf(MediaCodecInfo.CodecProfileLevel.HEVCProfileMain)
+                val hevc = profile == ExportVideoProfile.HEVC_8_SDR_709
+                val verdict = classifyEightBitOutputEvidence(
+                    androidProfile = androidProfile,
+                    expectedAndroidProfiles = expectedProfiles,
+                    ffmpegProfileIdc = nativeTags?.optInt("codecProfileIdc", 0)?.takeIf { it > 0 },
+                    descriptorLumaDepth = nativeTags?.optInt("descriptorLumaDepth", 0)?.takeIf { it > 0 },
+                    descriptorChromaDepth = nativeTags?.optInt("descriptorChromaDepth", 0)?.takeIf { it > 0 },
+                    spsLumaDepth = nativeTags?.optInt("spsLumaDepth", 0)?.takeIf { it > 0 },
+                    spsChromaDepth = nativeTags?.optInt("spsChromaDepth", 0)?.takeIf { it > 0 },
+                    requireHevcSps = hevc,
+                    evidenceConflict = nativeTags?.optBoolean("depthConflict", false) == true || nativeTags?.optBoolean("spsMalformed", false) == true || nativeTags?.optBoolean("spsConflicting", false) == true
+                )
+                recordEvidence("8-bit output verification androidProfile=${androidProfile ?: "unknown"} nativeProfile=${nativeTags?.optInt("codecProfileIdc", 0) ?: 0} pixelFormat=${nativeTags?.optString("resolvedPixelFormat", "unknown") ?: "unknown"} descriptor=${nativeTags?.optInt("descriptorLumaDepth", 0) ?: 0}/${nativeTags?.optInt("descriptorChromaDepth", 0) ?: 0} sps=${nativeTags?.optInt("spsLumaDepth", 0) ?: 0}/${nativeTags?.optInt("spsChromaDepth", 0) ?: 0} verdict=$verdict")
+                check(verdict == EightBitEvidenceVerdict.VERIFIED) {
+                    when (verdict) {
+                        EightBitEvidenceVerdict.MISMATCH -> "The encoded sample depth/profile does not match the requested 8-bit output."
+                        EightBitEvidenceVerdict.CONFLICT -> "The encoded 8-bit output has conflicting FFmpeg descriptor/SPS evidence."
+                        EightBitEvidenceVerdict.UNKNOWN -> "Could not independently verify the requested 8-bit output depth."
+                        EightBitEvidenceVerdict.VERIFIED -> ""
+                    }
                 }
-                check(matchesRequest) { "The MP4 reopened with a codec profile inconsistent with the requested 8-bit profile." }
             }
             if (settings.bitDepth == 10) {
                 val androidProfilePresent = videoFormat.containsKey(MediaFormat.KEY_PROFILE)
@@ -1068,6 +1087,9 @@ class Media3TransformerBackend internal constructor(
         if (settings.outputFileName.isBlank()) errors += "Enter a file name for the exported MP4."
         val profile = resolveExportVideoProfile(settings)
         if (profile == null) errors += "Unsupported export profile. Choose AVC 8-bit Rec.709, HEVC 8-bit Rec.709, HEVC Main10 10-bit SDR, HLG, or HDR10 PQ."
+        if (profile == ExportVideoProfile.HEVC_10_SDR_MAIN10 && !isSdrMain10EffectPathSupported()) {
+            errors += SDR_MAIN10_UNSUPPORTED_REASON
+        }
         val deviceColor = colorCapabilitySnapshot
         if (settings.bitDepth == 10) {
             if (deviceColor == null || !hasProvableMain10SurfaceSupport(Build.VERSION.SDK_INT, deviceColor.hevcMain10, deviceColor.abgr2101010, deviceColor.yuvP010, deviceColor.surfaceInput)) {
@@ -1636,16 +1658,20 @@ class Media3TransformerBackend internal constructor(
     ): ExportProgress {
         val elapsed = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
         val fraction = (percent / 100f).coerceIn(0f, 1f)
-        val remaining = if (fraction > 0f && fraction < 1f) {
+        val finalizingOrVerifying = stage.contains("finaliz", ignoreCase = true) || stage.contains("verif", ignoreCase = true)
+        val remaining = if (fraction > 0f && fraction < 0.99f && !finalizingOrVerifying) {
             ((elapsed / fraction) - elapsed).toLong().coerceAtLeast(0L)
         } else 0L
-        val rendered = if (stage.contains("finaliz", ignoreCase = true) || stage.contains("verif", ignoreCase = true)) totalFrames else (totalFrames * fraction).toLong().coerceIn(0L, totalFrames)
+        // Transformer percent is not a decoded sample/frame counter. Do not present a percentage-
+        // derived estimate as exact frame accounting; final stages also hide this row entirely.
+        val showFrameCount = !stage.equals("Encoding MP4", ignoreCase = true) && !finalizingOrVerifying
+        val rendered = if (finalizingOrVerifying) totalFrames else (totalFrames * fraction).toLong().coerceIn(0L, totalFrames)
         return ExportProgress(
             jobId = jobId,
             status = status,
             progressPercent = percent.toFloat(),
-            renderedFrames = rendered,
-            totalFrames = totalFrames,
+            renderedFrames = if (showFrameCount) rendered else 0L,
+            totalFrames = if (showFrameCount) totalFrames else 0L,
             elapsedMs = elapsed,
             estimatedRemainingMs = remaining,
             currentStage = stage

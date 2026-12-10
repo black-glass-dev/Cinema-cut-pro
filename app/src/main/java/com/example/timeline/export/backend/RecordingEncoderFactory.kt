@@ -62,8 +62,12 @@ internal class RecordingEncoderFactory(
 
     private fun safeConfigurationSummary(codec: Codec): String = runCatching {
         val format = codec.configurationFormat
-        "${format.sampleMimeType}:${format.width}x${format.height}@${format.frameRate} bitrate=${format.bitrate}"
-    }.getOrDefault("unavailable")
+        val color = format.colorInfo
+        "Media3.configurationFormat=${format.sampleMimeType}:${format.width}x${format.height}@${format.frameRate} " +
+            "bitrate=${format.bitrate} codecs=${format.codecs?.take(80) ?: "unknown"} " +
+            "colorInfo=${color?.colorSpace ?: "unknown"}/${color?.colorRange ?: "unknown"}/${color?.colorTransfer ?: "unknown"} " +
+            "hdrStaticInfo=${color?.hdrStaticInfo != null}; this Format summary is not a readback of the private MediaFormat passed to MediaCodec.configure"
+    }.getOrDefault("Media3.configurationFormat unavailable")
 
     private fun safeRecord(event: String) {
         // Diagnostics must never replace a real codec result or lifecycle exception.

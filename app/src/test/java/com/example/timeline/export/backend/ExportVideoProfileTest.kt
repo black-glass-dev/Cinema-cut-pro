@@ -19,6 +19,14 @@ class ExportVideoProfileTest {
         assertNull(resolveExportVideoProfile(ExportCodec.H264, 10, false, rec709))
     }
 
+    @Test fun sdrMain10IsBlockedUntilTheMedia3SdrEffectGraphHasHighPrecisionStorage() {
+        assertFalse(isSdrMain10EffectPathSupported())
+        assertTrue(SDR_MAIN10_UNSUPPORTED_REASON.contains("RGBA/UNSIGNED_BYTE"))
+        assertTrue(SDR_MAIN10_UNSUPPORTED_REASON.contains("Choose AVC/HEVC 8-bit"))
+        assertEquals(ExportVideoProfile.HEVC_10_HLG_2020, resolveExportVideoProfile(ExportCodec.H265, 10, true, ExportColorSettings.ColorOutput.HLG))
+        assertEquals(ExportVideoProfile.HEVC_10_HDR10_PQ_2020, resolveExportVideoProfile(ExportCodec.H265, 10, true, ExportColorSettings.ColorOutput.PQ))
+    }
+
     @Test fun lutRequiredLogCannotExportWithoutAssignedCube() {
         assertTrue(requiresAssignedInputLut(com.example.model.adjustments.LogProfile.DLOG_M, null))
         assertTrue(requiresAssignedInputLut(com.example.model.adjustments.LogProfile.DLOG_M, "  "))

@@ -43,6 +43,8 @@ fun ExportCodecPanel(
 ) {
     val main10Supported = Build.VERSION.SDK_INT >= 29 && capabilities.hevcMain10 &&
         (capabilities.abgr2101010 || capabilities.yuvP010 || capabilities.surfaceInput)
+    val main10HdrTransferSelected = canSelectMain10ForCurrentColorMode(settings.exportHDR, settings.colorOutput)
+    val main10SdrUnavailable = !main10HdrTransferSelected
     val options = listOf(
         "H.264 8-bit" to (settings.codec == ExportCodec.H264 && settings.bitDepth == 8),
         "HEVC 8-bit" to (settings.codec == ExportCodec.H265 && settings.bitDepth == 8),
@@ -60,30 +62,35 @@ fun ExportCodecPanel(
                     }
                     onSettingsChanged(updated)
                 }
-                ExportMicroPill(label, selected, click)
+                val enabled = index != 2 || !main10SdrUnavailable
+                ExportMicroPill(label, selected, click, enabled = enabled)
             }
         }
         Text(
-            if (main10Supported) "Main10 surface path · ${capabilities.hardwareHevcEncoderName ?: "HEVC encoder"}" else "Main10 export requires an Android 10+ HEVC encoder with a 10-bit surface/P010 path",
-            color = if (main10Supported) Color(0xFF30D158) else Color(0xFF7E8796),
+            when {
+                main10SdrUnavailable -> "SDR Main10 is unavailable: this SDR effect graph uses 8-bit RGBA textures. Select an HDR transfer before choosing 10-bit; no conversion is applied automatically."
+                main10Supported -> "Main10 encoder capability is advertised · ${capabilities.hardwareHevcEncoderName ?: "HEVC encoder"}; actual output is verified after encoding"
+                else -> "Main10 requires Android 10+ and an advertised 10-bit encoder input path"
+            },
+            color = if (main10Supported && !main10SdrUnavailable) Color(0xFF30D158) else Color(0xFF7E8796),
             fontSize = 9.5.sp,
-            maxLines = 1
+            maxLines = 2
         )
     }
 }
 
 @Composable
-internal fun ExportMicroPill(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun ExportMicroPill(label: String, selected: Boolean, onClick: () -> Unit, enabled: Boolean = true) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val shape = RoundedCornerShape(6.dp)
     val fill by animateColorAsState(if (selected) Color(0xFF13263C) else Color(0xFF171A20), label = "export-pill-fill")
-    val text by animateColorAsState(if (selected) Color(0xFFF2F4F8) else Color(0xFF949CAB), label = "export-pill-text")
+    val text by animateColorAsState(if (!enabled) Color(0xFF646B76) else if (selected) Color(0xFFF2F4F8) else Color(0xFF949CAB), label = "export-pill-text")
     Row(
         Modifier.height(28.dp).clip(shape).background(fill)
             .border(if (selected) 1.dp else 0.5.dp, if (selected) Color(0xFF0A84FF) else Color(0xFF282D37), shape)
             .graphicsLayer { val s = if (pressed) 0.97f else 1f; scaleX = s; scaleY = s }
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
             .padding(horizontal = 9.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {

@@ -28,3 +28,8 @@ internal fun hasProvableMain10SurfaceSupport(
 ): Boolean = api >= 29 && main10 && (abgr2101010 || yuvP010 || surfaceInput)
 internal fun hasProvableHdrSupport(api: Int, main10: Boolean, abgr2101010: Boolean, hdrEditing: Boolean): Boolean =
     api >= 33 && main10 && abgr2101010 && hdrEditing
+
+/** Media3 1.11.1's SDR VideoFrameProcessor intermediate is RGBA/UNSIGNED_BYTE (8-bit). */
+internal const val SDR_MAIN10_UNSUPPORTED_REASON =
+    "SDR HEVC Main10 is unavailable in this Media3 effect path: SDR frames pass through RGBA/UNSIGNED_BYTE textures (8-bit precision). Choose AVC/HEVC 8-bit or intentionally select a supported HDR transfer; output profile alone cannot preserve 10-bit samples."
+internal fun isSdrMain10EffectPathSupported(): Boolean = false

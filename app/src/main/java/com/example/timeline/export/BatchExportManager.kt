@@ -213,17 +213,10 @@ object BatchExportManager {
                 val now = System.currentTimeMillis()
                 val elapsedMs = now - startTimeMs
                 val percentFinished = (progress.progressPercent / 100f).coerceIn(0f, 1f)
-                val estimatedRemaining = if (percentFinished >= 0.99f || progress.currentStage.contains("finaliz", ignoreCase = true) || progress.currentStage.contains("verif", ignoreCase = true)) 0L else if (percentFinished > 0f && percentFinished < 1f) {
+                val stageString = com.example.timeline.export.exportProgressStage(progress.status, progress.currentStage)
+                val estimatedRemaining = if (com.example.timeline.export.exportEtaIsKnown(percentFinished, stageString)) {
                     ((elapsedMs / percentFinished) - elapsedMs).toLong().coerceAtLeast(0L)
                 } else 0L
-
-                val stageString = when (progress.status) {
-                    ExportJobStatus.RENDERING_VIDEO -> "Rendering Video"
-                    ExportJobStatus.RENDERING_AUDIO -> "Rendering Audio"
-                    ExportJobStatus.ENCODING -> progress.currentStage.ifBlank { "Encoding" }
-                    ExportJobStatus.MUXING -> "Muxing"
-                    else -> progress.currentStage.ifBlank { "Processing" }
-                }
 
                 when (progress.status) {
                     ExportJobStatus.COMPLETED -> {

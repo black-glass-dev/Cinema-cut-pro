@@ -1,0 +1,241 @@
+package com.example.exportspike
+
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.opengl.EGL14
+import android.opengl.EGLExt
+import android.opengl.GLES20
+import android.util.Log
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.timeline.media.NativeColorEngine
+import org.json.JSONObject
+import org.junit.Assume.assumeNoException
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * Non-production, manually-run device experiment. This test is not used by normal export.
+ * A skipped test means the device cannot provide the queried 10-bit surface path; it is not a pass.
+ */
+@RunWith(AndroidJUnit4::class)
+class SdrMain10EglCodecSpikeTest {
+    @Test fun syntheticSdrRampThroughQueriedMain10SurfaceEncoder() {
+        val tag = "SdrMain10Spike"
+        val width = 320
+        val height = 240
+        val fps = 24
+        val codec = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { info ->
+            info.isEncoder && runCatching {
+                val caps = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)
+                caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface) &&
+                    caps.profileLevels.any { it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 } &&
+                    caps.videoCapabilities.areSizeAndRateSupported(width, height, fps.toDouble())
+            }.getOrDefault(false)
+        }
+        assumeTrue("No queried HEVC Main10 surface encoder supports ${width}x${height}@${fps}.", codec != null)
+        val selected = requireNotNull(codec)
+        val capabilities = selected.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)
+        Log.i(tag, "advertised codec=${selected.name} profileLevels=${capabilities.profileLevels.joinToString { "${it.profile}:${it.level}" }} surfaceInput=true sizeRate=${capabilities.videoCapabilities.areSizeAndRateSupported(width, height, fps.toDouble())}")
+
+        val output = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "sdr-main10-egl-spike.mp4")
+        var encoder: MediaCodec? = null
+        var muxer: MediaMuxer? = null
+        var eglDisplay = EGL14.EGL_NO_DISPLAY
+        var eglContext = EGL14.EGL_NO_CONTEXT
+        var eglSurface = EGL14.EGL_NO_SURFACE
+        var encoderSurface: android.view.Surface? = null
+        var muxerStarted = false
+        var track = -1
+        var eosReached = false
+        val info = MediaCodec.BufferInfo()
+        var sampleCount = 0
+        try {
+            output.delete()
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, width, height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10)
+                setInteger(MediaFormat.KEY_BIT_RATE, 1_000_000)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+                setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+                setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+            }
+            Log.i(tag, "requested=$format")
+            val activeEncoder = MediaCodec.createByCodecName(selected.name)
+            encoder = activeEncoder
+            val inputSurface = try {
+                activeEncoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                activeEncoder.createInputSurface().also { created -> encoderSurface = created; activeEncoder.start() }
+            } catch (unsupported: Exception) {
+                assumeNoException("Queried encoder rejected Main10 SDR surface configuration: ${selected.name}", unsupported)
+                error("unreachable after assumption")
+            }
+            Log.i(tag, "createdEncoderInputSurface=$inputSurface colorFormat=${MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface}")
+            val activeMuxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = activeMuxer
+
+            val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            eglDisplay = display
+            val versions = IntArray(2)
+            assumeTrue("EGL display/init unavailable", display != EGL14.EGL_NO_DISPLAY && EGL14.eglInitialize(display, versions, 0, versions, 1))
+            val configs = arrayOfNulls<android.opengl.EGLConfig>(32)
+            val count = IntArray(1)
+            val attrs = intArrayOf(
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_RED_SIZE, 10, EGL14.EGL_GREEN_SIZE, 10, EGL14.EGL_BLUE_SIZE, 10,
+                EGL14.EGL_ALPHA_SIZE, 2, EGL14.EGL_NONE
+            )
+            assumeTrue("No EGL window config with at least 10-bit RGB channels", EGL14.eglChooseConfig(display, attrs, 0, configs, 0, configs.size, count, 0) && count[0] > 0)
+            val config = requireNotNull(configs[0])
+            val actualBits = intArrayOf(EGL14.EGL_RED_SIZE, EGL14.EGL_GREEN_SIZE, EGL14.EGL_BLUE_SIZE, EGL14.EGL_ALPHA_SIZE).map { attr ->
+                val value = IntArray(1)
+                check(EGL14.eglGetConfigAttrib(display, config, attr, value, 0))
+                value[0]
+            }
+            assumeTrue("Chosen EGL channel bits are below RGB10: $actualBits", actualBits.take(3).all { it >= 10 })
+            Log.i(tag, "EGL version=${versions[0]}.${versions[1]} configRGBAbits=$actualBits requestedRGB10=true")
+            val contextAttrs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
+            eglContext = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT, contextAttrs, 0)
+            assumeTrue("EGL context creation failed", eglContext != EGL14.EGL_NO_CONTEXT)
+            eglSurface = EGL14.eglCreateWindowSurface(display, config, inputSurface, intArrayOf(EGL14.EGL_NONE), 0)
+            assumeTrue("EGL window surface incompatible with encoder input surface", eglSurface != EGL14.EGL_NO_SURFACE)
+            check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglContext))
+            val program = createProgram()
+            GLES20.glUseProgram(program)
+            val position = GLES20.glGetAttribLocation(program, "aPosition")
+            val widthUniform = GLES20.glGetUniformLocation(program, "uWidth")
+            GLES20.glUniform1f(widthUniform, width.toFloat())
+            val vertices = floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
+            val vertexBuffer = ByteBuffer.allocateDirect(vertices.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(vertices).apply { position(0) }
+            GLES20.glViewport(0, 0, width, height)
+            for (frame in 0 until fps * 2) {
+                GLES20.glVertexAttribPointer(position, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer)
+                GLES20.glEnableVertexAttribArray(position)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                EGLExt.eglPresentationTimeANDROID(display, eglSurface, frame * 1_000_000_000L / fps)
+                check(EGL14.eglSwapBuffers(display, eglSurface))
+                sampleCount += drainEncoder(activeEncoder, activeMuxer, info, { idx -> track = idx }, { muxerStarted = true }, { muxerStarted }, { eosReached = true }, { track })
+            }
+            activeEncoder.signalEndOfInputStream()
+            val deadline = System.nanoTime() + 8_000_000_000L
+            while (System.nanoTime() < deadline) {
+                val drained = drainEncoder(activeEncoder, activeMuxer, info, { idx -> track = idx }, { muxerStarted = true }, { muxerStarted }, { eosReached = true }, { track })
+                sampleCount += drained
+                if (eosReached) break
+            }
+            check(eosReached) { "Timed out waiting for encoder end-of-stream" }
+            check(muxerStarted && sampleCount > 0) { "Encoder produced no muxed video samples" }
+            activeMuxer.stop()
+            activeMuxer.release()
+            muxer = null
+            activeEncoder.stop()
+            activeEncoder.release()
+            encoder = null
+
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(output.absolutePath)
+                val video = (0 until extractor.trackCount).map(extractor::getTrackFormat).first { it.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_VIDEO_HEVC }
+                Log.i(tag, "observedOutput=$video sampleCount=$sampleCount fileBytes=${output.length()}")
+            } finally { extractor.release() }
+            check(NativeColorEngine.isAvailable) { "Native output probe unavailable; cannot inspect SPS depth" }
+            val probe = NativeColorEngine.nativeProbeFile(output.absolutePath)?.let(::JSONObject)
+                ?: error("Native output probe returned no result")
+            Log.i(tag, "nativeSpsAndColorProbe=$probe")
+            check(probe.optInt("spsLumaDepth") == 10 && probe.optInt("spsChromaDepth") == 10) {
+                "Output SPS is not independently confirmed 10/10: $probe"
+            }
+            check(probe.optInt("primaries") == 1 && probe.optInt("transfer") == 1 &&
+                probe.optInt("matrix") == 1 && probe.optInt("range") == 1) {
+                "Encoded stream does not retain requested SDR BT.709 limited-range metadata: $probe"
+            }
+            check(!probe.optBoolean("masteringDisplay", false) && probe.optInt("maxCll", 0) == 0) {
+                "Unexpected HDR metadata on SDR experiment output: $probe"
+            }
+            // This proves the EGL input surface config and output SPS, not grading-path precision.
+            // The spike has no decode-and-compare reference implementation yet.
+            Log.i(tag, "syntheticRamp rendered ${width} horizontal luma levels (x=gl_FragCoord.x/width); EGL RGB channel bits=$actualBits; decoded numerical comparison=NOT IMPLEMENTED")
+        } catch (unsupported: UnsupportedOperationException) {
+            assumeNoException("Codec/EGL configuration unsupported on this device", unsupported)
+        } finally {
+            if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
+                if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(eglDisplay, eglSurface)
+                if (eglContext != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(eglDisplay, eglContext)
+                EGL14.eglTerminate(eglDisplay)
+            }
+            encoderSurface?.release()
+            encoderSurface = null
+            runCatching { encoder?.stop() }
+            encoder?.release()
+            runCatching { muxer?.stop() }
+            muxer?.release()
+            output.delete()
+        }
+    }
+
+    private fun createProgram(): Int {
+        val vertex = "attribute vec2 aPosition; void main(){ gl_Position=vec4(aPosition,0.0,1.0); }"
+        val fragment = "precision highp float; uniform float uWidth; void main(){ float x=gl_FragCoord.x/uWidth; gl_FragColor=vec4(x,0.25,0.5,1.0); }"
+        fun shader(type: Int, source: String): Int = GLES20.glCreateShader(type).also {
+            GLES20.glShaderSource(it, source); GLES20.glCompileShader(it)
+            val ok = IntArray(1); GLES20.glGetShaderiv(it, GLES20.GL_COMPILE_STATUS, ok, 0)
+            check(ok[0] == GLES20.GL_TRUE) { GLES20.glGetShaderInfoLog(it) }
+        }
+        val program = GLES20.glCreateProgram()
+        GLES20.glAttachShader(program, shader(GLES20.GL_VERTEX_SHADER, vertex))
+        GLES20.glAttachShader(program, shader(GLES20.GL_FRAGMENT_SHADER, fragment))
+        GLES20.glLinkProgram(program)
+        val linked = IntArray(1); GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linked, 0)
+        check(linked[0] == GLES20.GL_TRUE) { GLES20.glGetProgramInfoLog(program) }
+        return program
+    }
+
+    private fun drainEncoder(
+        codec: MediaCodec,
+        muxer: MediaMuxer,
+        info: MediaCodec.BufferInfo,
+        setTrack: (Int) -> Unit,
+        started: () -> Unit,
+        isStarted: () -> Boolean,
+        onEos: () -> Unit,
+        trackIndex: () -> Int,
+    ): Int {
+        var written = 0
+        while (true) {
+            val index = codec.dequeueOutputBuffer(info, 10_000)
+            when {
+                index == MediaCodec.INFO_TRY_AGAIN_LATER -> return written
+                index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    val format = codec.outputFormat
+                    Log.i("SdrMain10Spike", "encoderOutputFormat=$format")
+                    setTrack(muxer.addTrack(format))
+                    muxer.start()
+                    started()
+                }
+                index >= 0 -> {
+                    val buffer = codec.getOutputBuffer(index)
+                    if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                        check(isStarted()) { "Sample arrived before muxer format" }
+                        requireNotNull(buffer).position(info.offset).limit(info.offset + info.size)
+                        muxer.writeSampleData(trackIndex(), buffer, info)
+                        written++
+                    }
+                    val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    codec.releaseOutputBuffer(index, false)
+                    if (eos) { onEos(); return written }
+                }
+            }
+        }
+    }
+}

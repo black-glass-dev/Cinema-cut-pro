@@ -50,7 +50,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace :app:compileDebugKotlin :app:externalNativeBuildDebug :app:testDebugUnitTest 2>&1 | tee gradle-build.log
+          ./gradlew --no-daemon --stacktrace :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:externalNativeBuildDebug :app:testDebugUnitTest 2>&1 | tee gradle-build.log
 
       - name: Surface Gradle failure details
         if: failure()

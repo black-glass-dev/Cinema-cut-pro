@@ -696,8 +696,8 @@ class Media3TransformerBackend internal constructor(
             }
             val strictSdrMain10 = outputProfile == ExportVideoProfile.HEVC_10_SDR_MAIN10
             val main10Choice = if (strictSdrMain10) {
-                StrictHevcMain10Selection.selectDefault(job.settings.resolutionWidth, job.settings.resolutionHeight, job.settings.frameRate.floatValue, job.settings.videoBitrate)
-                    ?: error("No HEVC encoder advertises Main10 at a level/tier compatible with ${job.settings.resolutionWidth}x${job.settings.resolutionHeight}@${job.settings.frameRate.floatValue} fps and ${job.settings.videoBitrate} bps. Choose a supported size, frame rate, or bitrate; 10-bit fallback is disabled.")
+                StrictHevcMain10Selection.selectDefault(job.settings.resolutionWidth, job.settings.resolutionHeight, job.settings.frameRate.floatValue, job.settings.videoBitrate) { codecEventLog.add(it) }
+                    ?: error("No selected HEVC encoder/profile-level candidate satisfies ${job.settings.resolutionWidth}x${job.settings.resolutionHeight}@${job.settings.frameRate.floatValue} fps and ${job.settings.videoBitrate} bps. See redacted per-codec capability rejection diagnostics; choose a supported size, frame rate, or bitrate. 10-bit fallback is disabled.")
             } else null
             val requestedCodecLevel = main10Choice?.level ?: VideoEncoderSettings.NO_VALUE
             val videoEncoderSettingsBuilder = VideoEncoderSettings.Builder()

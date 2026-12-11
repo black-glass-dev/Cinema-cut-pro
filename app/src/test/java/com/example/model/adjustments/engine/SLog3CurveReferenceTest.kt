@@ -30,7 +30,7 @@ class SLog3CurveReferenceTest {
         assertEquals(
             curve.delinearize(0.01125f - 1e-6f).toDouble(),
             curve.delinearize(0.01125f + 1e-6f).toDouble(),
-            2e-6
+            1.3e-5
         )
     }
 

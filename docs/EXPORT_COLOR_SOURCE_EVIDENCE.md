@@ -4,7 +4,7 @@
 
 For each video stream, `AndroidMediaAnalyzer` reads the corresponding `MediaExtractor` `MediaFormat` fields and independently invokes `NativeColorEngine.nativeProbeFdTrack(fd, videoOrdinal)` when the native library and URI descriptor are available. The native probe selects the requested video ordinal from FFmpeg's `AVFormatContext` and returns `AVStream` index, ordinal, codec-parameter primaries/transfer/matrix/range, depth, and evidence source. The analyzer verifies the returned ordinal before accepting *any* native fields and stores both Android and native observations on `VideoStreamInfo`; it does not replace one with the other.
 
-The bounded ISO-BMFF `colr/nclx` parser is currently an independent parser/test path, not a second runtime source used by `nativeProbeFdTrack`. FFmpeg's demuxer supplies codec parameters for MP4 tracks. The generated tagged fixtures compare ffprobe, the native probe, and nclx values; they test parsing and track-ordinal selection, not decoded pixel values or Media3 device export.
+The bounded ISO-BMFF `colr/nclx` parser is currently an independent parser/test path, not a second runtime source used by `nativeProbeFdTrack`. FFmpeg's demuxer supplies codec parameters for MP4 tracks. The generated tagged AVC and HEVC fixtures compare ffprobe and native stream values; the AVC fixture also compares nclx values. A generated two-video MP4 uses different Rec.709 and Rec.2020/PQ tags and probes each video ordinal independently. An untagged HEVC fixture retains unspecified FFmpeg codes. These checks test parsing and track-ordinal selection, not Kotlin MediaExtractor behavior on-device, decoded pixel values, or Media3 device export.
 
 ## Decision behavior
 

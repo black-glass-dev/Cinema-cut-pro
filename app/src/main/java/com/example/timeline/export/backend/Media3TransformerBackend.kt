@@ -575,7 +575,7 @@ class Media3TransformerBackend internal constructor(
                         check(effectDecision != ExportColorEffectPolicy.Effect.REJECT) {
                             colorRequirement.exportError() ?: "Color effect selection rejected this clip."
                         }
-                        if (effectDecision == ExportColorEffectPolicy.Effect.GRADING) {
+                        if (ExportColorEffectPolicy.requiresRenderEffect(effectDecision)) {
                             val snapshot = clipPlan.adjustmentParams ?: VideoAdjustmentParams.default()
                             val provider: ((Long) -> VideoAdjustmentParams)? = if (!animatedGrade) null else { ptsUs ->
                                 val timelineFrame = sourcePresentationTimeToTimelineFrame(

@@ -40,6 +40,16 @@ class ExportColorRequirementTest {
         assertEquals(ExportColorEffectPolicy.Effect.REJECT, ExportColorEffectPolicy.select(requirement, true))
         assertEquals(ExportColorEffectPolicy.Effect.COLOR_CONVERSION, ExportColorEffectPolicy.select(requirement, false, conversionMatrixAvailable = true))
         assertEquals(ExportColorEffectPolicy.Effect.GRADING_AND_COLOR_CONVERSION, ExportColorEffectPolicy.select(requirement, true, conversionMatrixAvailable = true))
+        // Regression for the old export branch: it attached an effect only for GRADING,
+        // silently bypassing an ungraded clip that required conversion.
+        assertEquals(true, ExportColorEffectPolicy.requiresRenderEffect(
+            ExportColorEffectPolicy.select(requirement, false, conversionMatrixAvailable = true)
+        ))
+        assertEquals(true, ExportColorEffectPolicy.requiresRenderEffect(
+            ExportColorEffectPolicy.select(requirement, true, conversionMatrixAvailable = true)
+        ))
+        assertEquals(false, ExportColorEffectPolicy.requiresRenderEffect(ExportColorEffectPolicy.Effect.NONE))
+        assertEquals(false, ExportColorEffectPolicy.requiresRenderEffect(ExportColorEffectPolicy.Effect.REJECT))
     }
 
     @Test fun unknownAndVendorLogAreRejectedForBothMixedClipStates() {

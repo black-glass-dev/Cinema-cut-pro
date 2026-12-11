@@ -20,24 +20,30 @@ interface LogCurveTransform {
 class SLog3Transform : LogCurveTransform {
     override val sourceProfile = LogProfile.SLOG3
 
+    /** Sony S-Log3 curve only. Input/output are normalized 10-bit code values (0..1). */
     override fun linearize(signal: Float): Float {
-        // S-Log3 to Linear formula
-        // S-Log3 curve:
-        // if t >= 0.011 : linear = (10 ^ ((t - 0.420) / 0.2615)) - 0.01
-        // else          : linear = (t - 0.0929) / 5.05
-        return if (signal >= 0.011f) {
-            (Math.pow(10.0, ((signal - 0.420f) / 0.2615f).toDouble()) - 0.01f).toFloat()
+        val cv = signal * CODE_MAX
+        return if (cv >= CODE_BREAK) {
+            (0.19 * Math.pow(10.0, (cv - 420.0) / 261.5) - 0.01).toFloat()
         } else {
-            (signal - 0.0929f) / 5.05f
+            ((cv - 95.0) * 0.01125 / (CODE_BREAK - 95.0)).toFloat()
         }
     }
 
+    /** Inverse Sony S-Log3 curve; scene-linear reflection in the matching normalized scale. */
     override fun delinearize(linear: Float): Float {
-        return if (linear >= 0.011f) {
-            (0.420f + 0.2615f * Math.log10((linear + 0.01f).toDouble())).toFloat()
+        val cv = if (linear >= LINEAR_BREAK) {
+            420.0 + 261.5 * Math.log10((linear + 0.01f).toDouble() / 0.19)
         } else {
-            5.05f * linear + 0.0929f
+            linear * (CODE_BREAK - 95.0) / 0.01125 + 95.0
         }
+        return (cv / CODE_MAX).toFloat()
+    }
+
+    private companion object {
+        const val CODE_MAX = 1023.0
+        const val CODE_BREAK = 171.2102946929
+        const val LINEAR_BREAK = 0.01125f
     }
 }
 

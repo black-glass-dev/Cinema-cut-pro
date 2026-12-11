@@ -111,4 +111,10 @@ internal object ExportColorEffectPolicy {
         }
         return if (gradingActive) Effect.GRADING else Effect.NONE
     }
+
+    /** True only for decisions that require the shared render effect; REJECT must fail closed. */
+    fun requiresRenderEffect(effect: Effect): Boolean = when (effect) {
+        Effect.GRADING, Effect.COLOR_CONVERSION, Effect.GRADING_AND_COLOR_CONVERSION -> true
+        Effect.NONE, Effect.REJECT -> false
+    }
 }

@@ -462,25 +462,23 @@ class Media3TransformerBackendExportValidationTest {
     }
 
     @Test
-    fun hdrSourceIsValidatedForExplicitSdrToneMapping() {
+    fun hdrSourceIsBlockedUntilExportColorConversionIsValidated() {
         val source = asset("hdr", videoStreams = listOf(videoStream(bitDepth = 10, isHdr = true)))
         val project = project(listOf(source), listOf(clip("clip", source.assetId, 0L)))
         val backend = Media3TransformerBackend(applicationContext, CodecProbe())
 
         val result = backend.validate(settings(), project)
 
-        assertTrue(result.unsupportedFeatures.joinToString("\n"), result.isValid)
-        assertTrue(result.warnings.any { it.contains("tone-mapped to Rec.709 SDR") })
-        assertEquals(
-            Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL,
-            hdrModeForExport(hasHdrInput = true)
-        )
+        assertFalse(result.isValid)
+        assertTrue(result.unsupportedFeatures.joinToString("\n").contains("HDR source interpretation is unsupported"))
+        // The capability helper describes Media3 behavior, not proof of this app's encoded pixels.
+        assertEquals(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL, hdrModeForExport(hasHdrInput = true))
         assertEquals(Composition.HDR_MODE_KEEP_HDR, hdrModeForExport(hasHdrInput = false))
     }
 
     @Test
     fun tenBitSdrSourceCanBeConvertedToEightBitH264() {
-        val source = asset("ten-bit-sdr", videoStreams = listOf(videoStream(bitDepth = 10)))
+        val source = asset("ten-bit-sdr", videoStreams = listOf(videoStream(bitDepth = 10, exactCicp709 = true)))
         val project = project(listOf(source), listOf(clip("clip", source.assetId, 0L)))
         val backend = Media3TransformerBackend(applicationContext, CodecProbe())
 

@@ -62,7 +62,7 @@ class Media3TransformerBackendExportValidationTest {
         id: String,
         audioSampleRate: Int? = null,
         audioChannels: Int = 2,
-        videoStreams: List<VideoStreamInfo> = emptyList()
+        videoStreams: List<VideoStreamInfo> = listOf(videoStream(exactCicp709 = true))
     ) = MediaAsset(
         assetId = id,
         projectId = "project",
@@ -140,7 +140,7 @@ class Media3TransformerBackendExportValidationTest {
         )
     }
 
-    private fun videoStream(bitDepth: Int = 8, isHdr: Boolean = false, isLog: Boolean = false) = VideoStreamInfo(
+    private fun videoStream(bitDepth: Int = 8, isHdr: Boolean = false, isLog: Boolean = false, exactCicp709: Boolean = false) = VideoStreamInfo(
         codecName = "hevc",
         codecMime = "video/hevc",
         codecProfile = null,
@@ -150,11 +150,10 @@ class Media3TransformerBackendExportValidationTest {
         frameRate = FrameRate(30, 1),
         bitDepth = bitDepth,
         chromaSubsampling = "4:2:0",
-        colorStandard = null,
+        colorStandard = android.media.MediaFormat.COLOR_STANDARD_BT709,
         colorTransfer = when {
             isHdr -> android.media.MediaFormat.COLOR_TRANSFER_HLG
-            bitDepth > 8 -> android.media.MediaFormat.COLOR_TRANSFER_SDR_VIDEO
-            else -> null
+            else -> android.media.MediaFormat.COLOR_TRANSFER_SDR_VIDEO
         },
         colorRange = null,
         hdrStaticMetadata = null,
@@ -165,7 +164,8 @@ class Media3TransformerBackendExportValidationTest {
         hardwareDecodeSupported = true,
         softwareDecodeSupported = false,
         requiresProxy = false,
-        requiresTranscode = false
+        requiresTranscode = false,
+        exactCicp709 = exactCicp709
     )
 
     private fun clip(id: String, mediaId: String, start: Long) = TimelineClip(

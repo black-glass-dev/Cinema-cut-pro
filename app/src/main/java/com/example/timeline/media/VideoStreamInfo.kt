@@ -28,7 +28,9 @@ data class VideoStreamInfo(
     val decoderSupportUnknown: Boolean = false,
     val detectionConfidence: String? = null,
     val detectionEvidence: String? = null,
-    val requiresInputLut: Boolean = false
+    val requiresInputLut: Boolean = false,
+    /** True only when the analyzer has exact CICP BT.709 transfer evidence, not generic Android SDR_VIDEO. */
+    val exactCicp709: Boolean = false
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

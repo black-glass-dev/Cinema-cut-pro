@@ -13,17 +13,18 @@ class ExportColorRequirementTest {
     private fun stream(standard: Int = MediaFormat.COLOR_STANDARD_BT709,
                        transfer: Int = MediaFormat.COLOR_TRANSFER_SDR_VIDEO,
                        isHdr: Boolean = false, isLog: Boolean = false,
-                       detected: String? = null) = VideoStreamInfo(
+                       detected: String? = null,
+                       exactCicp709: Boolean = false) = VideoStreamInfo(
         codecName = "h264", codecMime = "video/avc", codecProfile = null, codecLevel = null,
         width = 64, height = 64, frameRate = null, bitDepth = 8, chromaSubsampling = "4:2:0",
         colorStandard = standard, colorTransfer = transfer, colorRange = MediaFormat.COLOR_RANGE_LIMITED,
         isHdr = isHdr, isLog = isLog, detectedLogProfile = detected,
         hardwareDecodeSupported = true, softwareDecodeSupported = true, requiresProxy = false,
-        requiresTranscode = false
+        requiresTranscode = false, exactCicp709 = exactCicp709
     )
 
     @Test fun known709IdentityAllowsUngradedAndGradedSelection() {
-        val requirement = ExportColorRequirement.derive(stream(), VideoAdjustmentParams.default(), ExportColorSettings.ColorOutput.Rec709, exactCicp709 = true)
+        val requirement = ExportColorRequirement.derive(stream(exactCicp709 = true), VideoAdjustmentParams.default(), ExportColorSettings.ColorOutput.Rec709)
         assertEquals(ExportColorRequirement.Status.IDENTITY, requirement.status)
         assertNull(requirement.exportError())
         assertEquals(ExportColorEffectPolicy.Effect.NONE, ExportColorEffectPolicy.select(requirement, false))
@@ -31,7 +32,8 @@ class ExportColorRequirementTest {
     }
 
     @Test fun requiredConversionNeverSkipsUngradedClipAndMissingMatrixRejects() {
-        val requirement = ExportColorRequirement.derive(stream(), null, ExportColorSettings.ColorOutput.Rec2020)
+        val log = VideoAdjustmentParams.default().copy(inputLogProfile = com.example.model.adjustments.LogProfile.SLOG3)
+        val requirement = ExportColorRequirement.derive(stream(), log, ExportColorSettings.ColorOutput.Rec2020)
         assertEquals(ExportColorRequirement.Status.CONVERSION_REQUIRED, requirement.status)
         assertNotNull(requirement.exportError())
         assertEquals(ExportColorEffectPolicy.Effect.REJECT, ExportColorEffectPolicy.select(requirement, false))
@@ -69,7 +71,7 @@ class ExportColorRequirementTest {
     }
 
     @Test fun mixedKnownAndUnknownClipsMakeIndependentDecisions() {
-        val exactIdentity = ExportColorRequirement.derive(stream(), null, ExportColorSettings.ColorOutput.Rec709, exactCicp709 = true)
+        val exactIdentity = ExportColorRequirement.derive(stream(exactCicp709 = true), null, ExportColorSettings.ColorOutput.Rec709)
         val unknown = ExportColorRequirement.derive(stream(standard = 0), null, ExportColorSettings.ColorOutput.Rec709)
         assertEquals(ExportColorEffectPolicy.Effect.NONE, ExportColorEffectPolicy.select(exactIdentity, false))
         assertEquals(ExportColorEffectPolicy.Effect.REJECT, ExportColorEffectPolicy.select(unknown, false))

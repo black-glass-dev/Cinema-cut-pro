@@ -24,16 +24,11 @@ internal data class ExportColorRequirement(
     }
 
     companion object {
-        /**
-         * exactCicp709 is intentionally false for Android COLOR_TRANSFER_SDR_VIDEO: that generic
-         * enum is not an exact CICP transfer declaration. No current analyzer supplies exact CICP
-         * evidence, so production never claims identity from generic Android SDR signaling.
-         */
+        /** Android SDR_VIDEO is generic; identity requires an explicit exact-CICP evidence bit. */
         fun derive(
             stream: VideoStreamInfo?,
             params: VideoAdjustmentParams?,
-            output: ExportColorSettings.ColorOutput,
-            exactCicp709: Boolean = false
+            output: ExportColorSettings.ColorOutput
         ): ExportColorRequirement {
             val target = output.name
             val userLog = params?.inputLogProfile?.takeIf { it != LogProfile.NONE }
@@ -72,7 +67,7 @@ internal data class ExportColorRequirement(
 
             val primaries709 = stream.colorStandard == MediaFormat.COLOR_STANDARD_BT709
             val genericSdr = stream.colorTransfer == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
-            if (primaries709 && genericSdr && exactCicp709 && output == ExportColorSettings.ColorOutput.Rec709) {
+            if (primaries709 && genericSdr && stream.exactCicp709 && output == ExportColorSettings.ColorOutput.Rec709) {
                 return ExportColorRequirement(Status.IDENTITY, "Rec.709 SDR", "Rec.709 SDR",
                     "exact CICP BT.709 primaries/transfer evidence")
             }

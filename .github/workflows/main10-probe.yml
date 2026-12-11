@@ -37,15 +37,20 @@ jobs:
           set -o pipefail
           python3 -u tools/test_avc_color_fixture.py /tmp/main10-probe-build/main10_probe_harness 2>&1 | tee avc-color-fixture.log
       - name: Generate controlled full/limited YUV range vectors (host-only)
-        run: python3 -u tools/test_video_range_vectors.py
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -u tools/test_video_range_vectors.py 2>&1 | tee range-vectors.log
       - name: Publish fixture comparison log in the job summary
         if: always()
         run: |
-          if test -f main10-fixtures.log; then
-            printf '\n### FFmpeg fixture/reference/probe transcript\n\n```text\n' >> "$GITHUB_STEP_SUMMARY"
-            cat main10-fixtures.log >> "$GITHUB_STEP_SUMMARY"
-            printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for log in main10-fixtures.log range-vectors.log; do
+            if test -f "$log"; then
+              printf '\n### %s\n\n```text\n' "$log" >> "$GITHUB_STEP_SUMMARY"
+              cat "$log" >> "$GITHUB_STEP_SUMMARY"
+              printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - name: Surface fixture failure details
         if: failure()
         run: |

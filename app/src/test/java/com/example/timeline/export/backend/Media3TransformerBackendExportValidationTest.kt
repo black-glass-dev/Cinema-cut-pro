@@ -219,6 +219,24 @@ class Media3TransformerBackendExportValidationTest {
         .copy(includeAudio = includeAudio, frameRate = com.example.timeline.export.model.ExportFrameRate.FPS_30)
 
     @Test
+    fun multipleVideoTracksAreRejectedUntilMedia3TrackIdentityCanBeProven() {
+        val source = asset(
+            "multi-video-track-source",
+            videoStreams = listOf(
+                videoStream(includeNative709Evidence = true).copy(sourceVideoOrdinal = 1),
+                videoStream(includeNative709Evidence = true).copy(sourceVideoOrdinal = 0)
+            )
+        )
+        val project = project(listOf(source), listOf(clip("clip", source.assetId, 0L)))
+        val backend = Media3TransformerBackend(applicationContext, CodecProbe())
+
+        val result = backend.validate(settings(), project)
+
+        assertFalse(result.isValid)
+        assertTrue(result.unsupportedFeatures.any { it.contains("multiple video tracks") && it.contains("Media3") })
+    }
+
+    @Test
     fun standardCfrSingleTrackProjectPassesWithAnAvailableH264Encoder() {
         val source = asset("source")
         val project = project(listOf(source), listOf(clip("clip", source.assetId, 0L)))

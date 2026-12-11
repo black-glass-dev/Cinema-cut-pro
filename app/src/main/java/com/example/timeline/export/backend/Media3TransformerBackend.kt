@@ -1371,9 +1371,11 @@ class Media3TransformerBackend internal constructor(
             val videoTrackIndex = project.tracks.indexOfFirst { it.id == track.id }
             val effectiveAdjustmentParams = effectiveAdjustmentParams(project, videoTrackIndex, clip)
             if (!isImage && !isMcraw) {
+                if (asset.metadata.videoStreams.size > 1) {
+                    errors += "${asset.displayName}: multiple video tracks are not supported because Media3's selected source track cannot yet be proven to match the analyzed color-evidence track. Export is blocked rather than using another track's color metadata."
+                }
                 val colorRequirement = ExportColorRequirement.derive(
-                    stream = asset.metadata.videoStreams.firstOrNull { it.sourceVideoOrdinal == 0 }
-                        ?: asset.metadata.videoStreams.firstOrNull(),
+                    stream = primaryVideoStream(asset.metadata.videoStreams),
                     params = effectiveAdjustmentParams,
                     output = settings.colorOutput
                 )

@@ -14,9 +14,30 @@ object AdjustmentUniformBinder {
     private val matrixCache = ConcurrentHashMap<Long, FloatArray>()
     private val identity = floatArrayOf(1f,0f,0f,0f,1f,0f,0f,0f,1f)
     private fun matrix(src: Int, dst: Int): FloatArray {
-        if (src == dst || !NativeColorEngine.isAvailable) return identity
+        if (src == dst) return identity
         val key = (src.toLong() shl 32) or (dst.toLong() and 0xffffffffL)
-        return matrixCache.getOrPut(key) { runCatching { NativeColorEngine.nativeComputeColorMatrix(src,dst) }.getOrNull()?.takeIf { it.size==9 } ?: identity }
+        return matrixCache.getOrPut(key) {
+            requireColorMatrix(src, dst) {
+                if (!NativeColorEngine.isAvailable) null
+                else runCatching { NativeColorEngine.nativeComputeColorMatrix(src, dst) }.getOrNull()
+            }
+        }
+    }
+
+    /** Never substitute identity when a requested primary conversion is unsupported or failed. */
+    internal fun requireColorMatrix(
+        src: Int,
+        dst: Int,
+        compute: (Int, Int) -> FloatArray?
+    ): FloatArray {
+        if (src == dst) return identity.copyOf()
+        val matrix = requireNotNull(compute(src, dst)) {
+            "Color conversion matrix is unavailable for source primaries $src to destination primaries $dst."
+        }
+        require(matrix.size == 9) {
+            "Color conversion matrix for source primaries $src to destination primaries $dst has ${matrix.size} values; expected 9."
+        }
+        return matrix
     }
     private fun ColorSpaceProfilePrimaries(value: com.example.model.adjustments.ColorSpaceProfile): Int = when(value) {
         com.example.model.adjustments.ColorSpaceProfile.REC_2020, com.example.model.adjustments.ColorSpaceProfile.REC_2020_LINEAR -> 1
@@ -101,9 +122,10 @@ object AdjustmentUniformBinder {
         }
         val dstPrimaries = ColorSpaceProfilePrimaries(params.outputColorSpace)
         val bypassMatrices = params.inputLogProfile == com.example.model.adjustments.LogProfile.NONE && params.inputColorSpace == com.example.model.adjustments.ColorSpaceProfile.REC_709 && params.outputColorSpace == com.example.model.adjustments.ColorSpaceProfile.REC_709
-        val inMatrix = matrix(srcPrimaries,17); val outMatrix = matrix(17,dstPrimaries)
-        bindMatrix(glProgram,"In",inMatrix,!bypassMatrices && srcPrimaries!=17 && NativeColorEngine.isAvailable)
-        bindMatrix(glProgram,"Out",outMatrix,!bypassMatrices && dstPrimaries!=17 && NativeColorEngine.isAvailable)
+        val inMatrix = if (bypassMatrices) identity else matrix(srcPrimaries,17)
+        val outMatrix = if (bypassMatrices) identity else matrix(17,dstPrimaries)
+        bindMatrix(glProgram,"In",inMatrix,!bypassMatrices && srcPrimaries!=17)
+        bindMatrix(glProgram,"Out",outMatrix,!bypassMatrices && dstPrimaries!=17)
         val lut = params.lutId?.let { com.example.model.colorgrade.lut.LutRepository.getCachedData(it) }
         glProgram.safeInt("uLutPlacement", if (params.inputLogProfile != com.example.model.adjustments.LogProfile.NONE && params.inputLogProfile != com.example.model.adjustments.LogProfile.DLOG_M) 1 else 0)
         val min = lut?.domainMin ?: floatArrayOf(0f,0f,0f); val max = lut?.domainMax ?: floatArrayOf(1f,1f,1f)

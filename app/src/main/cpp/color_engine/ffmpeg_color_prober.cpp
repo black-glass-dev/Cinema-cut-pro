@@ -9,16 +9,21 @@ extern "C" {
 #include <cstdio>
 namespace cinema::color {
 namespace {
-Result<FfmpegProbeResult> probe(const char* path) noexcept {
+Result<FfmpegProbeResult> probe(const char* path, int requested_video_ordinal = 0) noexcept {
+  if (requested_video_ordinal < 0) return {{},ColorError::invalid_argument};
   if(!path) return {{},ColorError::invalid_argument};
   AVFormatContext* raw=nullptr;
   if(avformat_open_input(&raw,path,nullptr,nullptr)<0) return {{},ColorError::malformed_input};
   struct Guard { AVFormatContext* p; ~Guard(){ avformat_close_input(&p); } } guard{raw};
   if(avformat_find_stream_info(raw,nullptr)<0) return {{},ColorError::malformed_input};
+  int video_ordinal=0;
   for(unsigned i=0;i<raw->nb_streams;++i) {
     const AVCodecParameters* p=raw->streams[i]->codecpar;
     if(p->codec_type!=AVMEDIA_TYPE_VIDEO) continue;
+    if(video_ordinal++ != requested_video_ordinal) continue;
     FfmpegProbeResult out{};
+    out.stream_index=static_cast<int>(i);
+    out.video_ordinal=requested_video_ordinal;
     // AVCodecParameters uses 0 for unavailable precision. A pixel format is evidence only
     // when FFmpeg has resolved it from stream configuration; do not invent a fallback.
     out.raw_sample_depth=p->bits_per_raw_sample;
@@ -60,9 +65,9 @@ Result<FfmpegProbeResult> probe(const char* path) noexcept {
   return {{},ColorError::unsupported_profile};
 }
 }
-Result<FfmpegProbeResult> probe_ffmpeg_path(const char* path) noexcept { return probe(path); }
-Result<FfmpegProbeResult> probe_ffmpeg_fd(int fd) noexcept {
-  if(fd<0) return {{},ColorError::invalid_argument}; const int copy=dup(fd); if(copy<0) return {{},ColorError::invalid_argument};
-  char path[64]{}; std::snprintf(path,sizeof(path),"/proc/self/fd/%d",copy); const auto result=probe(path); close(copy); return result;
+Result<FfmpegProbeResult> probe_ffmpeg_path(const char* path, int video_ordinal) noexcept { return probe(path,video_ordinal); }
+Result<FfmpegProbeResult> probe_ffmpeg_fd(int fd, int video_ordinal) noexcept {
+  if(fd<0 || video_ordinal<0) return {{},ColorError::invalid_argument}; const int copy=dup(fd); if(copy<0) return {{},ColorError::invalid_argument};
+  char path[64]{}; std::snprintf(path,sizeof(path),"/proc/self/fd/%d",copy); const auto result=probe(path,video_ordinal); close(copy); return result;
 }
 }

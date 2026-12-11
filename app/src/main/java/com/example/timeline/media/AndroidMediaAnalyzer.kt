@@ -5,8 +5,8 @@ import android.graphics.BitmapFactory
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
-import android.net.Uri
 import org.json.JSONObject
+import android.net.Uri
 import com.example.timeline.core.Rational
 import com.example.timeline.core.longValueExactCompat
 import com.example.timeline.core.TimelineFrameMath
@@ -155,11 +155,24 @@ class AndroidMediaAnalyzer(
                         )
                     } ?: VideoDecoderSupport(unknown = true)
 
+                    // Match native FFmpeg evidence by video-track ordinal; never reuse the first
+                    // native stream's color tags for every MediaExtractor track in a mixed source.
+                    val videoOrdinal = videoStreams.size
                     val nativeMetadata = if (NativeColorEngine.isAvailable) runCatching {
                         context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                            NativeColorEngine.nativeProbeFd(pfd.fd)?.let { json -> JSONObject(json) }
+                            NativeColorEngine.nativeProbeFdTrack(pfd.fd, videoOrdinal)?.let { JSONObject(it) }
                         }
-                    }.getOrNull() else null
+                    }.getOrNull()?.takeIf { it.optInt("videoOrdinal", -1) == videoOrdinal } else null
+                    val androidRange = if (format.containsKey(MediaFormat.KEY_COLOR_RANGE)) format.getInteger(MediaFormat.KEY_COLOR_RANGE) else null
+                    val nativeColorEvidence = NativeStreamColorEvidence.parse(
+                        nativeMetadata?.toString(), videoOrdinal, colorStandard, colorTransfer, androidRange
+                    )
+                    val nativePrimaries = nativeColorEvidence?.primariesCicp
+                    val nativeTransfer = nativeColorEvidence?.transferCicp
+                    val nativeMatrix = nativeColorEvidence?.matrixCicp
+                    val nativeRange = nativeColorEvidence?.range
+                    val colorEvidenceConflict = nativeColorEvidence?.conflictsWithAndroid ?: false
+                    val exactCicp709 = nativeColorEvidence?.exactRec709 ?: false
                     val detectedProfile = nativeMetadata?.optString("detectedLogProfile")?.takeIf { it.isNotBlank() && it != "null" }
                     val nativeBitDepth = nativeMetadata?.optInt("bitDepth", 0)?.takeIf { it > 0 }
                     val nativeChroma = nativeMetadata?.optString("chromaSubsampling")?.takeIf { it.isNotBlank() }
@@ -176,7 +189,16 @@ class AndroidMediaAnalyzer(
                             chromaSubsampling = nativeChroma,
                             colorStandard = colorStandard,
                             colorTransfer = colorTransfer,
-                            colorRange = if (format.containsKey(MediaFormat.KEY_COLOR_RANGE)) format.getInteger(MediaFormat.KEY_COLOR_RANGE) else null,
+                            colorRange = androidRange,
+                            exactCicp709 = exactCicp709,
+                            sourceVideoOrdinal = videoOrdinal,
+                            nativeColorPrimariesCicp = nativePrimaries,
+                            nativeColorTransferCicp = nativeTransfer,
+                            nativeColorMatrixCicp = nativeMatrix,
+                            nativeColorRange = nativeRange,
+                            nativeStreamIndex = nativeColorEvidence?.streamIndex?.takeIf { it >= 0 },
+                            colorEvidenceProvenance = nativeColorEvidence?.provenance,
+                            colorEvidenceConflict = colorEvidenceConflict,
                             isHdr = isHdr,
                             isLog = detectedProfile != null,
                             detectedLogProfile = detectedProfile,

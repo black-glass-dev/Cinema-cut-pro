@@ -62,7 +62,7 @@ class Media3TransformerBackendExportValidationTest {
         id: String,
         audioSampleRate: Int? = null,
         audioChannels: Int = 2,
-        videoStreams: List<VideoStreamInfo> = listOf(videoStream(exactCicp709 = true))
+        videoStreams: List<VideoStreamInfo> = listOf(videoStream(includeNative709Evidence = true))
     ) = MediaAsset(
         assetId = id,
         projectId = "project",
@@ -140,7 +140,7 @@ class Media3TransformerBackendExportValidationTest {
         )
     }
 
-    private fun videoStream(bitDepth: Int = 8, isHdr: Boolean = false, isLog: Boolean = false, exactCicp709: Boolean = false) = VideoStreamInfo(
+    private fun videoStream(bitDepth: Int = 8, isHdr: Boolean = false, isLog: Boolean = false, includeNative709Evidence: Boolean = false) = VideoStreamInfo(
         codecName = "hevc",
         codecMime = "video/hevc",
         codecProfile = null,
@@ -165,7 +165,12 @@ class Media3TransformerBackendExportValidationTest {
         softwareDecodeSupported = false,
         requiresProxy = false,
         requiresTranscode = false,
-        exactCicp709 = exactCicp709
+        exactCicp709 = false,
+        nativeColorPrimariesCicp = if (includeNative709Evidence) 1 else null,
+        nativeColorTransferCicp = if (includeNative709Evidence) 1 else null,
+        nativeColorMatrixCicp = if (includeNative709Evidence) 1 else null,
+        nativeColorRange = if (includeNative709Evidence) 1 else null,
+        colorEvidenceProvenance = if (includeNative709Evidence) "fixture FFmpeg stream color tags" else null
     )
 
     private fun clip(id: String, mediaId: String, start: Long) = TimelineClip(
@@ -478,7 +483,7 @@ class Media3TransformerBackendExportValidationTest {
 
     @Test
     fun tenBitSdrSourceCanBeConvertedToEightBitH264() {
-        val source = asset("ten-bit-sdr", videoStreams = listOf(videoStream(bitDepth = 10, exactCicp709 = true)))
+        val source = asset("ten-bit-sdr", videoStreams = listOf(videoStream(bitDepth = 10, includeNative709Evidence = true)))
         val project = project(listOf(source), listOf(clip("clip", source.assetId, 0L)))
         val backend = Media3TransformerBackend(applicationContext, CodecProbe())
 

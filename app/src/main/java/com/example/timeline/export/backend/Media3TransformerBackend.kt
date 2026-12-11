@@ -1345,12 +1345,13 @@ class Media3TransformerBackend internal constructor(
             // HDR/log video track. Its explicit bridge develops those samples to 8-bit SDR before
             // Media3 sees them, so the ordinary encoded-video transfer checks do not apply here.
             if (!isMcraw) {
-                if (asset.metadata.videoStreams.any { it.isHdr } && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                if (asset.metadata.videoStreams.any { it.isHdr || it.nativeColorTransferCicp == 16 || it.nativeColorTransferCicp == 18 } && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                     errors += "HDR-to-SDR export requires Android 10 or newer on this Media3 path."
                 }
                 if (asset.metadata.videoStreams.any {
-                        (it.bitDepth ?: 8) > 8 && !it.isHdr &&
-                            it.colorTransfer != MediaFormat.COLOR_TRANSFER_SDR_VIDEO
+                        (it.bitDepth ?: 8) > 8 && !it.isHdr && it.nativeColorTransferCicp != 16 && it.nativeColorTransferCicp != 18 &&
+                            it.colorTransfer != MediaFormat.COLOR_TRANSFER_SDR_VIDEO &&
+                            it.nativeColorTransferCicp != 1
                     }
                 ) {
                     errors += "${asset.displayName}: greater-than-8-bit video has no verified SDR transfer metadata. Reanalyze sources; if still unknown, export remains blocked until an explicitly supported input color interpretation is available."
@@ -1371,7 +1372,8 @@ class Media3TransformerBackend internal constructor(
             val effectiveAdjustmentParams = effectiveAdjustmentParams(project, videoTrackIndex, clip)
             if (!isImage && !isMcraw) {
                 val colorRequirement = ExportColorRequirement.derive(
-                    stream = asset.metadata.videoStreams.firstOrNull(),
+                    stream = asset.metadata.videoStreams.firstOrNull { it.sourceVideoOrdinal == 0 }
+                        ?: asset.metadata.videoStreams.firstOrNull(),
                     params = effectiveAdjustmentParams,
                     output = settings.colorOutput
                 )
@@ -1521,17 +1523,17 @@ class Media3TransformerBackend internal constructor(
         if (activeAssets.any { it.metadata.exactFrameRate == null && it.metadata.estimatedFrameRate != null }) {
             warnings += "One or more source frame rates are estimated from import metadata; verify they are constant-frame-rate."
         }
-        if (activeAssets.any { asset -> asset.metadata.videoStreams.any { it.isHdr } } &&
+        if (activeAssets.any { asset -> asset.metadata.videoStreams.any { it.isHdr || it.nativeColorTransferCicp == 16 || it.nativeColorTransferCicp == 18 } } &&
             settings.codec == ExportCodec.H264 && settings.bitDepth == 8 && !settings.exportHDR
         ) {
-            warnings += "HDR source footage will be tone-mapped to Rec.709 SDR; the exported $codecLabel $outputDepth file will not preserve HDR."
+            warnings += "HDR source detected. Export is currently blocked until this path's HDR-to-SDR or HDR-preserving pixel conversion is validated; no output is emitted."
         }
         if (activeAssets.any { MotionCamRawFormat.isMcrawAsset(it) }) {
             warnings += "MotionCam RAW is developed by the app's lightweight Bayer renderer to 8-bit SDR before $codecLabel encoding; this is not a full camera ISP render or a 10-bit RAW-preserving export."
         }
         if (activeAssets.any { asset ->
                 !MotionCamRawFormat.isMcrawAsset(asset) &&
-                    asset.metadata.videoStreams.any { (it.bitDepth ?: 8) > 8 && !it.isHdr }
+                    asset.metadata.videoStreams.any { (it.bitDepth ?: 8) > 8 && !it.isHdr && it.nativeColorTransferCicp != 16 && it.nativeColorTransferCicp != 18 }
             }
         ) {
             warnings += "Greater-than-8-bit SDR input will be converted to $outputDepth $codecLabel output."
@@ -1655,9 +1657,10 @@ class Media3TransformerBackend internal constructor(
             tracks = trackPlans,
             outputFrameCount = outputFrames,
             includeAudio = includeAudio,
-            hasHdrInput = allClipPlans.any { it.asset.metadata.videoStreams.any { stream -> stream.isHdr } },
+            hasHdrInput = allClipPlans.any { it.asset.metadata.videoStreams.any { stream -> stream.isHdr || stream.nativeColorTransferCicp == 16 || stream.nativeColorTransferCicp == 18 } },
             sourceColorEvidence = allClipPlans.mapNotNull { clip ->
-                clip.asset.metadata.videoStreams.firstOrNull()?.let(SourceColorEvidence::from)
+                (clip.asset.metadata.videoStreams.firstOrNull { it.sourceVideoOrdinal == 0 }
+                    ?: clip.asset.metadata.videoStreams.firstOrNull())?.let(SourceColorEvidence::from)
             },
             outputColorPlan = ExportColorPlan.from(settings)
         )

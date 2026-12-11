@@ -49,9 +49,12 @@ internal data class ExportColorRequirement(
             }
 
             if (stream == null) return unknown("missing video stream metadata", target, "No video stream metadata is available.")
-            val source = "standard=${stream.colorStandard}, transfer=${stream.colorTransfer}, range=${stream.colorRange}"
+            val source = "Android standard=${stream.colorStandard}, transfer=${stream.colorTransfer}, range=${stream.colorRange}; native CICP=${stream.nativeColorPrimariesCicp}/${stream.nativeColorTransferCicp}/${stream.nativeColorMatrixCicp}, range=${stream.nativeColorRange}"
+            if (stream.colorEvidenceConflict) return unknown(source, target,
+                "Android MediaExtractor and native FFmpeg color evidence conflict; reanalyze or choose a source interpretation.")
             val hdr = stream.isHdr || stream.colorTransfer == MediaFormat.COLOR_TRANSFER_ST2084 ||
-                stream.colorTransfer == MediaFormat.COLOR_TRANSFER_HLG
+                stream.colorTransfer == MediaFormat.COLOR_TRANSFER_HLG ||
+                stream.nativeColorTransferCicp == 16 || stream.nativeColorTransferCicp == 18
             if (hdr) return unknown("HDR $source", target, "HDR source interpretation is unsupported by this export conversion gate.")
             if (stream.isLog) return unknown("${stream.detectedLogProfile ?: "unidentified Log"} ($source)", target,
                 "Track metadata indicates Log but no explicit supported user input profile is assigned. Assign the curve; do not infer it from vendor metadata.")
@@ -60,16 +63,22 @@ internal data class ExportColorRequirement(
             // not proof that the track metadata agrees. Require conversion (and currently reject).
             val userSpace = params?.inputColorSpace?.takeIf { it != ColorSpaceProfile.REC_709 }
             if (userSpace != null) return ExportColorRequirement(
-                Status.CONVERSION_REQUIRED, "user-selected $userSpace", target,
-                "explicit project inputColorSpace; track tags are retained as separate evidence",
-                "The selected source color space requires a conversion not validated for export."
+                Status.CONVERSION_REQUIRED, "user assumption: $userSpace", target,
+                "user-selected project inputColorSpace assumption; not detected metadata; source tags are retained separately",
+                "The user-selected source interpretation is an assumption, not proof of the source signal; its conversion is not validated for export."
             )
 
-            val primaries709 = stream.colorStandard == MediaFormat.COLOR_STANDARD_BT709
-            val genericSdr = stream.colorTransfer == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
-            if (primaries709 && genericSdr && stream.exactCicp709 && output == ExportColorSettings.ColorOutput.Rec709) {
-                return ExportColorRequirement(Status.IDENTITY, "Rec.709 SDR", "Rec.709 SDR",
-                    "exact CICP BT.709 primaries/transfer evidence")
+            val primaries709 = stream.colorStandard == MediaFormat.COLOR_STANDARD_BT709 || stream.nativeColorPrimariesCicp == 1
+            val genericSdr = stream.colorTransfer == MediaFormat.COLOR_TRANSFER_SDR_VIDEO || stream.nativeColorTransferCicp == 1
+            val exact709 = stream.exactCicp709 ||
+                (stream.nativeColorPrimariesCicp == 1 && stream.nativeColorTransferCicp == 1 &&
+                    stream.nativeColorMatrixCicp == 1 && stream.nativeColorRange in setOf(1, 2))
+            if (primaries709 && genericSdr && exact709) {
+                val provenance = stream.colorEvidenceProvenance ?: "exact CICP BT.709 primaries/transfer/matrix/range evidence"
+                return if (output == ExportColorSettings.ColorOutput.Rec709) {
+                    ExportColorRequirement(Status.IDENTITY, "Rec.709 SDR", "Rec.709 SDR", provenance)
+                } else ExportColorRequirement(Status.CONVERSION_REQUIRED, "Rec.709 SDR", target, provenance,
+                    "The selected output requires a Rec.709-to-$target conversion that is not validated for export.")
             }
             if (primaries709 && genericSdr) return unknown("BT.709 primaries with generic Android SDR_VIDEO transfer", target,
                 "Android SDR_VIDEO does not establish exact CICP BT.709 transfer semantics; source identity is unverified.")

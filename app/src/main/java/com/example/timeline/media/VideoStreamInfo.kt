@@ -30,7 +30,16 @@ data class VideoStreamInfo(
     val detectionEvidence: String? = null,
     val requiresInputLut: Boolean = false,
     /** True only when the analyzer has exact CICP BT.709 transfer evidence, not generic Android SDR_VIDEO. */
-    val exactCicp709: Boolean = false
+    val exactCicp709: Boolean = false,
+    /** Ordinal among video streams in MediaExtractor order, used to match native FFmpeg evidence. */
+    val sourceVideoOrdinal: Int = 0,
+    val nativeColorPrimariesCicp: Int? = null,
+    val nativeColorTransferCicp: Int? = null,
+    val nativeColorMatrixCicp: Int? = null,
+    val nativeColorRange: Int? = null,
+    val nativeStreamIndex: Int? = null,
+    val colorEvidenceProvenance: String? = null,
+    val colorEvidenceConflict: Boolean = false
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

@@ -9,15 +9,33 @@ internal data class SourceColorEvidence(
     val androidColorStandard: Int?,
     val androidColorTransfer: Int?,
     val androidColorRange: Int?,
+    val nativePrimariesCicp: Int?,
+    val nativeTransferCicp: Int?,
+    val nativeMatrixCicp: Int?,
+    val nativeRange: Int?,
+    val sourceVideoOrdinal: Int,
+    val nativeStreamIndex: Int?,
+    val colorEvidenceConflict: Boolean,
+    val exactCicp709: Boolean,
     val probedBitDepth: Int?,
-    val evidenceSource: String = "MediaExtractor MediaFormat + existing native depth probe",
+    val evidenceSource: String?,
+
 ) {
     companion object {
         fun from(stream: VideoStreamInfo) = SourceColorEvidence(
             androidColorStandard = stream.colorStandard,
             androidColorTransfer = stream.colorTransfer,
             androidColorRange = stream.colorRange,
+            nativePrimariesCicp = stream.nativeColorPrimariesCicp,
+            nativeTransferCicp = stream.nativeColorTransferCicp,
+            nativeMatrixCicp = stream.nativeColorMatrixCicp,
+            nativeRange = stream.nativeColorRange,
+            sourceVideoOrdinal = stream.sourceVideoOrdinal,
+            nativeStreamIndex = stream.nativeStreamIndex,
+            colorEvidenceConflict = stream.colorEvidenceConflict,
+            exactCicp709 = stream.exactCicp709,
             probedBitDepth = stream.bitDepth,
+            evidenceSource = stream.colorEvidenceProvenance,
         )
     }
 }

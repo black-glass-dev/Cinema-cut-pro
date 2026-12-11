@@ -11,6 +11,7 @@ object NativeColorEngine {
 
     external fun nativeProbeFile(path: String): String?
     external fun nativeProbeFd(fd: Int): String?
+    external fun nativeProbeFdTrack(fd: Int, videoOrdinal: Int): String?
     external fun nativeComputeColorMatrix(srcPrimaries: Int, dstPrimaries: Int): FloatArray?
     external fun nativeParseCubeLut(path: String): ByteArray?
     external fun nativeBakeCubeLut3d(data: ByteArray, size: Int): FloatArray?

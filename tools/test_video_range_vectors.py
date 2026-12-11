@@ -40,7 +40,8 @@ def main():
                  "-color_range", flag, "-x264-params", f"range={x264_range}:colorprim=bt709:transfer=bt709:colormatrix=bt709",
                  str(mp4)], data=raw)
             decoded = run([ffmpeg, "-hide_banner", "-loglevel", "error", "-i", str(mp4),
-                           "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1"]).stdout
+                           "-frames:v", "1", "-vf", f"scale=in_range={'full' if range_name == 'full' else 'limited'}:out_range={'full' if range_name == 'full' else 'limited'}",
+                           "-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1"]).stdout
             y = decoded[:WIDTH * HEIGHT]
             # A lossless encode/decode should preserve source Y′ code values. The signaled range
             # differs; no full<->limited expansion is requested in this reference decode.

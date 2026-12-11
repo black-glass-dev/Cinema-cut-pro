@@ -558,7 +558,24 @@ class Media3TransformerBackend internal constructor(
                             add(FrameDropEffect.createDefaultFrameDropEffect(job.settings.frameRate.floatValue))
                         }
                         val animatedGrade = hasAnimatedGrade(project, clipPlan)
-                        if (clipPlan.adjustmentParams != null || animatedGrade) {
+                        val gradeActive = clipPlan.adjustmentParams != null || animatedGrade
+                        val colorRequirement = if (clipPlan.isImage) {
+                            ExportColorRequirement(
+                                ExportColorRequirement.Status.IDENTITY, "image transform handled by Media3",
+                                job.settings.colorOutput.name, "image pipeline selection"
+                            )
+                        } else {
+                            ExportColorRequirement.derive(
+                                clipPlan.asset.metadata.videoStreams.firstOrNull(),
+                                clipPlan.adjustmentParams,
+                                job.settings.colorOutput
+                            )
+                        }
+                        val effectDecision = ExportColorEffectPolicy.select(colorRequirement, gradeActive)
+                        check(effectDecision != ExportColorEffectPolicy.Effect.REJECT) {
+                            colorRequirement.exportError() ?: "Color effect selection rejected this clip."
+                        }
+                        if (effectDecision == ExportColorEffectPolicy.Effect.GRADING) {
                             val snapshot = clipPlan.adjustmentParams ?: VideoAdjustmentParams.default()
                             val provider: ((Long) -> VideoAdjustmentParams)? = if (!animatedGrade) null else { ptsUs ->
                                 val timelineFrame = sourcePresentationTimeToTimelineFrame(
@@ -1352,6 +1369,14 @@ class Media3TransformerBackend internal constructor(
             }
             val videoTrackIndex = project.tracks.indexOfFirst { it.id == track.id }
             val effectiveAdjustmentParams = effectiveAdjustmentParams(project, videoTrackIndex, clip)
+            if (!isImage && !isMcraw) {
+                val colorRequirement = ExportColorRequirement.derive(
+                    stream = asset.metadata.videoStreams.firstOrNull(),
+                    params = effectiveAdjustmentParams,
+                    output = settings.colorOutput
+                )
+                colorRequirement.exportError()?.let { errors += "${asset.displayName}: $it" }
+            }
             if (!isMcraw && asset.metadata.videoStreams.any { it.isLog } &&
                 effectiveAdjustmentParams.inputLogProfile == com.example.model.adjustments.LogProfile.NONE
             ) {

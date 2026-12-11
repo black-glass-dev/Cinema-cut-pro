@@ -12,9 +12,9 @@ class SLog3CurveReferenceTest {
     private val curve = SLog3Transform()
 
     @Test fun publishedCodeValueAnchors() {
-        assertEquals(95.0 / 1023.0, curve.delinearize(0.0).toDouble(), 1e-6)
-        assertEquals(420.0 / 1023.0, curve.delinearize(0.18).toDouble(), 1e-6)
-        assertEquals(597.9 / 1023.0, curve.delinearize(0.9).toDouble(), 2e-4)
+        assertEquals(95.0 / 1023.0, curve.delinearize(0.0f).toDouble(), 1e-6)
+        assertEquals(420.0 / 1023.0, curve.delinearize(0.18f).toDouble(), 1e-6)
+        assertEquals(597.9 / 1023.0, curve.delinearize(0.9f).toDouble(), 2e-4)
         assertEquals(0.18, curve.linearize(420.0f / 1023.0f).toDouble(), 2e-5)
     }
 

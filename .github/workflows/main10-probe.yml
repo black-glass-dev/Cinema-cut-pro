@@ -36,6 +36,8 @@ jobs:
         run: |
           set -o pipefail
           python3 -u tools/test_avc_color_fixture.py /tmp/main10-probe-build/main10_probe_harness 2>&1 | tee avc-color-fixture.log
+      - name: Generate controlled full/limited YUV range vectors (host-only)
+        run: python3 -u tools/test_video_range_vectors.py
       - name: Publish fixture comparison log in the job summary
         if: always()
         run: |

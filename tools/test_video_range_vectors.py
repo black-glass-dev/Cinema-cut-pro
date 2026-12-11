@@ -43,7 +43,9 @@ def main():
             y = decoded[:WIDTH * HEIGHT]
             # A lossless encode/decode should preserve source Y′ code values. The signaled range
             # differs; no full<->limited expansion is requested in this reference decode.
-            assert y == y_values, f"{range_name} code values changed: {[(i,y[i]) for i in (0,16,64,128,235,255)]}"
+            mismatches = [(i, y_values[i], y[i]) for i in range(len(y_values)) if y[i] != y_values[i]]
+            if mismatches:
+                raise AssertionError(f"{range_name} decoded Y′ differs from source at {len(mismatches)} samples; first 12 (index,expected,actual): {mismatches[:12]}")
             probe = json.loads(run([ffprobe, "-v", "error", "-select_streams", "v:0",
                                    "-show_entries", "stream=color_range,color_primaries,color_transfer,color_space",
                                    "-of", "json", str(mp4)]).stdout)["streams"][0]

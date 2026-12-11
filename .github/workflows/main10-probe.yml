@@ -55,11 +55,12 @@ jobs:
         if: failure()
         run: |
           tail -n 80 main10-fixtures.log || true
-          if test -f main10-fixtures.log; then
+          tail -n 80 range-vectors.log || true
+          if test -f main10-fixtures.log || test -f range-vectors.log; then
             python3 - <<'PY'
           import os
           from pathlib import Path
-          text = Path("main10-fixtures.log").read_text(errors="replace")[-12000:]
+          text = "\n".join(Path(name).read_text(errors="replace") for name in ("main10-fixtures.log", "range-vectors.log") if Path(name).exists())[-12000:]
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               summary.write("\n### Main10 fixture failure details\n\n```text\n" + text + "\n```\n")
           print("::error title=HEVC fixture comparison failed::" + text[-6000:].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))

@@ -6,9 +6,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OutputColorSignalVerificationTest {
-    @Test fun f274AvcRec709PassesWhenExactFfmpegCicpAndAndroidObservationAgree() {
-        // MediaFormat reports the generic SDR transfer. It is diagnostic evidence, not a
-        // second exact CICP=1 observation; FFmpeg codec parameters supply exact CICP here.
+    @Test fun syntheticAvcRec709PassesWhenExactFfmpegCicpAndAndroidObservationAgree() {
+        // Synthetic verifier vector only. The historical #274 observed CICP values were not
+        // captured, so this test does not claim to reproduce or explain that device failure.
+        // MediaFormat reports generic SDR transfer; FFmpeg codec parameters supply exact CICP.
         val transfer = verifyColorSignal(
             "transfer", expectedCicp = 1, ffmpegCodecParameterCicp = 1,
             androidRawValue = MediaFormat.COLOR_TRANSFER_SDR_VIDEO,

@@ -4,6 +4,14 @@ import com.example.timeline.export.model.ExportColorSettings
 import com.example.timeline.export.model.ExportSettings
 import com.example.timeline.media.VideoStreamInfo
 
+/**
+ * Resolve the first decoded video stream consistently for planning and effect selection.
+ * Metadata lists may arrive in container stream-index order rather than video ordinal order;
+ * sourceVideoOrdinal is the identity used by the native probe and Android analyzer.
+ */
+internal fun primaryVideoStream(streams: List<VideoStreamInfo>): VideoStreamInfo? =
+    streams.firstOrNull { it.sourceVideoOrdinal == 0 } ?: streams.firstOrNull()
+
 /** A snapshot of source observations; null remains unknown and is never filled from a guess. */
 internal data class SourceColorEvidence(
     val androidColorStandard: Int?,

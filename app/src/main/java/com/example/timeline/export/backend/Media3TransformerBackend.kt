@@ -566,7 +566,7 @@ class Media3TransformerBackend internal constructor(
                             )
                         } else {
                             ExportColorRequirement.derive(
-                                clipPlan.asset.metadata.videoStreams.firstOrNull(),
+                                primaryVideoStream(clipPlan.asset.metadata.videoStreams),
                                 clipPlan.adjustmentParams,
                                 job.settings.colorOutput
                             )
@@ -1659,8 +1659,7 @@ class Media3TransformerBackend internal constructor(
             includeAudio = includeAudio,
             hasHdrInput = allClipPlans.any { it.asset.metadata.videoStreams.any { stream -> stream.isHdr || stream.nativeColorTransferCicp == 16 || stream.nativeColorTransferCicp == 18 } },
             sourceColorEvidence = allClipPlans.mapNotNull { clip ->
-                (clip.asset.metadata.videoStreams.firstOrNull { it.sourceVideoOrdinal == 0 }
-                    ?: clip.asset.metadata.videoStreams.firstOrNull())?.let(SourceColorEvidence::from)
+                primaryVideoStream(clip.asset.metadata.videoStreams)?.let(SourceColorEvidence::from)
             },
             outputColorPlan = ExportColorPlan.from(settings)
         )

@@ -22,6 +22,29 @@ class ExportColorRequirementTest {
         requiresTranscode = false
     )
 
+    @Test fun exportColorSelectionUsesVideoOrdinalZeroInsteadOfFirstContainerListedStream() {
+        val laterVideo = stream().copy(
+            sourceVideoOrdinal = 1,
+            nativeColorPrimariesCicp = 1,
+            nativeColorTransferCicp = 1,
+            nativeColorMatrixCicp = 1,
+            nativeColorRange = 1
+        )
+        val primaryVideo = stream(standard = 0).copy(sourceVideoOrdinal = 0)
+        val streams = listOf(laterVideo, primaryVideo)
+
+        assertEquals(primaryVideo, primaryVideoStream(streams))
+        val requirement = ExportColorRequirement.derive(
+            primaryVideoStream(streams), null, ExportColorSettings.ColorOutput.Rec709
+        )
+        assertEquals(ExportColorRequirement.Status.UNKNOWN_OR_UNSUPPORTED, requirement.status)
+        // The incorrectly chosen later stream would have made this source appear exact 709.
+        assertEquals(
+            ExportColorRequirement.Status.IDENTITY,
+            ExportColorRequirement.derive(laterVideo, null, ExportColorSettings.ColorOutput.Rec709).status
+        )
+    }
+
     @Test fun known709IdentityAllowsUngradedAndGradedSelection() {
         val known = stream().copy(nativeColorPrimariesCicp = 1, nativeColorTransferCicp = 1, nativeColorMatrixCicp = 1, nativeColorRange = 1)
         val requirement = ExportColorRequirement.derive(known, VideoAdjustmentParams.default(), ExportColorSettings.ColorOutput.Rec709)

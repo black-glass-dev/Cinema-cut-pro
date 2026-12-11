@@ -1,11 +1,13 @@
 package com.example.timeline.export.backend
 
 import android.media.MediaFormat
+import com.example.model.adjustments.ColorSpaceProfile
+import com.example.model.adjustments.LogProfile
 import com.example.model.adjustments.VideoAdjustmentParams
 import com.example.timeline.export.model.ExportColorSettings
 import com.example.timeline.media.VideoStreamInfo
 
-/** Export-only gate. This deliberately does not change serialized project color settings or preview. */
+/** Export-only gate; it does not change serialized project color settings or preview behavior. */
 internal data class ExportColorRequirement(
     val status: Status,
     val sourceInterpretation: String,
@@ -15,7 +17,6 @@ internal data class ExportColorRequirement(
 ) {
     enum class Status { IDENTITY, CONVERSION_REQUIRED, UNKNOWN_OR_UNSUPPORTED }
 
-    /** Reject non-identity conversions until an export-specific pixel path is validated end-to-end. */
     fun exportError(): String? = when (status) {
         Status.IDENTITY -> null
         Status.CONVERSION_REQUIRED -> "Color conversion from $sourceInterpretation to $outputInterpretation is required but is not validated on this export path."
@@ -23,38 +24,70 @@ internal data class ExportColorRequirement(
     }
 
     companion object {
-        fun derive(stream: VideoStreamInfo?, params: VideoAdjustmentParams?, output: ExportColorSettings.ColorOutput): ExportColorRequirement {
-            val outputName = output.name
-            if (stream == null) return unknown("missing video stream metadata", outputName, "No video stream metadata is available.")
-            val source = when {
-                stream.isLog -> "Log(${stream.detectedLogProfile ?: "unidentified vendor Log"})"
-                stream.isHdr || stream.colorTransfer == MediaFormat.COLOR_TRANSFER_ST2084 || stream.colorTransfer == MediaFormat.COLOR_TRANSFER_HLG -> "HDR transfer=${stream.colorTransfer}"
-                stream.colorStandard == MediaFormat.COLOR_STANDARD_BT709 && stream.colorTransfer == MediaFormat.COLOR_TRANSFER_SDR_VIDEO -> "Rec.709 SDR"
-                else -> "unverified standard=${stream.colorStandard}, transfer=${stream.colorTransfer}, range=${stream.colorRange}"
+        /**
+         * exactCicp709 is intentionally false for Android COLOR_TRANSFER_SDR_VIDEO: that generic
+         * enum is not an exact CICP transfer declaration. No current analyzer supplies exact CICP
+         * evidence, so production never claims identity from generic Android SDR signaling.
+         */
+        fun derive(
+            stream: VideoStreamInfo?,
+            params: VideoAdjustmentParams?,
+            output: ExportColorSettings.ColorOutput,
+            exactCicp709: Boolean = false
+        ): ExportColorRequirement {
+            val target = output.name
+            val userLog = params?.inputLogProfile?.takeIf { it != LogProfile.NONE }
+            if (userLog != null) {
+                val knownCurve = userLog in setOf(
+                    LogProfile.SLOG2, LogProfile.SLOG3, LogProfile.CLOG, LogProfile.CLOG2,
+                    LogProfile.CLOG3, LogProfile.VLOG, LogProfile.LOGC, LogProfile.NLOG,
+                    LogProfile.DLOG, LogProfile.BMD_FILM
+                )
+                val source = "user-selected $userLog / ${params.inputColorSpace}"
+                return if (!knownCurve) unknown(source, target,
+                    "The selected input profile $userLog has no validated export curve; no vendor curve is inferred.")
+                else ExportColorRequirement(
+                    Status.CONVERSION_REQUIRED, source, target,
+                    "explicit project inputLogProfile and inputColorSpace take precedence over generic track signaling",
+                    "The selected Log interpretation is explicit, but its export conversion is not validated."
+                )
             }
-            if (stream.isLog) return unknown(source, outputName,
-                if (stream.detectedLogProfile.isNullOrBlank() || stream.detectedLogProfile == "vendor-log") "Log source has no recognized curve; assign an explicit supported input profile. Vendor Log curves are never inferred." else "Log input conversion is not validated for export.")
-            if (stream.isHdr || stream.colorTransfer == MediaFormat.COLOR_TRANSFER_ST2084 || stream.colorTransfer == MediaFormat.COLOR_TRANSFER_HLG) {
-                return unknown(source, outputName, "HDR source conversion is not covered by this SDR export conversion gate.")
+
+            if (stream == null) return unknown("missing video stream metadata", target, "No video stream metadata is available.")
+            val source = "standard=${stream.colorStandard}, transfer=${stream.colorTransfer}, range=${stream.colorRange}"
+            val hdr = stream.isHdr || stream.colorTransfer == MediaFormat.COLOR_TRANSFER_ST2084 ||
+                stream.colorTransfer == MediaFormat.COLOR_TRANSFER_HLG
+            if (hdr) return unknown("HDR $source", target, "HDR source interpretation is unsupported by this export conversion gate.")
+            if (stream.isLog) return unknown("${stream.detectedLogProfile ?: "unidentified Log"} ($source)", target,
+                "Track metadata indicates Log but no explicit supported user input profile is assigned. Assign the curve; do not infer it from vendor metadata.")
+
+            // A non-default explicit project input primaries choice is a user interpretation,
+            // not proof that the track metadata agrees. Require conversion (and currently reject).
+            val userSpace = params?.inputColorSpace?.takeIf { it != ColorSpaceProfile.REC_709 }
+            if (userSpace != null) return ExportColorRequirement(
+                Status.CONVERSION_REQUIRED, "user-selected $userSpace", target,
+                "explicit project inputColorSpace; track tags are retained as separate evidence",
+                "The selected source color space requires a conversion not validated for export."
+            )
+
+            val primaries709 = stream.colorStandard == MediaFormat.COLOR_STANDARD_BT709
+            val genericSdr = stream.colorTransfer == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
+            if (primaries709 && genericSdr && exactCicp709 && output == ExportColorSettings.ColorOutput.Rec709) {
+                return ExportColorRequirement(Status.IDENTITY, "Rec.709 SDR", "Rec.709 SDR",
+                    "exact CICP BT.709 primaries/transfer evidence")
             }
-            val known709 = stream.colorStandard == MediaFormat.COLOR_STANDARD_BT709 && stream.colorTransfer == MediaFormat.COLOR_TRANSFER_SDR_VIDEO
-            if (!known709) return unknown(source, outputName, "Source SDR primaries/transfer are not explicitly verified as Rec.709.")
-            val intended = params?.takeIf { it.inputLogProfile != com.example.model.adjustments.LogProfile.NONE }
-            if (intended != null) return unknown("${intended.inputLogProfile} / ${intended.inputColorSpace}", outputName,
-                "Project grading declares a Log input while stream evidence declares Rec.709 SDR; conflicting interpretations are blocked.")
-            return if (output == ExportColorSettings.ColorOutput.Rec709) ExportColorRequirement(
-                Status.IDENTITY, source, "Rec.709 SDR", "MediaFormat standard/transfer metadata"
-            ) else ExportColorRequirement(Status.CONVERSION_REQUIRED, source, outputName,
-                "MediaFormat standard/transfer metadata and selected export target")
+            if (primaries709 && genericSdr) return unknown("BT.709 primaries with generic Android SDR_VIDEO transfer", target,
+                "Android SDR_VIDEO does not establish exact CICP BT.709 transfer semantics; source identity is unverified.")
+            return unknown(source, target, "Source transfer/primaries are missing, generic, or unsupported; export is blocked rather than assuming Rec.709.")
         }
 
-        private fun unknown(source: String, output: String, why: String) = ExportColorRequirement(
-            Status.UNKNOWN_OR_UNSUPPORTED, source, output, "video stream metadata", why
+        private fun unknown(source: String, target: String, reason: String) = ExportColorRequirement(
+            Status.UNKNOWN_OR_UNSUPPORTED, source, target, "project interpretation plus Android stream metadata", reason
         )
     }
 }
 
-/** Isolated decision logic used before constructing Media3 effects; matrices are never silently defaulted. */
+/** Shared by validation and real Media3 effect selection. */
 internal object ExportColorEffectPolicy {
     enum class Effect { NONE, GRADING, COLOR_CONVERSION, GRADING_AND_COLOR_CONVERSION, REJECT }
     fun select(requirement: ExportColorRequirement, gradingActive: Boolean, conversionMatrixAvailable: Boolean = false): Effect {

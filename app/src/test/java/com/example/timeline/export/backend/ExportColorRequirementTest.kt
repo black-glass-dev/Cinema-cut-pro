@@ -23,7 +23,7 @@ class ExportColorRequirementTest {
     )
 
     @Test fun known709IdentityAllowsUngradedAndGradedSelection() {
-        val requirement = ExportColorRequirement.derive(stream(), VideoAdjustmentParams.default(), ExportColorSettings.ColorOutput.Rec709)
+        val requirement = ExportColorRequirement.derive(stream(), VideoAdjustmentParams.default(), ExportColorSettings.ColorOutput.Rec709, exactCicp709 = true)
         assertEquals(ExportColorRequirement.Status.IDENTITY, requirement.status)
         assertNull(requirement.exportError())
         assertEquals(ExportColorEffectPolicy.Effect.NONE, ExportColorEffectPolicy.select(requirement, false))
@@ -51,10 +51,34 @@ class ExportColorRequirementTest {
         }
     }
 
-    @Test fun mixedIdentityAndConversionClipsHaveIndependentDecisions() {
-        val identity = ExportColorRequirement.derive(stream(), null, ExportColorSettings.ColorOutput.Rec709)
-        val convert = ExportColorRequirement.derive(stream(), null, ExportColorSettings.ColorOutput.Rec2020)
-        assertEquals(ExportColorEffectPolicy.Effect.NONE, ExportColorEffectPolicy.select(identity, false))
-        assertEquals(ExportColorEffectPolicy.Effect.REJECT, ExportColorEffectPolicy.select(convert, false))
+    @Test fun genericSdrIsNotPromotedToExact709Identity() {
+        val generic = ExportColorRequirement.derive(stream(), null, ExportColorSettings.ColorOutput.Rec709)
+        assertEquals(ExportColorRequirement.Status.UNKNOWN_OR_UNSUPPORTED, generic.status)
+        assertEquals("Android SDR_VIDEO does not establish exact CICP BT.709 transfer semantics; source identity is unverified.", generic.reason)
+        assertEquals(ExportColorEffectPolicy.Effect.REJECT, ExportColorEffectPolicy.select(generic, false))
+    }
+
+    @Test fun explicitLogAssignmentWinsOverGenericSdrButConversionRemainsBlocked() {
+        val userSelected = VideoAdjustmentParams.default().copy(inputLogProfile = com.example.model.adjustments.LogProfile.SLOG3)
+        val requirement = ExportColorRequirement.derive(stream(), userSelected, ExportColorSettings.ColorOutput.Rec709)
+        assertEquals(ExportColorRequirement.Status.CONVERSION_REQUIRED, requirement.status)
+        assertEquals("explicit project inputLogProfile and inputColorSpace take precedence over generic track signaling", requirement.evidenceProvenance)
+        assertNotNull(requirement.exportError())
+        assertEquals(ExportColorEffectPolicy.Effect.REJECT, ExportColorEffectPolicy.select(requirement, false))
+        assertEquals(ExportColorEffectPolicy.Effect.REJECT, ExportColorEffectPolicy.select(requirement, true))
+    }
+
+    @Test fun mixedKnownAndUnknownClipsMakeIndependentDecisions() {
+        val exactIdentity = ExportColorRequirement.derive(stream(), null, ExportColorSettings.ColorOutput.Rec709, exactCicp709 = true)
+        val unknown = ExportColorRequirement.derive(stream(standard = 0), null, ExportColorSettings.ColorOutput.Rec709)
+        assertEquals(ExportColorEffectPolicy.Effect.NONE, ExportColorEffectPolicy.select(exactIdentity, false))
+        assertEquals(ExportColorEffectPolicy.Effect.REJECT, ExportColorEffectPolicy.select(unknown, false))
+    }
+
+    @Test fun defaultLegacyProjectDoesNotBecomeEvidenceOfInputInterpretation() {
+        // Defaults added to older serialized projects remain non-evidence; the stream must independently prove identity.
+        val requirement = ExportColorRequirement.derive(stream(), VideoAdjustmentParams.default(), ExportColorSettings.ColorOutput.Rec709)
+        assertEquals(ExportColorRequirement.Status.UNKNOWN_OR_UNSUPPORTED, requirement.status)
+        assertNotNull(requirement.exportError())
     }
 }

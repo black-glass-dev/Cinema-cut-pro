@@ -5,7 +5,7 @@ import com.example.model.adjustments.VideoAdjustmentParams
 import com.example.timeline.export.model.ExportColorSettings
 import com.example.timeline.media.VideoStreamInfo
 import org.junit.Assert.assertEquals
-import org.junit.AssertNotNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 

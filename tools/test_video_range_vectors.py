@@ -14,7 +14,10 @@ from pathlib import Path
 WIDTH, HEIGHT = 256, 16
 
 def run(args, *, data=None):
-    return subprocess.run(args, input=data, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    result = subprocess.run(args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode:
+        raise RuntimeError(f"command failed ({result.returncode}): {' '.join(args)}\\n{result.stderr.decode(errors='replace')}")
+    return result
 
 def main():
     ffmpeg = shutil.which("ffmpeg")

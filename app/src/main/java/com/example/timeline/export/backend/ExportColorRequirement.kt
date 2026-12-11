@@ -19,7 +19,7 @@ internal data class ExportColorRequirement(
 
     fun exportError(): String? = when (status) {
         Status.IDENTITY -> null
-        Status.CONVERSION_REQUIRED -> "Color conversion from $sourceInterpretation to $outputInterpretation is required but is not validated on this export path."
+        Status.CONVERSION_REQUIRED -> reason ?: "Color conversion from $sourceInterpretation to $outputInterpretation is required but is not validated on this export path."
         Status.UNKNOWN_OR_UNSUPPORTED -> reason ?: "Source color interpretation is unknown or unsupported; export is blocked rather than guessing."
     }
 

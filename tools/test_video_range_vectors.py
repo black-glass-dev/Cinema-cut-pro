@@ -31,7 +31,7 @@ def main():
             mp4 = Path(tmp) / f"ramp-{range_name}.mp4"
             run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "rawvideo",
                  "-pixel_format", "yuv420p", "-video_size", f"{WIDTH}x{HEIGHT}",
-                 "-framerate", "1", "-color_range", flag, "-i", "pipe:0", "-frames:v", "1", "-an",
+                 "-framerate", "1", "-i", "pipe:0", "-frames:v", "1", "-an",
                  "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-pix_fmt", "yuv420p",
                  "-color_range", flag, "-x264-params", f"range={x264_range}:colorprim=bt709:transfer=bt709:colormatrix=bt709",
                  str(mp4)], data=raw)

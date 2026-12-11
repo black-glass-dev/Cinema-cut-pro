@@ -35,6 +35,7 @@ def main():
             run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "rawvideo",
                  "-pixel_format", "yuv420p", "-video_size", f"{WIDTH}x{HEIGHT}",
                  "-framerate", "1", "-i", "pipe:0", "-frames:v", "1", "-an",
+                 "-vf", f"scale=in_range={'full' if range_name == 'full' else 'limited'}:out_range={'full' if range_name == 'full' else 'limited'}",
                  "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-pix_fmt", "yuv420p",
                  "-color_range", flag, "-x264-params", f"range={x264_range}:colorprim=bt709:transfer=bt709:colormatrix=bt709",
                  str(mp4)], data=raw)

@@ -96,6 +96,17 @@ class ExportColorRequirementTest {
         assertEquals(ExportColorEffectPolicy.Effect.REJECT, ExportColorEffectPolicy.select(requirement, false))
     }
 
+    @Test fun taggedRec709FullRangeRequiresUnimplementedRangeConversion() {
+        val fullRange = stream().copy(
+            nativeColorPrimariesCicp = 1, nativeColorTransferCicp = 1,
+            nativeColorMatrixCicp = 1, nativeColorRange = 2
+        )
+        val requirement = ExportColorRequirement.derive(fullRange, null, ExportColorSettings.ColorOutput.Rec709)
+        assertEquals(ExportColorRequirement.Status.CONVERSION_REQUIRED, requirement.status)
+        org.junit.Assert.assertTrue(requirement.exportError()!!.contains("full-to-limited"))
+        assertEquals(ExportColorEffectPolicy.Effect.REJECT, ExportColorEffectPolicy.select(requirement, false))
+    }
+
     @Test fun genericSdrIsNotPromotedToExact709Identity() {
         val generic = ExportColorRequirement.derive(stream(), null, ExportColorSettings.ColorOutput.Rec709)
         assertEquals(ExportColorRequirement.Status.UNKNOWN_OR_UNSUPPORTED, generic.status)

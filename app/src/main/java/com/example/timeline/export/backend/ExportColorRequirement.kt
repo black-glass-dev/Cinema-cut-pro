@@ -75,10 +75,19 @@ internal data class ExportColorRequirement(
                     stream.nativeColorMatrixCicp == 1 && stream.nativeColorRange in setOf(1, 2))
             if (primaries709 && genericSdr && exact709) {
                 val provenance = stream.colorEvidenceProvenance ?: "exact CICP BT.709 primaries/transfer/matrix/range evidence"
-                return if (output == ExportColorSettings.ColorOutput.Rec709) {
-                    ExportColorRequirement(Status.IDENTITY, "Rec.709 SDR", "Rec.709 SDR", provenance)
-                } else ExportColorRequirement(Status.CONVERSION_REQUIRED, "Rec.709 SDR", target, provenance,
-                    "The selected output requires a Rec.709-to-$target conversion that is not validated for export.")
+                return when {
+                    output != ExportColorSettings.ColorOutput.Rec709 -> ExportColorRequirement(
+                        Status.CONVERSION_REQUIRED, "Rec.709 SDR", target, provenance,
+                        "The selected output requires a Rec.709-to-$target conversion that is not validated for export."
+                    )
+                    stream.nativeColorRange == 1 -> ExportColorRequirement(
+                        Status.IDENTITY, "Rec.709 SDR limited-range", "Rec.709 SDR limited-range", provenance
+                    )
+                    else -> ExportColorRequirement(
+                        Status.CONVERSION_REQUIRED, "Rec.709 SDR full-range", "Rec.709 SDR limited-range", provenance,
+                        "A full-to-limited range conversion is required but is not validated for export."
+                    )
+                }
             }
             if (primaries709 && genericSdr) return unknown("BT.709 primaries with generic Android SDR_VIDEO transfer", target,
                 "Android SDR_VIDEO does not establish exact CICP BT.709 transfer semantics; source identity is unverified.")

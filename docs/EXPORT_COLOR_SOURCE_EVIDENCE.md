@@ -8,7 +8,7 @@ The bounded ISO-BMFF `colr/nclx` parser is currently an independent parser/test 
 
 ## Decision behavior
 
-- Exact CICP Rec.709 identity requires native primaries=1, transfer=1, matrix=1 and a known native range, and no contradiction with explicit Android tags. Android `COLOR_TRANSFER_SDR_VIDEO` alone never satisfies that requirement.
+- Exact limited-range CICP Rec.709 identity requires native primaries=1, transfer=1, matrix=1, native limited range=1, and no contradiction with explicit Android tags. Full-range BT.709 requires a full-to-limited conversion and is blocked until validated. Android `COLOR_TRANSFER_SDR_VIDEO` alone never satisfies that requirement.
 - Native library unavailable, descriptor open failure, absent/unspecified fields, malformed probe result, or ordinal mismatch leaves source evidence unknown and blocks export with a reason.
 - Contradictory Android/native observations remain a conflict and block export.
 - Explicit project Log parameters take precedence over generic SDR track signaling, but the selected Log conversion remains blocked until a validated export pixel conversion exists. Generic vendor-log labels are not mapped to a vendor curve.

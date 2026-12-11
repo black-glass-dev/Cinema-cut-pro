@@ -54,15 +54,23 @@ jobs:
       - name: Surface fixture failure details
         if: failure()
         run: |
-          tail -n 80 main10-fixtures.log || true
-          tail -n 80 range-vectors.log || true
-          if test -f main10-fixtures.log || test -f range-vectors.log; then
+          if test -f range-vectors.log; then
+            cat range-vectors.log
             python3 - <<'PY'
           import os
           from pathlib import Path
-          text = "\n".join(Path(name).read_text(errors="replace") for name in ("main10-fixtures.log", "range-vectors.log") if Path(name).exists())[-12000:]
+          text = Path("range-vectors.log").read_text(errors="replace")[-6000:]
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-              summary.write("\n### Main10 fixture failure details\n\n```text\n" + text + "\n```\n")
-          print("::error title=HEVC fixture comparison failed::" + text[-6000:].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
+              summary.write("\n### Controlled range fixture failure details\n\n```text\n" + text + "\n```\n")
+          print("::error title=Range vector fixture failed::" + text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"))
           PY
           fi
+          if test -f main10-fixtures.log; then tail -n 40 main10-fixtures.log; fi
+      - name: Upload range fixture log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: range-vector-fixture-log-${{ github.run_number }}
+          path: range-vectors.log
+          if-no-files-found: ignore
+          retention-days: 7

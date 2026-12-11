@@ -17,7 +17,7 @@ object AdjustmentUniformBinder {
         if (src == dst) return identity
         val key = (src.toLong() shl 32) or (dst.toLong() and 0xffffffffL)
         return matrixCache.getOrPut(key) {
-            requireColorMatrix(src, dst) {
+            requireColorMatrix(src, dst) { _, _ ->
                 if (!NativeColorEngine.isAvailable) null
                 else runCatching { NativeColorEngine.nativeComputeColorMatrix(src, dst) }.getOrNull()
             }

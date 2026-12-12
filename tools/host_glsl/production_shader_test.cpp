@@ -73,6 +73,16 @@ int main(int argc,char**argv){try{
  r.defaults(code[0],code[1],code[2],1,false,true,1);I(r.program,"uInMatEnabled",1);I(r.program,"uOutMatEnabled",1);setMatrix(r.program,"In",sonyToAp0);setMatrix(r.program,"Out",ap0To709);glDrawArrays(GL_TRIANGLES,0,3);r.check("slog3-sgamut3cine-to-aces-ap0-to-bt709",expected709,.001f);
  r.defaults(.8f,.3f,.1f,1,true,false);F(r.program,"uSaturation",0);glDrawArrays(GL_TRIANGLES,0,3);float lum=.2126f*.8f+.7152f*.3f+.0722f*.1f;r.check("creative-saturation-zero",{lum,lum,lum},.001f);
  float x=420.f/1023.f,y=500.f/1023.f,z=590.f/1023.f;r.defaults(x,y,z,1,true,true,1);F(r.program,"uSaturation",0);glDrawArrays(GL_TRIANGLES,0,3);float l=.2126f*slog3(x)+.7152f*slog3(y)+.0722f*slog3(z);float o=oetf(l);r.check("transform-plus-grade",{o,o,o},.001f);
+ // Independent fixed expectations for the production shader's ASC-style wheels.
+ // Input (0.2,0.5,0.8), Lift=(0.1,0,0), Gamma=(0.5,1,2),
+ // Gain=(1.1,1,0.8), Offset=(0.01,0.02,0.03) -> (0.09624,0.52,0.74554175).
+ r.defaults(.2f,.5f,.8f,1,true,false);F(r.program,"uLiftR",.1f);F(r.program,"uGammaR",.5f);F(r.program,"uGammaB",2.f);F(r.program,"uGainR",1.1f);F(r.program,"uGainB",.8f);F(r.program,"uOffsetWheelR",.01f);F(r.program,"uOffsetWheelG",.02f);F(r.program,"uOffsetWheelB",.03f);glDrawArrays(GL_TRIANGLES,0,3);r.check("combined-lift-gamma-gain-offset",{.09624f,.52f,.74554175f},.0005f);
+ // Neutral reset vector for all four wheels, including gray and chromatic patches.
+ r.defaults(.37f,.37f,.37f,1,true,false);glDrawArrays(GL_TRIANGLES,0,3);r.check("neutral-wheel-gray",{.37f,.37f,.37f},.0001f);
+ r.defaults(.23f,.51f,.76f,1,true,false);glDrawArrays(GL_TRIANGLES,0,3);r.check("neutral-wheel-color-patch",{.23f,.51f,.76f},.0001f);
+ // The current temperature/tint controls are intentionally simple channel multipliers.
+ r.defaults(.5f,.5f,.5f,1,true,false);F(r.program,"uTemperature",.5f);F(r.program,"uTint",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("temperature-tint-half-positive",{.55f,.55f,.5f},.0001f);
+ r.defaults(.2f,.35f,.6f,1,true,false);F(r.program,"uExposure",2.f);glDrawArrays(GL_TRIANGLES,0,3);r.check("exposure-two-times",{.4f,.7f,1.f},.0001f);
  r.defaults(.8f,.3f,.1f,1,true,false);I(r.program,"uLutEnabled",1);F(r.program,"uLutIntensity",1);F(r.program,"uLutSize",2);glDrawArrays(GL_TRIANGLES,0,3);r.check("constant-3d-lut",{.25f,.5f,.75f},.001f);
  r.defaults(.8f,.8f,.8f,1,false,true,4);I(r.program,"uToneMappingMode",1);glDrawArrays(GL_TRIANGLES,0,3);float m=eotf(.8f);m=m/(1+m);float t=oetf(m);r.check("simple-tone-map",{t,t,t},.001f);
  std::cout<<"::notice title=Host GPU complete pixel vector::";for(size_t i=0;i<pixelSummaries.size();i++)std::cout<<(i?" | ":"")<<pixelSummaries[i];std::cout<<"\n";

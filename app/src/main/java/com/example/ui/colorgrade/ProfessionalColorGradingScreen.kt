@@ -2,6 +2,8 @@ package com.example.ui.colorgrade
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -142,6 +144,7 @@ fun ProfessionalColorGradingScreen(
         mutableStateOf(mapOf("Basic Correction" to true, "White Balance" to true, "Tone" to true))
     }
     var gestureOpen by remember { mutableStateOf(false) }
+    val systemAnimationsEnabled = rememberSystemAnimationsEnabled()
 
     // Keep the existing color-accurate preview behavior while rebuilding the grading controls.
     val engineType by previewController.engineTypeFlow.collectAsState()
@@ -352,9 +355,13 @@ fun ProfessionalColorGradingScreen(
         AnimatedContent(
             targetState = selectedTab,
             transitionSpec = {
-                val direction = if (targetState > initialState) 1 else -1
-                (slideInHorizontally(initialOffsetX = { it * direction / 12 }, animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) + fadeIn(tween(140))) togetherWith
-                    (slideOutHorizontally(targetOffsetX = { -it * direction / 12 }, animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) + fadeOut(tween(110)))
+                if (!systemAnimationsEnabled) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    val direction = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(initialOffsetX = { it * direction / 12 }, animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) + fadeIn(tween(140))) togetherWith
+                        (slideOutHorizontally(targetOffsetX = { -it * direction / 12 }, animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) + fadeOut(tween(110)))
+                }
             },
             label = "color-tab-content",
             modifier = Modifier.weight(1f).fillMaxWidth()

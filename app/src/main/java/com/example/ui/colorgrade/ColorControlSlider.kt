@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -53,6 +54,7 @@ fun ColorControlSlider(
     var modified by remember(label) { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(value) }
     val haptics = LocalHapticFeedback.current
+    val systemAnimationsEnabled = rememberSystemAnimationsEnabled()
     val latestValue = rememberUpdatedState(value)
     val latestRange = rememberUpdatedState(range)
     val latestOnValueChange = rememberUpdatedState(onValueChange)
@@ -62,18 +64,25 @@ fun ColorControlSlider(
     val latestFormatter = rememberUpdatedState(valueFormatter)
     val trackHeight by animateDpAsState(
         if (dragging) 5.dp else 3.dp,
-        spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow),
+        if (systemAnimationsEnabled) spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow) else snap(),
         label = "slider-track-height"
     )
     val thumbSize by animateDpAsState(
         if (dragging) 14.dp else 11.dp,
-        spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow),
+        if (systemAnimationsEnabled) spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow) else snap(),
         label = "slider-thumb-size"
     )
     val span = (range.endInclusive - range.start).coerceAtLeast(0.000001f)
     val visualValue = if (dragging) dragValue else value
     val targetFraction = ((visualValue - range.start) / span).coerceIn(0f, 1f)
-    val fraction by animateFloatAsState(targetFraction, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow), label = "slider-fill")
+    val settledFraction by animateFloatAsState(
+        targetFraction,
+        if (systemAnimationsEnabled) spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow) else snap(),
+        label = "slider-fill"
+    )
+    // During a pointer drag the thumb/fill must track the finger, not chase it with a spring.
+    // Keep the restrained spring only for programmatic changes (reset, undo, selection).
+    val fraction = sliderFillFraction(dragging, targetFraction, settledFraction)
     val displayValue = latestFormatter.value?.invoke(value) ?: if (range.start < 0f) {
         ((value / max(abs(range.start), abs(range.endInclusive))) * 100f).roundToInt().toString()
     } else {

@@ -551,11 +551,11 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             exoPlayer.playbackState == Player.STATE_READY
         ) {
             // Changing the effect list while paused may not redraw the held decoder frame.
-            // A same-position seek forces a frame through the newly attached effects graph.
+            // Use the same coalesced EXACT-seek redraw path as slider changes: the default sync
+            // seek can otherwise jump away from the current frame, and a second implementation
+            // here used to bypass refresh throttling/lifecycle cancellation.
             cancelPausedGradeRefresh()
-            val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-            exoPlayer.seekTo(positionMs)
-            lastPausedGradeRefreshMs = android.os.SystemClock.elapsedRealtime()
+            requestPausedGradeRefresh()
         }
     }
 

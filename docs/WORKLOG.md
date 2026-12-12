@@ -31,3 +31,9 @@
 - Host production GLSL pixel checks passed in run `48980982186`; these are host-only render comparisons.
 - No Android emulator or physical device execution was available in these runs; device export behavior remains UNVERIFIED.
 - Requesting a unique prerelease APK build from the same tested source; signing compatibility with previously installed beta builds remains unverified.
+
+- Unified paused grade-mode activation with the existing cancellable exact-seek refresh, removing its separate default-seek redraw; GL uniforms continue to use immutable atomic snapshots without per-drag graph reconstruction.
+- Made grading-slider fill/thumb follow pointer values directly during dragging; programmatic changes retain spring motion unless Android animator scale is zero.
+- Added independent expected-pixel production GLSL vectors for neutral gray/color, combined Lift/Gamma/Gain/Offset, temperature/tint, and 2x exposure; added slider direct-manipulation unit tests.
+- Documented the current shader order, encoded Rec.709 working-domain caveat, simple WB/HSL behavior, fallback disclosure and unavailable Resolve/device evidence in `docs/COLOR_PIPELINE_AND_PREVIEW.md`.
+- `python3 tools/host_glsl/extract_and_run.py` exited 1 locally because EGL development headers are absent; rerun Android/JVM and host EGL gates in GitHub Actions. No device/emulator is attached.

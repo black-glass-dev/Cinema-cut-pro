@@ -212,7 +212,7 @@ class Media3ExportEndToEndTest {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(file.absolutePath)
-            val videoIndex = (0 until extractor.trackCount).first { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == "video/avc" }
+            val videoIndex = (0 until extractor.trackCount).first { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == expectedMime }
             val format = extractor.getTrackFormat(videoIndex)
             assertEquals(width, format.getInteger(MediaFormat.KEY_WIDTH))
             assertEquals(height, format.getInteger(MediaFormat.KEY_HEIGHT))

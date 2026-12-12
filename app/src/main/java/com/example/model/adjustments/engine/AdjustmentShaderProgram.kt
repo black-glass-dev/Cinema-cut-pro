@@ -20,7 +20,8 @@ class AdjustmentShaderProgram(
     context: Context,
     useHdr: Boolean,
     private val provider: () -> VideoAdjustmentParams,
-    private val frameParamsProvider: ((presentationTimeUs: Long) -> VideoAdjustmentParams)? = null
+    private val frameParamsProvider: ((presentationTimeUs: Long) -> VideoAdjustmentParams)? = null,
+    private val previewFailureFallback: Boolean = false
 ) : BaseGlShaderProgram(useHdr, 1) {
 
     private var glProgram: GlProgram? = null
@@ -152,6 +153,7 @@ class AdjustmentShaderProgram(
         }
         
         var lut3dTexture = 0
+        var colorTransformFallbackDiagnostic: String? = null
         try {
             glProgram.use()
             glProgram.setSamplerTexIdUniform("texSampler", inputTexId, 0)
@@ -163,7 +165,18 @@ class AdjustmentShaderProgram(
             glProgram.setIntUniform("uColorTransformEnabled", if (colorTransformEnabled) 1 else 0)
 
             if (gradeEnabled || colorTransformEnabled) {
-                AdjustmentUniformBinder.bindUniforms(glProgram, params, presentationTimeUs)
+                try {
+                    AdjustmentUniformBinder.bindUniforms(glProgram, params, presentationTimeUs)
+                } catch (failure: Exception) {
+                    val message = "Color transform uniforms/matrix unavailable: ${failure.message ?: failure.javaClass.simpleName}"
+                    if (!previewFailureFallback) throw failure
+                    // Preview remains watchable, but do not present a partially transformed or
+                    // partially graded frame as correct. The production shader's early return
+                    // copies the original input when both stage switches are disabled.
+                    glProgram.setIntUniform("uColorTransformEnabled", 0)
+                    glProgram.setIntUniform("uGradeEnabled", 0)
+                    colorTransformFallbackDiagnostic = "Preview color effect bypassed for this frame; source shown ungraded. $message"
+                }
             }
             if (gradeEnabled) {
                 glProgram.setFloatUniform("uSharpness", params.sharpness)
@@ -210,7 +223,7 @@ class AdjustmentShaderProgram(
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             checkGlError()
-            _lastShaderError.value = null
+            _lastShaderError.value = colorTransformFallbackDiagnostic
         } catch (e: Exception) {
             _lastShaderError.value = "Frame shader error: ${e.message ?: e.javaClass.simpleName}"
             throw VideoFrameProcessingException("Error adjusting video frame", e)

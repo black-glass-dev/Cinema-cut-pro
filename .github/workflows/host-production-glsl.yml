@@ -24,4 +24,14 @@ jobs:
         env:
           EGL_PLATFORM: surfaceless
           LIBGL_ALWAYS_SOFTWARE: '1'
-        run: python3 tools/host_glsl/extract_and_run.py
+        run: |
+          set -o pipefail
+          python3 tools/host_glsl/extract_and_run.py 2>&1 | tee host-glsl.log
+      - name: Preserve host GLSL diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: host-production-glsl-${{ github.run_number }}
+          path: host-glsl.log
+          if-no-files-found: ignore
+          retention-days: 7

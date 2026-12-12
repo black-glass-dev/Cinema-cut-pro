@@ -9,7 +9,8 @@ import java.util.concurrent.atomic.AtomicReference
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class VideoAdjustmentEffect(
     currentParams: VideoAdjustmentParams = VideoAdjustmentParams.default(),
-    private val frameParamsProvider: ((presentationTimeUs: Long) -> VideoAdjustmentParams)? = null
+    private val frameParamsProvider: ((presentationTimeUs: Long) -> VideoAdjustmentParams)? = null,
+    private val previewFailureFallback: Boolean = false
 ) : GlEffect {
     private val paramsSnapshot = AtomicReference(currentParams)
 
@@ -23,6 +24,7 @@ class VideoAdjustmentEffect(
             context = context,
             useHdr = useHdr,
             provider = { paramsSnapshot.get() },
-            frameParamsProvider = frameParamsProvider
+            frameParamsProvider = frameParamsProvider,
+            previewFailureFallback = previewFailureFallback
         )
 }

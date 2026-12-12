@@ -19,7 +19,7 @@ class Media3GpuVideoFrameProcessor : GpuVideoFrameProcessor {
 
     override fun setup(context: Context) {
         if (colorEffect == null) {
-            colorEffect = VideoAdjustmentEffect(VideoAdjustmentParams.default())
+            colorEffect = VideoAdjustmentEffect(VideoAdjustmentParams.default(), previewFailureFallback = true)
         }
     }
 

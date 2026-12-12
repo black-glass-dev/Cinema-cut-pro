@@ -57,6 +57,38 @@ object AdjustmentUniformBinder {
         com.example.model.adjustments.ColorSpaceProfile.DAVINCI_WIDE_GAMUT -> 17
         else -> 0
     }
+    private fun sourcePrimaries(params: VideoAdjustmentParams): Int =
+        if (params.inputColorSpace != com.example.model.adjustments.ColorSpaceProfile.REC_709) {
+            ColorSpaceProfilePrimaries(params.inputColorSpace)
+        } else when (params.inputLogProfile) {
+            com.example.model.adjustments.LogProfile.SLOG3 -> 11
+            com.example.model.adjustments.LogProfile.SLOG2 -> 10
+            com.example.model.adjustments.LogProfile.CLOG,
+            com.example.model.adjustments.LogProfile.CLOG2,
+            com.example.model.adjustments.LogProfile.CLOG3 -> 7
+            com.example.model.adjustments.LogProfile.LOGC -> 8
+            com.example.model.adjustments.LogProfile.DLOG,
+            com.example.model.adjustments.LogProfile.DLOG_M -> 14
+            com.example.model.adjustments.LogProfile.BMD_FILM -> 16
+            else -> ColorSpaceProfilePrimaries(params.inputColorSpace)
+        }
+
+    private fun bypassMatrices(params: VideoAdjustmentParams): Boolean =
+        params.inputLogProfile == com.example.model.adjustments.LogProfile.NONE &&
+            params.inputColorSpace == com.example.model.adjustments.ColorSpaceProfile.REC_709 &&
+            params.outputColorSpace == com.example.model.adjustments.ColorSpaceProfile.REC_709
+
+    /** Preflight used by preview before publishing params to the Media3 GL thread. */
+    fun validateColorTransform(
+        params: VideoAdjustmentParams,
+        computeMatrix: ((Int, Int) -> FloatArray?)? = null
+    ) {
+        if (bypassMatrices(params)) return
+        val resolve = computeMatrix ?: { src: Int, dst: Int -> matrix(src, dst) }
+        requireColorMatrix(sourcePrimaries(params), 17, resolve)
+        requireColorMatrix(17, ColorSpaceProfilePrimaries(params.outputColorSpace), resolve)
+    }
+
     private fun bindMatrix(gl: GlProgram, prefix: String, m: FloatArray, enabled: Boolean) {
         for (row in 0..2) for (col in 0..2) gl.safeFloat("u${prefix}Mat${row}${col}",m[row*3+col])
         gl.safeInt("u${prefix}MatEnabled",if(enabled)1 else 0)
@@ -104,24 +136,9 @@ object AdjustmentUniformBinder {
         }
         glProgram.safeInt("uToneMappingMode", toneMapInt)
         glProgram.safeFloat("uHighlightRolloff", params.highlightRolloff)
-        val srcPrimaries = if (params.inputColorSpace != com.example.model.adjustments.ColorSpaceProfile.REC_709) {
-            ColorSpaceProfilePrimaries(params.inputColorSpace)
-        } else {
-            when (params.inputLogProfile) {
-                com.example.model.adjustments.LogProfile.SLOG3 -> 11
-                com.example.model.adjustments.LogProfile.SLOG2 -> 10
-                com.example.model.adjustments.LogProfile.CLOG,
-                com.example.model.adjustments.LogProfile.CLOG2,
-                com.example.model.adjustments.LogProfile.CLOG3 -> 7
-                com.example.model.adjustments.LogProfile.LOGC -> 8
-                com.example.model.adjustments.LogProfile.DLOG,
-                com.example.model.adjustments.LogProfile.DLOG_M -> 14
-                com.example.model.adjustments.LogProfile.BMD_FILM -> 16
-                else -> ColorSpaceProfilePrimaries(params.inputColorSpace)
-            }
-        }
+        val srcPrimaries = sourcePrimaries(params)
         val dstPrimaries = ColorSpaceProfilePrimaries(params.outputColorSpace)
-        val bypassMatrices = params.inputLogProfile == com.example.model.adjustments.LogProfile.NONE && params.inputColorSpace == com.example.model.adjustments.ColorSpaceProfile.REC_709 && params.outputColorSpace == com.example.model.adjustments.ColorSpaceProfile.REC_709
+        val bypassMatrices = bypassMatrices(params)
         val inMatrix = if (bypassMatrices) identity else matrix(srcPrimaries,17)
         val outMatrix = if (bypassMatrices) identity else matrix(17,dstPrimaries)
         bindMatrix(glProgram,"In",inMatrix,!bypassMatrices && srcPrimaries!=17)

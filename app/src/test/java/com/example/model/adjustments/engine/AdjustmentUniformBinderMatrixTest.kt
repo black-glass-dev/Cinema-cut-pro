@@ -1,8 +1,12 @@
 package com.example.model.adjustments.engine
 
+import com.example.model.adjustments.ColorSpaceProfile
+import com.example.model.adjustments.LogProfile
+import com.example.model.adjustments.VideoAdjustmentParams
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AdjustmentUniformBinderMatrixTest {
@@ -49,5 +53,36 @@ class AdjustmentUniformBinderMatrixTest {
         }
         assertEquals(11 to 17, requested)
         assertArrayEquals(reference, actual, 0f)
+    }
+
+    @Test fun rec709PreviewPreflightNeedsNoNativeMatrix() {
+        var called = false
+        AdjustmentUniformBinder.validateColorTransform(VideoAdjustmentParams.default()) { _, _ ->
+            called = true
+            null
+        }
+        assertEquals(false, called)
+    }
+
+    @Test fun explicitLogPreviewPreflightFailsBeforeParamsReachGlWhenMatrixIsUnavailable() {
+        val params = VideoAdjustmentParams.default().copy(inputLogProfile = LogProfile.SLOG3)
+        assertTrue(params.hasActivePreviewEffect())
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            AdjustmentUniformBinder.validateColorTransform(params) { _, _ -> null }
+        }
+        assertTrue(error.message.orEmpty().contains("source primaries 11 to destination primaries 17"))
+    }
+
+    @Test fun explicitLogPreviewPreflightRequestsInputThenOutputMatrixInDirection() {
+        val params = VideoAdjustmentParams.default().copy(
+            inputLogProfile = LogProfile.SLOG3,
+            outputColorSpace = ColorSpaceProfile.REC_709
+        )
+        val requests = mutableListOf<Pair<Int, Int>>()
+        AdjustmentUniformBinder.validateColorTransform(params) { source, destination ->
+            requests += source to destination
+            floatArrayOf(1f,0f,0f,0f,1f,0f,0f,0f,1f)
+        }
+        assertEquals(listOf(11 to 17, 17 to 0), requests)
     }
 }

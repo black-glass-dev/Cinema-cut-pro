@@ -84,6 +84,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     private var colorGradePreviewMode = false
     private var latestEvaluatedParams: VideoAdjustmentParams = VideoAdjustmentParams.default()
     private var effectFailureFallbackSource: String? = null
+    private var recoverableColorTransformDiagnostic: String? = null
     private val released = AtomicBoolean(false)
 
     override var onTimeChanged: ((Long) -> Unit)? = null
@@ -104,6 +105,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 _currentPlaybackFailure.value = null
                 _currentError.value = null
+                recoverableColorTransformDiagnostic = null
             }
 
             override fun onRenderedFirstFrame() {
@@ -269,9 +271,31 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
 
     private fun updateVideoEffects(uriString: String, mimeType: String?, params: VideoAdjustmentParams?) {
         val currentParams = params ?: VideoAdjustmentParams.default()
-        effectGraph.setParams(currentParams)
         val shouldActivate = (colorGradePreviewMode || currentParams.hasActivePreviewEffect()) &&
             effectFailureFallbackSource != uriString
+        if (shouldActivate) {
+            val transformFailure = runCatching {
+                com.example.model.adjustments.engine.AdjustmentUniformBinder.validateColorTransform(currentParams)
+            }.exceptionOrNull()
+            if (transformFailure != null) {
+                // Do not publish unsupported params to the GL thread: the matrix exception would
+                // otherwise become a player-wide VideoFrameProcessingException. Keep the video
+                // visible through the installed graph as ungraded and expose a recoverable message.
+                effectGraph.setParams(VideoAdjustmentParams.default())
+                val diagnostic = "Color transform unavailable; preview is continuing without grading. ${transformFailure.message ?: transformFailure.javaClass.simpleName}"
+                recoverableColorTransformDiagnostic = diagnostic
+                _currentError.value = diagnostic
+                _state.update { it.copy(error = diagnostic) }
+                android.util.Log.w("Media3PreviewPlayer", diagnostic, transformFailure)
+                return
+            }
+        }
+        if (recoverableColorTransformDiagnostic != null) {
+            recoverableColorTransformDiagnostic = null
+            _currentError.value = null
+            _state.update { it.copy(error = null) }
+        }
+        effectGraph.setParams(currentParams)
         if (!shouldActivate || videoEffectsActive) return
 
         try {

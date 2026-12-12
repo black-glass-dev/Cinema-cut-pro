@@ -89,6 +89,10 @@ object AdjustmentUniformBinder {
         requireColorMatrix(17, ColorSpaceProfilePrimaries(params.outputColorSpace), resolve)
     }
 
+    internal fun requireColorTransformUniform(name: String, location: Int) {
+        check(location >= 0) { "Required color-transform shader uniform '$name' is missing." }
+    }
+
     private fun bindMatrix(gl: GlProgram, prefix: String, m: FloatArray, enabled: Boolean) {
         for (row in 0..2) for (col in 0..2) gl.safeFloat("u${prefix}Mat${row}${col}",m[row*3+col])
         gl.safeInt("u${prefix}MatEnabled",if(enabled)1 else 0)
@@ -143,6 +147,29 @@ object AdjustmentUniformBinder {
         val outMatrix = if (bypassMatrices) identity else matrix(17,dstPrimaries)
         bindMatrix(glProgram,"In",inMatrix,!bypassMatrices && srcPrimaries!=17)
         bindMatrix(glProgram,"Out",outMatrix,!bypassMatrices && dstPrimaries!=17)
+        if (params.hasActiveColorTransform()) {
+            // Color-management uniforms are correctness-critical. The legacy safe setters above
+            // intentionally suppress optional adjustment uniforms, so validate and write this
+            // required subset strictly rather than allowing an incomplete transform to look valid.
+            fun strictInt(name: String, value: Int) {
+                requireColorTransformUniform(name, glProgram.getUniformLocation(name))
+                glProgram.setIntUniform(name, value)
+            }
+            fun strictFloat(name: String, value: Float) {
+                requireColorTransformUniform(name, glProgram.getUniformLocation(name))
+                glProgram.setFloatUniform(name, value)
+            }
+            strictInt("uInputLogType", logTypeInt)
+            strictInt("uOutputColorSpace", outputTargetInt)
+            strictInt("uToneMappingMode", toneMapInt)
+            strictFloat("uHighlightRolloff", params.highlightRolloff)
+            strictInt("uInMatEnabled", if (!bypassMatrices && srcPrimaries != 17) 1 else 0)
+            strictInt("uOutMatEnabled", if (!bypassMatrices && dstPrimaries != 17) 1 else 0)
+            for (row in 0..2) for (col in 0..2) {
+                strictFloat("uInMat${row}${col}", inMatrix[row * 3 + col])
+                strictFloat("uOutMat${row}${col}", outMatrix[row * 3 + col])
+            }
+        }
         val lut = params.lutId?.let { com.example.model.colorgrade.lut.LutRepository.getCachedData(it) }
         glProgram.safeInt("uLutPlacement", if (params.inputLogProfile != com.example.model.adjustments.LogProfile.NONE && params.inputLogProfile != com.example.model.adjustments.LogProfile.DLOG_M) 1 else 0)
         val min = lut?.domainMin ?: floatArrayOf(0f,0f,0f); val max = lut?.domainMax ?: floatArrayOf(1f,1f,1f)

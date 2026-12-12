@@ -10,6 +10,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AdjustmentUniformBinderMatrixTest {
+    @Test fun requiredColorTransformUniformCannotBeSilentlyMissing() {
+        val error = assertThrows(IllegalStateException::class.java) {
+            AdjustmentUniformBinder.requireColorTransformUniform("uInputLogType", -1)
+        }
+        assertEquals("Required color-transform shader uniform 'uInputLogType' is missing.", error.message)
+        AdjustmentUniformBinder.requireColorTransformUniform("uInputLogType", 0)
+    }
+
     @Test fun missingRequestedMatrixFailsInsteadOfSilentlyUsingIdentity() {
         val error = assertThrows(IllegalArgumentException::class.java) {
             AdjustmentUniformBinder.requireColorMatrix(11, 17) { source, destination ->

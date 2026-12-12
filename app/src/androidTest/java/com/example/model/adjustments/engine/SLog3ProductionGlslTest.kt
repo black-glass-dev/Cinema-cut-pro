@@ -10,84 +10,174 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.pow
 
 /** Executes the exact production GLSL transfer functions on an EGL pbuffer. */
 @RunWith(AndroidJUnit4::class)
 class SLog3ProductionGlslTest {
-    @Test fun productionDecodeFunctionMatchesSonyCurveVectors() {
+    @Test fun completeProductionShaderSeparatesTransformAndGradeBranches() {
         val egl = EglPbuffer()
+        val textures = IntArray(3)
+        val framebuffer = IntArray(1)
+        val outputTexture = IntArray(1)
+        val vao = IntArray(1)
+        var program = 0
         try {
-            val production = AdjustmentShaderSource.FRAGMENT_SHADER
-            val functions = production.substringAfter("highp float exp10f").substringBefore("vec3 toneMapFilmic")
-            val earlyReturnStart = production.indexOf("if (uGradeEnabled == 0)")
-            check(earlyReturnStart >= 0) { "Production shader early-return changed; review this test wrapper." }
-            val openBrace = production.indexOf('{', earlyReturnStart)
-            var depth = 0
-            var closeBrace = -1
-            for (i in openBrace until production.length) {
-                if (production[i] == '{') depth++
-                if (production[i] == '}' && --depth == 0) { closeBrace = i + 1; break }
-            }
-            check(closeBrace > openBrace) { "Could not extract production shader early-return block." }
-            val earlyReturn = production.substring(earlyReturnStart, closeBrace)
-            val fragment = """#version 300 es
-                precision highp float;
-                precision highp int;
-                uniform vec3 uSignal;
-                uniform int uInputLogType;
-                uniform int uGradeEnabled;
-                out vec4 fragColor;
-                highp float exp10f$functions
-                void main() {
-                  vec4 color = vec4(uSignal, 1.0);
-                  $earlyReturn
-                  fragColor = vec4(decodeInput(color.rgb), color.a);
-                }
-            """
-            val program = egl.program(fragment)
+            program = egl.program(AdjustmentShaderSource.FRAGMENT_SHADER)
             GLES20.glUseProgram(program)
-            val signalLocation = GLES20.glGetUniformLocation(program, "uSignal")
-            val typeLocation = GLES20.glGetUniformLocation(program, "uInputLogType")
-            val gradeLocation = GLES20.glGetUniformLocation(program, "uGradeEnabled")
-            GLES20.glUniform1i(typeLocation, 1)
-            val vao = IntArray(1)
-            GLES30.glGenVertexArrays(1, vao, 0)
-            GLES30.glBindVertexArray(vao[0])
+            GLES30.glGenVertexArrays(1, vao, 0); GLES30.glBindVertexArray(vao[0])
             GLES20.glViewport(0, 0, 1, 1)
-            val fbo = IntArray(1); val texture = IntArray(1)
-            GLES30.glGenTextures(1, texture, 0)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
+            GLES30.glGenTextures(1, textures, 0)
+            GLES30.glGenTextures(1, outputTexture, 0)
+            GLES30.glGenFramebuffers(1, framebuffer, 0)
+
+            // Input RGBA32F texture on unit zero.
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[0])
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+            val inputBuffer = ByteBuffer.allocateDirect(4 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA32F, 1, 1, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, inputBuffer)
+            GLES20.glUniform1i(requiredUniform(program, "texSampler"), 0)
+
+            // Constant 2x2x2 LUT on unit one. The constant cube makes sampling/reference exact.
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, textures[1])
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+            val lutValues = ByteBuffer.allocateDirect(8 * 4 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+            repeat(8) { lutValues.put(floatArrayOf(.25f, .5f, .75f, 1f)) }
+            lutValues.position(0)
+            GLES30.glTexImage3D(GLES30.GL_TEXTURE_3D, 0, GLES30.GL_RGBA32F, 2, 2, 2, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, lutValues)
+            GLES20.glUniform1i(requiredUniform(program, "uLutTexture"), 1)
+
+            // Curve texture on unit two; curve switches stay off in these vectors.
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[2])
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, 1, 1, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, ByteBuffer.allocateDirect(4))
+            GLES20.glUniform1i(requiredUniform(program, "uCurveTexture"), 2)
+
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, outputTexture[0])
             GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA32F, 1, 1, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, null)
-            GLES30.glGenFramebuffers(1, fbo, 0)
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[0])
-            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, texture[0], 0)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer[0])
+            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, outputTexture[0], 0)
             assumeTrue("RGBA32F color attachment unavailable", GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE)
-            fun render(code: Float, type: Int = 1, grade: Int = 1): Float {
-                GLES20.glUniform1i(typeLocation, type)
-                GLES20.glUniform1i(gradeLocation, grade)
-                GLES20.glUniform3f(signalLocation, code, code, code)
+
+            fun setInt(name: String, value: Int) { GLES20.glUniform1i(requiredUniform(program, name), value) }
+            fun setFloat(name: String, value: Float) { GLES20.glUniform1f(requiredUniform(program, name), value) }
+            fun defaults(signal: FloatArray, grade: Boolean, transform: Boolean, logType: Int = 0) {
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                val pixels = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder()).asFloatBuffer()
+                pixels.put(signal); pixels.position(0)
+                GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, 1, 1, GLES30.GL_RGBA, GLES30.GL_FLOAT, pixels)
+                setInt("uGradeEnabled", if (grade) 1 else 0)
+                setInt("uColorTransformEnabled", if (transform) 1 else 0)
+                setInt("uInputLogType", logType)
+                setInt("uOutputColorSpace", 0)
+                setInt("uToneMappingMode", 0)
+                setInt("uInMatEnabled", 0); setInt("uOutMatEnabled", 0)
+                setInt("uLutEnabled", 0); setInt("uLutPlacement", 0)
+                setInt("uRgbCurvesEnabled", 0); setInt("uLumaCurveEnabled", 0)
+                setInt("uHueCurvesEnabled", 0); setInt("uSaturationCurvesEnabled", 0)
+                setInt("uQualEnabled", 0); setInt("uQualShowMatte", 0); setInt("uQualInvert", 0)
+                setFloat("uExposure", 1f); setFloat("uSaturation", 1f); setFloat("uQualSat", 1f)
+                setFloat("uGammaR", 1f); setFloat("uGammaG", 1f); setFloat("uGammaB", 1f)
+                setFloat("uGainR", 1f); setFloat("uGainG", 1f); setFloat("uGainB", 1f)
+                setFloat("uChannelMultiplierR", 1f); setFloat("uChannelMultiplierG", 1f); setFloat("uChannelMultiplierB", 1f)
+                setFloat("uChannelMixerRR", 1f); setFloat("uChannelMixerRG", 0f); setFloat("uChannelMixerRB", 0f)
+                setFloat("uChannelMixerGR", 0f); setFloat("uChannelMixerGG", 1f); setFloat("uChannelMixerGB", 0f)
+                setFloat("uChannelMixerBR", 0f); setFloat("uChannelMixerBG", 0f); setFloat("uChannelMixerBB", 1f)
+                setFloat("uShadowLumaMin", 0f); setFloat("uShadowLumaMax", .33f)
+                setFloat("uHighlightLumaMin", .66f); setFloat("uHighlightLumaMax", 1f)
+                setFloat("uChannelOffsetR", 0f); setFloat("uChannelOffsetG", 0f); setFloat("uChannelOffsetB", 0f)
+                setFloat("uLutIntensity", 1f); setFloat("uLutSize", 2f)
+                setFloat("uLutDomainMinR", 0f); setFloat("uLutDomainMinG", 0f); setFloat("uLutDomainMinB", 0f)
+                setFloat("uLutDomainMaxR", 1f); setFloat("uLutDomainMaxG", 1f); setFloat("uLutDomainMaxB", 1f)
+                setFloat("uResolutionX", 1f); setFloat("uResolutionY", 1f); setFloat("uTime", 0f)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
-                val result = ByteBuffer.allocateDirect(4 * 4).order(ByteOrder.nativeOrder())
-                GLES30.glReadPixels(0, 0, 1, 1, GLES30.GL_RGBA, GLES30.GL_FLOAT, result)
-                return result.asFloatBuffer().get(0)
+                check(GLES20.glGetError() == GLES20.GL_NO_ERROR) { "Production shader draw failed with GL error" }
             }
-            // Sony's published S-Log3 curve: black at 95 CV, 18% at 420 CV,
-            // 90% at about 597.9 CV; CV break=171.2102946929 / 1023.
-            assertEquals(0.0, render(95f / 1023f).toDouble(), 3e-4)
-            assertEquals(0.01125, render((171.2102946929 / 1023.0).toFloat()).toDouble(), 3e-4)
-            assertEquals(0.18, render(420f / 1023f).toDouble(), 4e-4)
-            assertEquals(0.9, render(597.9f / 1023f).toDouble(), 2e-3)
-            assertEquals(-0.0140237, render(0f).toDouble(), 4e-4)
-            assertEquals(5.38397, render(800f / 1023f).toDouble(), 4e-3)
-            // Identity control: Rec.709/no Log uses decodeInput's pass-through.
-            assertEquals(420f / 1023f, render(420f / 1023f, type = 0), 2e-5f)
-            // Known bypass regression: user-selected S-Log3 still returns raw signal when
-            // creative grading is off because this production early-return precedes decodeInput.
-            assertEquals(420f / 1023f, render(420f / 1023f, type = 1, grade = 0), 2e-5f)
+            fun read(): FloatArray {
+                val bytes = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder())
+                GLES30.glReadPixels(0, 0, 1, 1, GLES30.GL_RGBA, GLES30.GL_FLOAT, bytes)
+                return bytes.asFloatBuffer().let { floatArrayOf(it.get(), it.get(), it.get(), it.get()) }
+            }
+            fun assertRgb(expected: FloatArray, tolerance: Float = 8e-4f) {
+                val actual = read()
+                for (i in 0..2) assertEquals("channel=$i actual=${actual.contentToString()}", expected[i], actual[i], tolerance)
+            }
+
+            val identityInput = floatArrayOf(.31f, .42f, .53f, .67f)
+            defaults(identityInput, grade = false, transform = false)
+            assertRgb(identityInput)
+            assertEquals(identityInput[3], read()[3], 8e-4f)
+
+            // Sony S-Log3 Technical Summary curve, followed by BT.709 output OETF.
+            // Input-primary and output-primary matrices are explicitly identity in this
+            // transfer-isolation vector; gamut conversion is validated separately and is not inferred here.
+            val logInput = floatArrayOf(420f / 1023f, 500f / 1023f, 590f / 1023f, 1f)
+            defaults(logInput, grade = false, transform = true, logType = 1)
+            val linear = FloatArray(3) { sonySLog3Linear(logInput[it]) }
+            val encoded = FloatArray(3) { bt709Oetf(linear[it]) }
+            assertRgb(encoded)
+            assertTrue("Color-only path did not decode Log", kotlin.math.abs(read()[0] - logInput[0]) > .1f)
+            val doubleConverted = FloatArray(3) { bt709Oetf(sonySLog3Linear(encoded[it])) }
+            assertTrue("Expected vector must distinguish single from double conversion", kotlin.math.abs(encoded[0] - doubleConverted[0]) > .03f)
+
+            // Creative-only saturation=0 on Rec.709 input; expected result is neutral luma.
+            val creativeInput = floatArrayOf(.8f, .3f, .1f, 1f)
+            defaults(creativeInput, grade = true, transform = false)
+            setFloat("uSaturation", 0f)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
+            val luma = .2126f * .8f + .7152f * .3f + .0722f * .1f
+            assertRgb(floatArrayOf(luma, luma, luma))
+
+            // Both switches: Log decode happens once, then neutral-luma creative grade, then output OETF.
+            defaults(logInput, grade = true, transform = true, logType = 1)
+            setFloat("uSaturation", 0f)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
+            val linearLuma = .2126f * linear[0] + .7152f * linear[1] + .0722f * linear[2]
+            assertRgb(floatArrayOf(bt709Oetf(linearLuma), bt709Oetf(linearLuma), bt709Oetf(linearLuma)))
+
+            // Required conversion with the production simple tone-map branch.
+            defaults(floatArrayOf(.8f, .8f, .8f, 1f), grade = false, transform = true, logType = 4)
+            setInt("uToneMappingMode", 1)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
+            val rec709Linear = bt709Eotf(.8f)
+            val mapped = rec709Linear / (1f + rec709Linear)
+            assertRgb(floatArrayOf(bt709Oetf(mapped), bt709Oetf(mapped), bt709Oetf(mapped)))
+
+            // LUT creative branch uses the same actual production fragment shader and a constant 3D LUT.
+            defaults(creativeInput, grade = true, transform = false)
+            setInt("uLutEnabled", 1)
+            setFloat("uLutIntensity", 1f)
+            setFloat("uLutSize", 2f)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
+            assertRgb(floatArrayOf(.25f, .5f, .75f))
         } finally {
+            if (program != 0) GLES20.glDeleteProgram(program)
+            GLES30.glDeleteVertexArrays(1, vao, 0)
+            GLES30.glDeleteFramebuffers(1, framebuffer, 0)
+            GLES30.glDeleteTextures(3, textures, 0)
+            GLES30.glDeleteTextures(1, outputTexture, 0)
             egl.close()
         }
     }
+
+    private fun requiredUniform(program: Int, name: String): Int = GLES20.glGetUniformLocation(program, name).also {
+        check(it >= 0) { "Production shader is missing required uniform $name" }
+    }
+
+    private fun sonySLog3Linear(signal: Float): Float {
+        val code = signal * 1023f
+        return if (code < 171.2102946929f) (code - 95f) * .01125f / (171.2102946929f - 95f)
+        else .19f * 10f.pow((code - 420f) / 261.5f) - .01f
+    }
+
+    private fun bt709Oetf(linear: Float): Float = if (linear < .018f) 4.5f * linear else 1.099f * linear.pow(.45f) - .099f
+    private fun bt709Eotf(signal: Float): Float = if (signal < .081f) signal / 4.5f else ((signal + .099f) / 1.099f).pow(1f / .45f)
 
     private class EglPbuffer {
         private val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -110,9 +200,11 @@ class SLog3ProductionGlslTest {
             assumeTrue("Pbuffer creation failed", surface != EGL14.EGL_NO_SURFACE)
             assumeTrue("Could not make EGL context current", EGL14.eglMakeCurrent(display, surface, surface, context))
             vertexShader = shader(GLES20.GL_VERTEX_SHADER, """#version 300 es
+                out vec2 vTexCoords;
                 void main() {
                   vec2 p = gl_VertexID == 0 ? vec2(-1.0,-1.0) : (gl_VertexID == 1 ? vec2(3.0,-1.0) : vec2(-1.0,3.0));
                   gl_Position = vec4(p,0.0,1.0);
+                  vTexCoords = vec2(0.5);
                 }
             """)
         }

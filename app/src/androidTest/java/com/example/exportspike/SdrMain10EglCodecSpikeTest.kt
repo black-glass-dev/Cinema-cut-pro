@@ -176,9 +176,10 @@ class SdrMain10EglCodecSpikeTest {
             check(!probe.optBoolean("masteringDisplay", false) && probe.optInt("maxCll", 0) == 0) {
                 "Unexpected HDR metadata on SDR experiment output: $probe"
             }
-            // This proves the EGL input surface config and output SPS, not grading-path precision.
-            // The spike has no decode-and-compare reference implementation yet.
-            Log.i(tag, "synthetic pattern has horizontal red ramp plus solid red/green/blue patches; EGL surface distinct red levels=${observedEglDistinctRedLevels ?: "unavailable"}; EGL RGB channel bits=$actualBits; decoded numerical comparison=NOT IMPLEMENTED")
+            val decoded = decodeRampAndPatches(output)
+            check(decoded.rampMaxError <= 24) { "Decoded luma ramp differs from limited-range reference by ${decoded.rampMaxError} codes: ${decoded.rampValues}" }
+            check(decoded.uniqueRampSamples >= 8) { "Decoded ramp has too few distinct values: ${decoded.rampValues}" }
+            Log.i(tag, "precision evidence: EGL.configRGBAbits=$actualBits EGL.inputReadbackDistinctRed=${observedEglDistinctRedLevels ?: "unavailable"}; codecInput=surface (no directly measurable bit depth); SPS.luma=${probe.optInt("spsLumaDepth")} SPS.chroma=${probe.optInt("spsChromaDepth")}; decoder.imageFormat=${decoded.imageFormat} decoder.YPlaneBits=${decoded.planeBits}; decodedRamp8bit=${decoded.rampValues} reference8bit=${decoded.referenceValues} maxError=${decoded.rampMaxError} unique=${decoded.uniqueRampSamples}; decodedPatchY8bit=${decoded.patchValues}; normalized range=limited 16..235; dithering=not assumed or measured; compression=lossy HEVC 4:2:0, affects all values and chroma patches; SPS/input config does not prove grading-path precision")
         } catch (unsupported: UnsupportedOperationException) {
             assumeNoException("Codec/EGL configuration unsupported on this device", unsupported)
         } finally {
@@ -195,6 +196,49 @@ class SdrMain10EglCodecSpikeTest {
             muxer?.release()
             output.delete()
         }
+    }
+
+    private data class DecodedMeasurements(val imageFormat: Int, val planeBits: Int, val rampValues: List<Int>, val referenceValues: List<Int>, val rampMaxError: Int, val uniqueRampSamples: Int, val patchValues: List<Int>)
+
+    private fun decodeRampAndPatches(file: File): DecodedMeasurements {
+        val extractor = MediaExtractor(); var codec: MediaCodec? = null
+        try {
+            extractor.setDataSource(file.absolutePath)
+            val track = (0 until extractor.trackCount).first { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_VIDEO_HEVC }
+            extractor.selectTrack(track)
+            val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_HEVC); codec = decoder
+            decoder.configure(extractor.getTrackFormat(track), null, null, 0); decoder.start()
+            val info = MediaCodec.BufferInfo(); var inputDone = false; val deadline = System.nanoTime() + 15_000_000_000L
+            while (System.nanoTime() < deadline) {
+                if (!inputDone) {
+                    val i = decoder.dequeueInputBuffer(10_000)
+                    if (i >= 0) { val b = requireNotNull(decoder.getInputBuffer(i)); b.clear(); val n = extractor.readSampleData(b, 0)
+                        if (n < 0) { decoder.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true }
+                        else { decoder.queueInputBuffer(i, 0, n, extractor.sampleTime, 0); extractor.advance() } }
+                }
+                when (val o = decoder.dequeueOutputBuffer(info, 10_000)) {
+                    MediaCodec.INFO_TRY_AGAIN_LATER, MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
+                    else -> if (o >= 0) {
+                        if (info.size > 0) decoder.getOutputImage(o)?.let { image ->
+                            try {
+                                val plane = image.planes[0]; val buf = plane.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+                                val ten = image.format == android.graphics.ImageFormat.YCBCR_P010
+                                val row = image.cropRect.top + image.cropRect.height() / 2
+                                fun yAt(x: Int): Int { val off = row * plane.rowStride + x * plane.pixelStride
+                                    val raw = if (ten) ((buf.getShort(off).toInt() and 0xffff) ushr 6) else (buf.get(off).toInt() and 255)
+                                    return (if (ten) 16f + (raw - 64) * 219f / 876f else raw.toFloat()).toInt().coerceIn(0,255) }
+                                val ramp = (1..9).map { yAt(image.cropRect.left + image.cropRect.width() * it / 10) }
+                                val ref = (1..9).map { step -> val x=step/10f; (16f+219f*(0.2126f*x+0.7152f*.25f+0.0722f*.5f)).toInt() }
+                                val patches = listOf(.05f,.20f,.37f).map { yAt(image.cropRect.left + (image.cropRect.width()*it).toInt()) }
+                                return DecodedMeasurements(image.format, if (ten) 10 else 8, ramp, ref, ramp.zip(ref).maxOf { kotlin.math.abs(it.first-it.second) }, ramp.distinct().size, patches)
+                            } finally { image.close() }
+                        }
+                        val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0; decoder.releaseOutputBuffer(o,false); if (eos) break
+                    }
+                }
+            }
+            error("Decoder produced no image-plane frame before timeout")
+        } finally { extractor.release(); runCatching { codec?.stop() }; codec?.release() }
     }
 
     /** Reads actual 10:10:10:2 window-buffer samples when the GLES implementation permits it. */

@@ -57,6 +57,23 @@ class Media3ExportEndToEndTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @Test fun generatedTaggedAvcExportsUngradedAndGradedAndReopensAsReadableVideo() = runBlocking {
+        runTaggedExport(MediaFormat.MIMETYPE_VIDEO_AVC, com.example.timeline.export.model.ExportCodec.H264)
+    }
+
+    @Test fun generatedTaggedHevcMain8ExportsThroughRealBackendWhenSupported() = runBlocking {
+        val supportsMain8 = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+            info.isEncoder && runCatching {
+                val caps = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)
+                caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface) &&
+                    caps.profileLevels.any { it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain } &&
+                    caps.videoCapabilities?.areSizeAndRateSupported(320, 240, 30.0) == true
+            }.getOrDefault(false)
+        }
+        assumeTrue("SKIP: no queried HEVC Main (8-bit) surface encoder supports 320x240@30", supportsMain8)
+        runTaggedExport(MediaFormat.MIMETYPE_VIDEO_HEVC, com.example.timeline.export.model.ExportCodec.H265)
+    }
+
+    private suspend fun runTaggedExport(sourceMime: String, exportCodec: com.example.timeline.export.model.ExportCodec) {
         assumeTrue("Native stream color probe is needed for exact tagged-source evidence", NativeColorEngine.isAvailable)
         val width = 320
         val height = 240
@@ -73,7 +90,7 @@ class Media3ExportEndToEndTest {
         val ungradedOutput = File(outputDirectory, "integration-${UUID.randomUUID()}-plain.mp4")
         val gradedOutput = File(outputDirectory, "integration-${UUID.randomUUID()}-grade.mp4")
         try {
-            encodeTaggedAvcFixture(fixture, width, height, fps)
+            encodeTaggedFixture(fixture, width, height, fps, sourceMime)
             assertTrue("Generated fixture is empty", fixture.isFile && fixture.length() > 0)
             val initialAsset = MediaAsset(
                 assetId = "fixture-${UUID.randomUUID()}", projectId = "integration-project",
@@ -123,7 +140,8 @@ class Media3ExportEndToEndTest {
                     resolutionHeight = height,
                     frameRate = com.example.timeline.export.model.ExportFrameRate.FPS_30,
                     bitDepth = 8,
-                    includeAudio = false
+                    includeAudio = false,
+                    codec = exportCodec
                 )
 
             val plain = render(backend, settings, ungradedProject, ungradedOutput)
@@ -138,8 +156,8 @@ class Media3ExportEndToEndTest {
             // AVC 4:2:0 + lossy re-encode can shift individual channels; a 24-code-value
             // max-channel separation is deliberately above that noise for this saturated patch.
             assertTrue("Creative grade did not visibly change decoded center patch: plain=${plainFrame.contentToString()} graded=${gradedFrame.contentToString()}", delta >= 24)
-            assertOutputReadable(ungradedOutput, width, height, expectedSamplesAtLeast = 20)
-            assertOutputReadable(gradedOutput, width, height, expectedSamplesAtLeast = 20)
+            assertOutputReadable(ungradedOutput, width, height, expectedSamplesAtLeast = 20, expectedMime = sourceMime)
+            assertOutputReadable(gradedOutput, width, height, expectedSamplesAtLeast = 20, expectedMime = sourceMime)
 
             // Failure/cleanup case: the validated source becomes inaccessible only after prepare.
             // render must fail and remove only its unique app-owned staging output.
@@ -184,7 +202,7 @@ class Media3ExportEndToEndTest {
         mediaAssets = listOf(asset)
     )
 
-    private fun assertOutputReadable(file: File, width: Int, height: Int, expectedSamplesAtLeast: Int) {
+    private fun assertOutputReadable(file: File, width: Int, height: Int, expectedSamplesAtLeast: Int, expectedMime: String) {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(file.absolutePath)
@@ -220,17 +238,17 @@ class Media3ExportEndToEndTest {
     }
 
     /** Create a small tagged 8-bit AVC fixture with solid color quadrants; all output is test-owned. */
-    private fun encodeTaggedAvcFixture(file: File, width: Int, height: Int, fps: Int) {
+    private fun encodeTaggedFixture(file: File, width: Int, height: Int, fps: Int, mime: String) {
         val codecInfo = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { info ->
             info.isEncoder && runCatching {
-                val caps = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                val caps = info.getCapabilitiesForType(mime)
                 caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface) &&
                     caps.videoCapabilities?.areSizeAndRateSupported(width, height, fps.toDouble()) == true
             }.getOrDefault(false)
         }
-        assumeTrue("No AVC surface encoder supports fixture dimensions", codecInfo != null)
+        assumeTrue("No $mime surface encoder supports fixture dimensions", codecInfo != null)
         file.delete()
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+        val format = MediaFormat.createVideoFormat(mime, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, 900_000)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)

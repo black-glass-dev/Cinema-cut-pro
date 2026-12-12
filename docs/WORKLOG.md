@@ -43,3 +43,9 @@
 - Host media/CICP/Main10 fixture job passed in run `48990689401`; it validates generated fixtures, not phone export/display.
 - Android device/emulator instrumentation and slider/seek latency measurements are NOT RUN/NOT MEASURED; this environment has no `adb` or attached device.
 - Local host shader command failed before render because EGL headers are absent (`EGL/egl.h`); hosted EGL run supplied the actual pixel results above. No APK/release was built or published.
+
+- Documentation-only final commit `d36da20` retained the implementation unchanged; its Android rerun `48991793862` stopped at dependency resolution with Maven Central HTTP 429 for Kotlin stdlib (not compiler/test execution).
+- The same implementation commit `cfc5b05` had already passed the complete Android/JVM/native/lint/FFmpeg gate (`48990689369`).
+- Final-commit host production shader job `48991793891` PASSED with all added pixel vectors.
+- Final-commit host media fixture job `48991793935` PASSED for AVC CICP, Main/Main10 bit depth and range fixtures.
+- Retrying the Android gate on the final docs-only commit; no release trigger is included.

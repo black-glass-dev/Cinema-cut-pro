@@ -118,8 +118,8 @@ data class VideoAdjustmentParams(
     val blueOffset: Float = 0f,
     val rgbChannelMixer: FloatArray? = null
 ) {
-    /** True when the live preview shader can copy the input frame without grading work. */
-    fun hasActivePreviewEffect(): Boolean {
+    /** Creative controls independent of required input/output color transforms. */
+    fun hasActiveCreativeGrade(): Boolean {
         if (
             exposureStops != 0f || brightness != 0f || contrast != 0f || highlights != 0f ||
             shadows != 0f || whites != 0f || blacks != 0f || fade != 0f ||
@@ -134,9 +134,7 @@ data class VideoAdjustmentParams(
             shadowColorBalance.x != 0f || shadowColorBalance.y != 0f || shadowColorBalance.z != 0f ||
             midtoneColorBalance.x != 0f || midtoneColorBalance.y != 0f || midtoneColorBalance.z != 0f ||
             highlightColorBalance.x != 0f || highlightColorBalance.y != 0f || highlightColorBalance.z != 0f ||
-            inputLogType != "None" || inputLogProfile != LogProfile.NONE ||
-            inputColorSpace != ColorSpaceProfile.REC_709 || outputColorSpace != ColorSpaceProfile.REC_709 ||
-            toneMappingMode != com.example.model.adjustments.engine.ToneMappingMode.NONE || lutId != null ||
+            inputLogType != "None" || lutId != null ||
             qualEnabled || qualShowMatte || qualInvert || qualHueShift != 0f || qualSat != 1f ||
             qualLum != 0f || qualContrast != 0f || qualTemp != 0f || qualTint != 0f ||
             redChannelMultiplier != 1f || greenChannelMultiplier != 1f || blueChannelMultiplier != 1f ||
@@ -151,6 +149,15 @@ data class VideoAdjustmentParams(
             mixer[3] != 0f || mixer[4] != 1f || mixer[5] != 0f ||
             mixer[6] != 0f || mixer[7] != 0f || mixer[8] != 1f
     }
+
+    /** Required color-management work runs even when creative controls are neutral. */
+    fun hasActiveColorTransform(): Boolean =
+        inputLogType != "None" || inputLogProfile != LogProfile.NONE ||
+            inputColorSpace != ColorSpaceProfile.REC_709 || outputColorSpace != ColorSpaceProfile.REC_709 ||
+            toneMappingMode != com.example.model.adjustments.engine.ToneMappingMode.NONE
+
+    /** True when either creative processing or required color management needs a shader pass. */
+    fun hasActivePreviewEffect(): Boolean = hasActiveCreativeGrade() || hasActiveColorTransform()
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

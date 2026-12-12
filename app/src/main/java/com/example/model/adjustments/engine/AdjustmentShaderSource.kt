@@ -24,6 +24,7 @@ object AdjustmentShaderSource {
         
         uniform sampler2D texSampler;
         uniform int uGradeEnabled;
+        uniform int uColorTransformEnabled;
 
         in vec2 vTexCoords;
         
@@ -349,8 +350,32 @@ object AdjustmentShaderSource {
 
         void main() {
             vec4 color = texture(texSampler, vTexCoords);
-            if (uGradeEnabled == 0) {
+            if (uGradeEnabled == 0 && uColorTransformEnabled == 0) {
                 fragColor = color;
+                return;
+            }
+            if (uGradeEnabled == 0) {
+                // Color management is a separate required stage: a neutral creative grade must
+                // not bypass an explicitly selected input decode or output-space conversion.
+                vec3 converted = decodeInput(color.rgb);
+                if (uInMatEnabled == 1) {
+                    converted = vec3(dot(converted,vec3(uInMat00,uInMat01,uInMat02)),dot(converted,vec3(uInMat10,uInMat11,uInMat12)),dot(converted,vec3(uInMat20,uInMat21,uInMat22)));
+                }
+                if (uOutMatEnabled == 1) {
+                    converted = vec3(dot(converted,vec3(uOutMat00,uOutMat01,uOutMat02)),dot(converted,vec3(uOutMat10,uOutMat11,uOutMat12)),dot(converted,vec3(uOutMat20,uOutMat21,uOutMat22)));
+                }
+                if (uOutputColorSpace == 0) {
+                    if (uToneMappingMode == 1) converted = toneMapSimple(converted);
+                    else if (uToneMappingMode == 2) converted = toneMapFilmic(converted);
+                    else if (uToneMappingMode == 3) converted = toneMapHighlightRolloff(converted,uHighlightRolloff);
+                    converted = clamp(converted,0.0,1.0);
+                    if (uInputLogType != 0) converted = vec3(encBt709(converted.r),encBt709(converted.g),encBt709(converted.b));
+                } else if (uOutputColorSpace == 2) {
+                    converted=clamp(vec3(encHlg(converted.r),encHlg(converted.g),encHlg(converted.b)),0.0,1.0);
+                } else if (uOutputColorSpace == 3) {
+                    converted=clamp(vec3(encPq(converted.r),encPq(converted.g),encPq(converted.b)),0.0,1.0);
+                }
+                fragColor = vec4(converted, color.a);
                 return;
             }
             vec3 rgb = color.rgb;

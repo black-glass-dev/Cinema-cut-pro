@@ -157,11 +157,15 @@ class AdjustmentShaderProgram(
             glProgram.setSamplerTexIdUniform("texSampler", inputTexId, 0)
 
             val params = frameParamsProvider?.invoke(presentationTimeUs) ?: provider()
-            val gradeEnabled = params.hasActivePreviewEffect()
+            val gradeEnabled = params.hasActiveCreativeGrade()
+            val colorTransformEnabled = params.hasActiveColorTransform()
             glProgram.setIntUniform("uGradeEnabled", if (gradeEnabled) 1 else 0)
+            glProgram.setIntUniform("uColorTransformEnabled", if (colorTransformEnabled) 1 else 0)
 
-            if (gradeEnabled) {
+            if (gradeEnabled || colorTransformEnabled) {
                 AdjustmentUniformBinder.bindUniforms(glProgram, params, presentationTimeUs)
+            }
+            if (gradeEnabled) {
                 glProgram.setFloatUniform("uSharpness", params.sharpness)
                 glProgram.setFloatUniform("uResolutionX", outputSize.width.coerceAtLeast(1).toFloat())
                 glProgram.setFloatUniform("uResolutionY", outputSize.height.coerceAtLeast(1).toFloat())

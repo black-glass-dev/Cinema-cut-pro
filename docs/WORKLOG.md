@@ -25,3 +25,9 @@
 - Added regression tests for verified MCRAW, false-positive `.mcraw` naming, mixed projects, and unavailable metadata; existing project settings are not rewritten.
 - Hardened beta release notes to prohibit uninstall/data-clear advice and disclose unverified update-signature compatibility; release now includes signer certificate details.
 - Validation pending: local JDK is absent and Debian package mirrors are unreachable; use the branch GitHub Actions JDK 17 build/test workflow before publishing.
+
+- Android/JVM/native/lint/FFmpeg validation passed on commit `789167c` in GitHub Actions run `48980982190`; the configured CI JDK 17 path worked.
+- Host Main10/AVC/range fixture verification passed in run `48980982228`; these are host-generated fixtures, not device exports.
+- Host production GLSL pixel checks passed in run `48980982186`; these are host-only render comparisons.
+- No Android emulator or physical device execution was available in these runs; device export behavior remains UNVERIFIED.
+- Requesting a unique prerelease APK build from the same tested source; signing compatibility with previously installed beta builds remains unverified.

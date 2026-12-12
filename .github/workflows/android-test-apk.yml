@@ -49,8 +49,23 @@ jobs:
       - name: Compile app and native code, then run JVM tests
         shell: bash
         run: |
-          set -o pipefail
-          ./gradlew --no-daemon --stacktrace :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:externalNativeBuildDebug :app:testDebugUnitTest 2>&1 | tee gradle-build.log
+          set -uo pipefail
+          : > gradle-build.log
+          for attempt in 1 2 3; do
+            attempt_log="gradle-build-attempt-${attempt}.log"
+            set +e
+            ./gradlew --no-daemon --stacktrace :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:externalNativeBuildDebug :app:testDebugUnitTest 2>&1 | tee "$attempt_log"
+            status=${PIPESTATUS[0]}
+            set -e
+            cat "$attempt_log" >> gradle-build.log
+            if [ "$status" -eq 0 ]; then exit 0; fi
+            if [ "$attempt" -ge 3 ] || ! grep -Eiq 'HTTP (429|5[0-9][0-9])|status code (429|5[0-9][0-9])|temporarily unavailable|connection reset|read timed out|temporary failure in name resolution' "$attempt_log"; then
+              exit "$status"
+            fi
+            delay=$((10 * attempt))
+            echo "Transient dependency/network failure detected; retrying Gradle once after ${delay}s (attempt ${attempt}/3)."
+            sleep "$delay"
+          done
 
       - name: Surface Gradle failure details
         if: failure()

@@ -32,7 +32,7 @@ import java.nio.IntBuffer
 @RunWith(AndroidJUnit4::class)
 class SdrMain10EglCodecSpikeTest {
     private companion object { const val EGL_OPENGL_ES3_BIT_KHR = 0x0040 }
-    @Test fun syntheticSdrRampThroughQueriedMain10SurfaceEncoder() = runExperiment(main10 = true)
+    @Test fun syntheticSdrRampThroughQueriedMain10SurfaceEncoder() { runExperiment(main10 = true) }
 
     @Test fun pairedEightBitControlUsesTheSameEglEncodeDecodePath() {
         val tenBit = runExperiment(main10 = true)

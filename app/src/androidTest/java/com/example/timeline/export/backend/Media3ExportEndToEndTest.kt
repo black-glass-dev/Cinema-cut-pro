@@ -35,7 +35,7 @@ import com.example.timeline.media.MediaMetadata
 import com.example.timeline.media.NativeColorEngine
 import com.example.timeline.media.VideoStreamInfo
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -182,15 +182,18 @@ class Media3ExportEndToEndTest {
                 val cancelJob = ExportJob(UUID.randomUUID().toString(), ungradedProject.id, cancelSettings,
                     outputUri = cancellationOutput.absolutePath)
                 assertTrue(backend.prepare(cancelJob))
-                lateinit var renderTask: Job
-                renderTask = launch(start = CoroutineStart.LAZY) {
-                    backend.render(cancelJob) { progress ->
-                        if (progress.currentStage == "Encoding MP4") renderTask.cancel()
+                val renderWasCancelled = coroutineScope {
+                    lateinit var renderTask: kotlinx.coroutines.Job
+                    renderTask = launch(start = CoroutineStart.LAZY) {
+                        backend.render(cancelJob) { progress ->
+                            if (progress.currentStage == "Encoding MP4") renderTask.cancel()
+                        }
                     }
+                    renderTask.start()
+                    renderTask.join()
+                    renderTask.isCancelled
                 }
-                renderTask.start()
-                renderTask.join()
-                assertTrue("Backend render coroutine should be cancelled after Media3 encoding starts", renderTask.isCancelled)
+                assertTrue("Backend render coroutine should be cancelled after Media3 encoding starts", renderWasCancelled)
                 assertFalse("Cancelled backend render left app-owned staging output", cancellationOutput.exists())
                 assertTrue("Existing user/project file was removed by cancellation cleanup", userSentinel.isFile)
                 assertTrue("Existing user/project file was modified by cancellation cleanup", sentinelBytes.contentEquals(userSentinel.readBytes()))

@@ -11,8 +11,8 @@ permissions:
 
 jobs:
   arm64-emulator:
-    name: Media3 preview update invariants (ARM64 emulator)
-    runs-on: ubuntu-24.04-arm
+    name: Media3 preview update invariants (ARM64 guest emulator)
+    runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7.0.1

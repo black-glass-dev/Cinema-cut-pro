@@ -46,7 +46,7 @@ struct Renderer {
   glDrawArrays(GL_TRIANGLES,0,3); GLenum e=glGetError();require(e==GL_NO_ERROR,"glDrawArrays error "+std::to_string(e));
  }
  std::vector<float> pixel(){float p[4];glReadPixels(0,0,1,1,GL_RGBA,GL_FLOAT,p);return {p,p+4};}
- void check(const std::string& label,const std::vector<float>& expected,float tol=.001f){auto a=pixel();for(int i=0;i<3;i++)require(std::abs(a[i]-expected[i])<=tol,label+" channel "+std::to_string(i)+" actual="+std::to_string(a[i])+" expected="+std::to_string(expected[i]));std::cout<<label<<" RGBA="<<a[0]<<","<<a[1]<<","<<a[2]<<","<<a[3]<<" tol="<<tol<<"\n";}
+ void check(const std::string& label,const std::vector<float>& expected,float tol=.001f){auto a=pixel();for(int i=0;i<3;i++)require(std::abs(a[i]-expected[i])<=tol,label+" channel "+std::to_string(i)+" actual="+std::to_string(a[i])+" expected="+std::to_string(expected[i]));std::cout<<label<<" RGBA="<<a[0]<<","<<a[1]<<","<<a[2]<<","<<a[3]<<" tol="<<tol<<"\n";std::cout<<"::notice title=Host GPU pixel result::"<<label<<" actualRGBA="<<a[0]<<","<<a[1]<<","<<a[2]<<","<<a[3]<<" expectedRGB="<<expected[0]<<","<<expected[1]<<","<<expected[2]<<" tolerance="<<tol<<"\n";}
 };
 static float slog3(float v){float c=v*1023.f;return c<171.2102946929f?(c-95.f)*.01125f/(171.2102946929f-95.f):.19f*std::pow(10.f,(c-420.f)/261.5f)-.01f;}
 static float oetf(float x){x=std::max(x,0.f);return x<.018f?4.5f*x:1.099f*std::pow(x,.45f)-.099f;}

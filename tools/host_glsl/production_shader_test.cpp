@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+static std::vector<std::string> pixelSummaries;
 static void require(bool ok, const std::string& message) { if (!ok) throw std::runtime_error(message); }
 static std::string readFile(const char* path) { std::ifstream f(path); require(bool(f), std::string("cannot read ")+path); return {std::istreambuf_iterator<char>(f), {}}; }
 static GLuint compile(GLenum type, const std::string& src) {
@@ -47,7 +48,7 @@ struct Renderer {
   glDrawArrays(GL_TRIANGLES,0,3); GLenum e=glGetError();require(e==GL_NO_ERROR,"glDrawArrays error "+std::to_string(e));
  }
  std::vector<float> pixel(){float p[4];glReadPixels(0,0,1,1,GL_RGBA,GL_FLOAT,p);return {p,p+4};}
- void check(const std::string& label,const std::vector<float>& expected,float tol=.001f){auto a=pixel();for(int i=0;i<3;i++)require(std::abs(a[i]-expected[i])<=tol,label+" channel "+std::to_string(i)+" actual="+std::to_string(a[i])+" expected="+std::to_string(expected[i]));std::cout<<label<<" RGBA="<<a[0]<<","<<a[1]<<","<<a[2]<<","<<a[3]<<" tol="<<tol<<"\n";std::cout<<"::notice title=Host GPU pixel result::"<<label<<" actualRGBA="<<a[0]<<","<<a[1]<<","<<a[2]<<","<<a[3]<<" expectedRGB="<<expected[0]<<","<<expected[1]<<","<<expected[2]<<" tolerance="<<tol<<"\n";}
+ void check(const std::string& label,const std::vector<float>& expected,float tol=.001f){auto a=pixel();for(int i=0;i<3;i++)require(std::abs(a[i]-expected[i])<=tol,label+" channel "+std::to_string(i)+" actual="+std::to_string(a[i])+" expected="+std::to_string(expected[i]));std::ostringstream line;line<<label<<" actualRGBA="<<a[0]<<","<<a[1]<<","<<a[2]<<","<<a[3]<<" expectedRGB="<<expected[0]<<","<<expected[1]<<","<<expected[2]<<" tolerance="<<tol;pixelSummaries.push_back(line.str());std::cout<<line.str()<<"\n";}
 };
 static float slog3(float v){float c=v*1023.f;return c<171.2102946929f?(c-95.f)*.01125f/(171.2102946929f-95.f):.19f*std::pow(10.f,(c-420.f)/261.5f)-.01f;}
 static float oetf(float x){x=std::max(x,0.f);return x<.018f?4.5f*x:1.099f*std::pow(x,.45f)-.099f;}
@@ -74,5 +75,6 @@ int main(int argc,char**argv){try{
  float x=420.f/1023.f,y=500.f/1023.f,z=590.f/1023.f;r.defaults(x,y,z,1,true,true,1);F(r.program,"uSaturation",0);glDrawArrays(GL_TRIANGLES,0,3);float l=.2126f*slog3(x)+.7152f*slog3(y)+.0722f*slog3(z);float o=oetf(l);r.check("transform-plus-grade",{o,o,o},.001f);
  r.defaults(.8f,.3f,.1f,1,true,false);I(r.program,"uLutEnabled",1);F(r.program,"uLutIntensity",1);F(r.program,"uLutSize",2);glDrawArrays(GL_TRIANGLES,0,3);r.check("constant-3d-lut",{.25f,.5f,.75f},.001f);
  r.defaults(.8f,.8f,.8f,1,false,true,4);I(r.program,"uToneMappingMode",1);glDrawArrays(GL_TRIANGLES,0,3);float m=eotf(.8f);m=m/(1+m);float t=oetf(m);r.check("simple-tone-map",{t,t,t},.001f);
- std::cout<<"HOST_GPU_ASSERTIONS=PASS (RGBA32F input/output; normalized full-range signal vectors; matrices disabled except identity; tolerance <=0.006 for 8-bit S-Log3 samples)\n";eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);eglDestroyContext(d,c);eglDestroySurface(d,s);eglTerminate(d);return 0;
+ std::cout<<"::notice title=Host GPU complete pixel vector::";for(size_t i=0;i<pixelSummaries.size();i++)std::cout<<(i?" | ":"")<<pixelSummaries[i];std::cout<<"\n";
+ std::cout<<"HOST_GPU_ASSERTIONS=PASS (RGBA32F input/output; normalized full-range signal vectors; synthetic and Sony/ACES matrices enabled in dedicated vectors; tolerance <=0.006 for 8-bit S-Log3 samples)\n";eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);eglDestroyContext(d,c);eglDestroySurface(d,s);eglTerminate(d);return 0;
  }catch(const std::exception&e){std::cerr<<"HOST_GPU_ASSERTIONS=FAIL: "<<e.what()<<"\n";return 1;}}

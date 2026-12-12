@@ -1,0 +1,68 @@
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl3.h>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+static void require(bool ok, const std::string& message) { if (!ok) throw std::runtime_error(message); }
+static std::string readFile(const char* path) { std::ifstream f(path); require(bool(f), std::string("cannot read ")+path); return {std::istreambuf_iterator<char>(f), {}}; }
+static GLuint compile(GLenum type, const std::string& src) {
+  GLuint s=glCreateShader(type); const char* p=src.c_str(); glShaderSource(s,1,&p,nullptr); glCompileShader(s);
+  GLint ok=0; glGetShaderiv(s,GL_COMPILE_STATUS,&ok); if(!ok){ GLint n=0; glGetShaderiv(s,GL_INFO_LOG_LENGTH,&n); std::string log(n,'\0'); glGetShaderInfoLog(s,n,nullptr,log.data()); throw std::runtime_error("GLSL compile failed: "+log); } return s;
+}
+static GLint loc(GLuint p,const char* n) { GLint l=glGetUniformLocation(p,n); require(l>=0,std::string("required active uniform missing: ")+n); return l; }
+static void I(GLuint p,const char*n,int v){glUniform1i(loc(p,n),v);} static void F(GLuint p,const char*n,float v){glUniform1f(loc(p,n),v);}
+struct Renderer {
+ GLuint program=0, input=0, lut=0, curve=0, out=0, fbo=0, vao=0, positionBuffer=0, texcoordBuffer=0;
+ Renderer(const std::string& vs,const std::string& fs) {
+  GLuint v=compile(GL_VERTEX_SHADER,vs), f=compile(GL_FRAGMENT_SHADER,fs); program=glCreateProgram(); glAttachShader(program,v); glAttachShader(program,f); glLinkProgram(program);
+  GLint ok=0; glGetProgramiv(program,GL_LINK_STATUS,&ok); if(!ok){GLint n=0;glGetProgramiv(program,GL_INFO_LOG_LENGTH,&n);std::string log(n,'\0');glGetProgramInfoLog(program,n,nullptr,log.data());throw std::runtime_error("program link failed: "+log);} glUseProgram(program);
+  glGenVertexArrays(1,&vao);glBindVertexArray(vao); glViewport(0,0,1,1);
+  const GLfloat positions[]={-1.f,-1.f,0.f,1.f, 3.f,-1.f,0.f,1.f, -1.f,3.f,0.f,1.f};const GLfloat coords[]={.5f,.5f,0.f,0.f, .5f,.5f,0.f,0.f, .5f,.5f,0.f,0.f};
+  glGenBuffers(1,&positionBuffer);glBindBuffer(GL_ARRAY_BUFFER,positionBuffer);glBufferData(GL_ARRAY_BUFFER,sizeof(positions),positions,GL_STATIC_DRAW);GLint pos=glGetAttribLocation(program,"aFramePosition");require(pos>=0,"production vertex position attribute is inactive");glEnableVertexAttribArray(pos);glVertexAttribPointer(pos,4,GL_FLOAT,GL_FALSE,0,nullptr);
+  glGenBuffers(1,&texcoordBuffer);glBindBuffer(GL_ARRAY_BUFFER,texcoordBuffer);glBufferData(GL_ARRAY_BUFFER,sizeof(coords),coords,GL_STATIC_DRAW);GLint uv=glGetAttribLocation(program,"aTexCoords");require(uv>=0,"production vertex texcoord attribute is inactive");glEnableVertexAttribArray(uv);glVertexAttribPointer(uv,4,GL_FLOAT,GL_FALSE,0,nullptr);
+  glGenTextures(1,&input);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,input);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+  // Inputs/output use RGBA32F to avoid quantization obscuring shader math.
+  float pixel[4]={0,0,0,1};glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,1,1,0,GL_RGBA,GL_FLOAT,pixel);I(program,"texSampler",0);
+  glGenTextures(1,&lut);glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_3D,lut);glTexParameteri(GL_TEXTURE_3D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_3D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+  float cube[32];for(int i=0;i<8;i++){cube[i*4]=.25f;cube[i*4+1]=.5f;cube[i*4+2]=.75f;cube[i*4+3]=1.f;} glTexImage3D(GL_TEXTURE_3D,0,GL_RGBA32F,2,2,2,0,GL_RGBA,GL_FLOAT,cube);I(program,"uLutTexture",1);
+  glGenTextures(1,&curve);glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,curve);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);unsigned char px[4]={0,0,0,255};glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,px);I(program,"uCurveTexture",2);
+  glGenTextures(1,&out);glBindTexture(GL_TEXTURE_2D,out);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,1,1,0,GL_RGBA,GL_FLOAT,nullptr);glGenFramebuffers(1,&fbo);glBindFramebuffer(GL_FRAMEBUFFER,fbo);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,out,0);require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"RGBA32F framebuffer incomplete");
+  I(program,"uInMatEnabled",0);I(program,"uOutMatEnabled",0);for(int r=0;r<3;r++)for(int c=0;c<3;c++){F(program,("uInMat"+std::to_string(r)+std::to_string(c)).c_str(),r==c?1.f:0.f);F(program,("uOutMat"+std::to_string(r)+std::to_string(c)).c_str(),r==c?1.f:0.f);}
+ }
+ void defaults(float r,float g,float b,float a,bool grade,bool transform,int logType=0){
+  glUseProgram(program);glActiveTexture(GL_TEXTURE0);float v[4]={r,g,b,a};glBindTexture(GL_TEXTURE_2D,input);glTexSubImage2D(GL_TEXTURE_2D,0,0,0,1,1,GL_RGBA,GL_FLOAT,v);
+  I(program,"uGradeEnabled",grade);I(program,"uColorTransformEnabled",transform);I(program,"uInputLogType",logType);I(program,"uOutputColorSpace",0);I(program,"uToneMappingMode",0);
+  const char* ints[]={"uInMatEnabled","uOutMatEnabled","uLutEnabled","uLutPlacement","uRgbCurvesEnabled","uLumaCurveEnabled","uHueCurvesEnabled","uSaturationCurvesEnabled","uQualEnabled","uQualShowMatte","uQualInvert"};for(auto n:ints)I(program,n,0);
+  // These values are the neutral values expected by the actual shader; remaining floats default to zero.
+  GLint count=0;glGetProgramiv(program,GL_ACTIVE_UNIFORMS,&count);for(GLint i=0;i<count;i++){char name[256];GLsizei len=0;GLint size=0;GLenum type=0;glGetActiveUniform(program,i,sizeof(name),&len,&size,&type,name);std::string n(name);GLint l=glGetUniformLocation(program,n.c_str());if(l<0)continue;if(type==GL_FLOAT){float x=0; if(n=="uExposure"||n=="uSaturation"||n=="uQualSat"||n=="uGammaR"||n=="uGammaG"||n=="uGammaB"||n=="uGainR"||n=="uGainG"||n=="uGainB"||n=="uChannelMultiplierR"||n=="uChannelMultiplierG"||n=="uChannelMultiplierB"||n=="uChannelMixerRR"||n=="uChannelMixerGG"||n=="uChannelMixerBB")x=1; if(n=="uShadowLumaMax")x=.33f;if(n=="uHighlightLumaMin")x=.66f;if(n=="uHighlightLumaMax")x=1;if(n=="uLutSize")x=2;if(n.rfind("uLutDomainMax",0)==0)x=1;if(n=="uResolutionX"||n=="uResolutionY")x=1;glUniform1f(l,x);} else if(type==GL_INT||type==GL_BOOL){bool known=false;for(auto q:ints)if(n==q)known=true;if(!known&&n!="uGradeEnabled"&&n!="uColorTransformEnabled"&&n!="uInputLogType"&&n!="uOutputColorSpace"&&n!="uToneMappingMode")glUniform1i(l,0);}}
+  glDrawArrays(GL_TRIANGLES,0,3); GLenum e=glGetError();require(e==GL_NO_ERROR,"glDrawArrays error "+std::to_string(e));
+ }
+ std::vector<float> pixel(){float p[4];glReadPixels(0,0,1,1,GL_RGBA,GL_FLOAT,p);return {p,p+4};}
+ void check(const std::string& label,const std::vector<float>& expected,float tol=.001f){auto a=pixel();for(int i=0;i<3;i++)require(std::abs(a[i]-expected[i])<=tol,label+" channel "+std::to_string(i)+" actual="+std::to_string(a[i])+" expected="+std::to_string(expected[i]));std::cout<<label<<" RGBA="<<a[0]<<","<<a[1]<<","<<a[2]<<","<<a[3]<<" tol="<<tol<<"\n";}
+};
+static float slog3(float v){float c=v*1023.f;return c<171.2102946929f?(c-95.f)*.01125f/(171.2102946929f-95.f):.19f*std::pow(10.f,(c-420.f)/261.5f)-.01f;}
+static float oetf(float x){x=std::max(x,0.f);return x<.018f?4.5f*x:1.099f*std::pow(x,.45f)-.099f;}
+static float eotf(float x){return x<.081f?x/4.5f:std::pow((x+.099f)/1.099f,1.f/.45f);}
+int main(int argc,char**argv){try{
+ require(argc==3,"usage: production_shader_test vertex.glsl fragment.glsl");
+ auto getProc=(PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");require(getProc,"eglGetPlatformDisplayEXT unavailable");EGLDisplay d=getProc(EGL_PLATFORM_SURFACELESS_MESA,EGL_DEFAULT_DISPLAY,nullptr);EGLint major,minor;require(d!=EGL_NO_DISPLAY&&eglInitialize(d,&major,&minor),"surfaceless EGL initialize failed");require(eglBindAPI(EGL_OPENGL_ES_API),"eglBindAPI GLES failed");
+ EGLint ca[]={EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT,EGL_NONE};EGLConfig cfg;EGLint n;require(eglChooseConfig(d,ca,&cfg,1,&n)&&n,"no GLES3 EGL config");EGLint pa[]={EGL_WIDTH,1,EGL_HEIGHT,1,EGL_NONE};EGLSurface s=eglCreatePbufferSurface(d,cfg,pa);EGLint xa[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};EGLContext c=eglCreateContext(d,cfg,EGL_NO_CONTEXT,xa);require(s!=EGL_NO_SURFACE&&c!=EGL_NO_CONTEXT&&eglMakeCurrent(d,s,s,c),"EGL GLES3 context failed");std::cout<<"EGL "<<major<<"."<<minor<<" GL="<<glGetString(GL_VERSION)<<" renderer="<<glGetString(GL_RENDERER)<<"\n";
+ std::string vs=readFile(argv[1]),fs=readFile(argv[2]);Renderer r(vs,fs);
+ r.defaults(.31f,.42f,.53f,.67f,false,false);r.check("identity-float",{.31f,.42f,.53f},.0005f);
+ r.defaults(.31f,.42f,.53f,.67f,false,true,0);I(r.program,"uInMatEnabled",1);I(r.program,"uOutMatEnabled",1);r.check("enabled-identity-matrices",{.31f,.42f,.53f},.0005f);
+ F(r.program,"uInMat00",0);F(r.program,"uInMat01",1);F(r.program,"uInMat10",1);F(r.program,"uInMat11",0);r.check("input-matrix-row-direction",{.42f,.31f,.53f},.0005f);
+ bool absentRejected=false;try{loc(r.program,"uDefinitelyMissingUniform");}catch(const std::runtime_error&){absentRejected=true;}require(absentRejected,"missing required uniform was not rejected");std::cout<<"missing-uniform failure-path=REJECTED (no silent identity substitution)\\n";
+ for(int code:{24,43,105,180,235}){float x=code/255.f;r.defaults(x,x,x,1,false,true,1);float y=oetf(slog3(x));r.check("slog3-gray-8bit-in="+std::to_string(code),{y,y,y},.006f);}
+ r.defaults(.8f,.3f,.1f,1,true,false);F(r.program,"uSaturation",0);glDrawArrays(GL_TRIANGLES,0,3);float lum=.2126f*.8f+.7152f*.3f+.0722f*.1f;r.check("creative-saturation-zero",{lum,lum,lum},.001f);
+ float x=420.f/1023.f,y=500.f/1023.f,z=590.f/1023.f;r.defaults(x,y,z,1,true,true,1);F(r.program,"uSaturation",0);glDrawArrays(GL_TRIANGLES,0,3);float l=.2126f*slog3(x)+.7152f*slog3(y)+.0722f*slog3(z);float o=oetf(l);r.check("transform-plus-grade",{o,o,o},.001f);
+ r.defaults(.8f,.3f,.1f,1,true,false);I(r.program,"uLutEnabled",1);F(r.program,"uLutIntensity",1);F(r.program,"uLutSize",2);glDrawArrays(GL_TRIANGLES,0,3);r.check("constant-3d-lut",{.25f,.5f,.75f},.001f);
+ r.defaults(.8f,.8f,.8f,1,false,true,4);I(r.program,"uToneMappingMode",1);glDrawArrays(GL_TRIANGLES,0,3);float m=eotf(.8f);m=m/(1+m);float t=oetf(m);r.check("simple-tone-map",{t,t,t},.001f);
+ std::cout<<"HOST_GPU_ASSERTIONS=PASS (RGBA32F input/output; normalized full-range signal vectors; matrices disabled except identity; tolerance <=0.006 for 8-bit S-Log3 samples)\n";eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);eglDestroyContext(d,c);eglDestroySurface(d,s);eglTerminate(d);return 0;
+ }catch(const std::exception&e){std::cerr<<"HOST_GPU_ASSERTIONS=FAIL: "<<e.what()<<"\n";return 1;}}

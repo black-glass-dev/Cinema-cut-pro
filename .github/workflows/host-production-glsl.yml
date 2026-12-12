@@ -1,0 +1,27 @@
+name: Headless production GLSL pixel checks
+
+on:
+  push:
+    branches:
+      - arena/a2d6ebb0-cinema-cut-pro
+      - 'arena/*-cinema-cut-pro'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mesa-llvmpipe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install headless Mesa EGL and GLES development/runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y g++ libegl1-mesa-dev libgles2-mesa-dev mesa-utils
+      - name: Compile/link and render actual production GLSL with surfaceless llvmpipe
+        env:
+          EGL_PLATFORM: surfaceless
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: python3 tools/host_glsl/extract_and_run.py

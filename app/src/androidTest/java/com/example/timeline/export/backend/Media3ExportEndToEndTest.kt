@@ -34,6 +34,9 @@ import com.example.timeline.media.MediaAssetType
 import com.example.timeline.media.MediaMetadata
 import com.example.timeline.media.NativeColorEngine
 import com.example.timeline.media.VideoStreamInfo
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -158,6 +161,34 @@ class Media3ExportEndToEndTest {
             assertTrue("Creative grade did not visibly change decoded center patch: plain=${plainFrame.contentToString()} graded=${gradedFrame.contentToString()}", delta >= 24)
             assertOutputReadable(ungradedOutput, width, height, expectedSamplesAtLeast = 20, expectedMime = sourceMime)
             assertOutputReadable(gradedOutput, width, height, expectedSamplesAtLeast = 20, expectedMime = sourceMime)
+
+            // Cancel the actual backend coroutine after its encoding stage begins. Only its unique
+            // app-owned staging path may be removed; a neighboring pre-existing sentinel is user data.
+            val cancellationOutput = File(outputDirectory, "integration-${UUID.randomUUID()}-cancel.mp4")
+            val userSentinel = File(outputDirectory, "preserve-${UUID.randomUUID()}.keep")
+            val sentinelBytes = "existing user/project data".toByteArray()
+            userSentinel.writeBytes(sentinelBytes)
+            try {
+                val cancelSettings = settings.copy(exportId = UUID.randomUUID().toString())
+                assertTrue(backend.validate(cancelSettings, ungradedProject).isValid)
+                val cancelJob = ExportJob(UUID.randomUUID().toString(), ungradedProject.id, cancelSettings,
+                    outputUri = cancellationOutput.absolutePath)
+                assertTrue(backend.prepare(cancelJob))
+                lateinit var renderTask: Job
+                renderTask = launch(start = CoroutineStart.LAZY) {
+                    backend.render(cancelJob) { progress ->
+                        if (progress.currentStage == "Encoding MP4") renderTask.cancel()
+                    }
+                }
+                renderTask.start()
+                renderTask.join()
+                assertTrue("Backend render coroutine should be cancelled after Media3 encoding starts", renderTask.isCancelled)
+                assertFalse("Cancelled backend render left app-owned staging output", cancellationOutput.exists())
+                assertTrue("Existing user/project file was removed by cancellation cleanup", userSentinel.isFile)
+                assertTrue("Existing user/project file was modified by cancellation cleanup", sentinelBytes.contentEquals(userSentinel.readBytes()))
+            } finally {
+                userSentinel.delete()
+            }
 
             // Failure/cleanup case: the validated source becomes inaccessible only after prepare.
             // render must fail and remove only its unique app-owned staging output.

@@ -15,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.timeline.media.NativeColorEngine
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeNoException
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -31,8 +32,20 @@ import java.nio.IntBuffer
 @RunWith(AndroidJUnit4::class)
 class SdrMain10EglCodecSpikeTest {
     private companion object { const val EGL_OPENGL_ES3_BIT_KHR = 0x0040 }
-    @Test fun syntheticSdrRampThroughQueriedMain10SurfaceEncoder() {
-        val tag = "SdrMain10Spike"
+    @Test fun syntheticSdrRampThroughQueriedMain10SurfaceEncoder() = runExperiment(main10 = true)
+
+    @Test fun pairedEightBitControlUsesTheSameEglEncodeDecodePath() {
+        val tenBit = runExperiment(main10 = true)
+        val eightBit = runExperiment(main10 = false)
+        assertEquals("Paired arms must sample identical ramp reference points", tenBit.referenceValues, eightBit.referenceValues)
+        assertEquals("Paired arms must sample identical patch locations", tenBit.patchValues.size, eightBit.patchValues.size)
+        Log.i("SdrMain10Spike", "paired comparison: Main10Decoded=${tenBit.rampValues} Main8ControlDecoded=${eightBit.rampValues} Main10MaxError=${tenBit.rampMaxError} Main8MaxError=${eightBit.rampMaxError} Main10Unique=${tenBit.uniqueRampSamples} Main8Unique=${eightBit.uniqueRampSamples} patchLumaMain10=${tenBit.patchValues} patchLumaMain8=${eightBit.patchValues}; codec compression and quantization differ; no dither assumption")
+    }
+
+    private fun runExperiment(main10: Boolean): DecodedMeasurements {
+        val tag = if (main10) "SdrMain10Spike" else "SdrMain8Control"
+        val profile = if (main10) MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 else MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+        val expectedDepth = if (main10) 10 else 8
         val width = 320
         val height = 240
         val fps = 24
@@ -40,16 +53,16 @@ class SdrMain10EglCodecSpikeTest {
             info.isEncoder && runCatching {
                 val caps = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)
                 caps.colorFormats.contains(MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface) &&
-                    caps.profileLevels.any { it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 } &&
+                    caps.profileLevels.any { it.profile == profile } &&
                     caps.videoCapabilities?.areSizeAndRateSupported(width, height, fps.toDouble()) == true
             }.getOrDefault(false)
         }
-        assumeTrue("No queried HEVC Main10 surface encoder supports ${width}x${height}@${fps}.", codec != null)
+        assumeTrue("No queried HEVC ${if (main10) "Main10" else "Main 8-bit"} surface encoder supports ${width}x${height}@${fps}.", codec != null)
         val selected = requireNotNull(codec)
         val capabilities = selected.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)
         Log.i(tag, "advertised codec=${selected.name} profileLevels=${capabilities.profileLevels.joinToString { "${it.profile}:${it.level}" }} surfaceInput=true sizeRate=${capabilities.videoCapabilities?.areSizeAndRateSupported(width, height, fps.toDouble()) == true}")
 
-        val output = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "sdr-main10-egl-spike.mp4")
+        val output = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "sdr-${if (main10) "main10" else "main8-control"}-egl-spike.mp4")
         var encoder: MediaCodec? = null
         var muxer: MediaMuxer? = null
         var eglDisplay = EGL14.EGL_NO_DISPLAY
@@ -61,11 +74,12 @@ class SdrMain10EglCodecSpikeTest {
         var eosReached = false
         val info = MediaCodec.BufferInfo()
         var sampleCount = 0
+        var finalMeasurement: DecodedMeasurements? = null
         try {
             output.delete()
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10)
+                setInteger(MediaFormat.KEY_PROFILE, profile)
                 setInteger(MediaFormat.KEY_BIT_RATE, 1_000_000)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
@@ -96,7 +110,7 @@ class SdrMain10EglCodecSpikeTest {
             val attrs = intArrayOf(
                 EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
                 EGL14.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
-                EGL14.EGL_RED_SIZE, 10, EGL14.EGL_GREEN_SIZE, 10, EGL14.EGL_BLUE_SIZE, 10,
+                EGL14.EGL_RED_SIZE, expectedDepth, EGL14.EGL_GREEN_SIZE, expectedDepth, EGL14.EGL_BLUE_SIZE, expectedDepth,
                 EGL14.EGL_ALPHA_SIZE, 2, EGL14.EGL_NONE
             )
             assumeTrue("No EGL window config with at least 10-bit RGB channels", EGL14.eglChooseConfig(display, attrs, 0, configs, 0, configs.size, count, 0) && count[0] > 0)
@@ -106,8 +120,8 @@ class SdrMain10EglCodecSpikeTest {
                 check(EGL14.eglGetConfigAttrib(display, config, attr, value, 0))
                 value[0]
             }
-            assumeTrue("Chosen EGL channel bits are below RGB10: $actualBits", actualBits.take(3).all { it >= 10 })
-            Log.i(tag, "EGL version=${versions[0]}.${versions[1]} configRGBAbits=$actualBits requestedRGB10=true")
+            assumeTrue("Chosen EGL channel bits are below required RGB${expectedDepth}: $actualBits", actualBits.take(3).all { it >= expectedDepth })
+            Log.i(tag, "EGL arm=${if (main10) "Main10" else "8-bit control"} version=${versions[0]}.${versions[1]} configRGBAbits=$actualBits requestedRGB${expectedDepth}=true")
             val contextAttrs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
             eglContext = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT, contextAttrs, 0)
             assumeTrue("EGL context creation failed", eglContext != EGL14.EGL_NO_CONTEXT)
@@ -130,10 +144,11 @@ class SdrMain10EglCodecSpikeTest {
                 GLES20.glEnableVertexAttribArray(position)
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                 if (frame == 0) {
-                    observedEglDistinctRedLevels = readRgb10DistinctRedLevels(width, height)
-                    Log.i(tag, "EGL surface RGB10 readback distinct horizontal red levels=${observedEglDistinctRedLevels ?: "unavailable"} (8-bit bottleneck threshold is <=256)")
-                    if (observedEglDistinctRedLevels != null) check(observedEglDistinctRedLevels!! > 256) {
-                        "EGL input-surface readback shows at most 8-bit distinct levels: $observedEglDistinctRedLevels"
+                    observedEglDistinctRedLevels = if (main10) readRgb10DistinctRedLevels(width, height) else readRgb8DistinctRedLevels(width, height)
+                    Log.i(tag, "EGL input readback arm=${if (main10) "10-bit" else "8-bit control"} distinct horizontal red levels=${observedEglDistinctRedLevels ?: "unavailable"}")
+                    if (observedEglDistinctRedLevels != null) {
+                        if (main10) check(observedEglDistinctRedLevels > 256) { "10-bit EGL readback shows at most 8-bit levels: $observedEglDistinctRedLevels" }
+                        else check(observedEglDistinctRedLevels <= 256) { "8-bit EGL control unexpectedly exceeds 256 code levels: $observedEglDistinctRedLevels" }
                     }
                 }
                 EGLExt.eglPresentationTimeANDROID(display, eglSurface, frame * 1_000_000_000L / fps)
@@ -166,8 +181,12 @@ class SdrMain10EglCodecSpikeTest {
             val probe = NativeColorEngine.nativeProbeFile(output.absolutePath)?.let(::JSONObject)
                 ?: error("Native output probe returned no result")
             Log.i(tag, "nativeSpsAndColorProbe=$probe")
-            check(probe.optInt("spsLumaDepth") == 10 && probe.optInt("spsChromaDepth") == 10) {
-                "Output SPS is not independently confirmed 10/10: $probe"
+            val expectedProfileIdc = if (main10) 2 else 1
+            check(probe.optInt("codecProfileIdc") == expectedProfileIdc) {
+                "Output SPS profile IDC ${probe.optInt("codecProfileIdc")} does not match requested ${if (main10) "Main10" else "Main"}: $probe"
+            }
+            check(probe.optInt("spsLumaDepth") == expectedDepth && probe.optInt("spsChromaDepth") == expectedDepth) {
+                "Output SPS is not independently confirmed ${expectedDepth}/${expectedDepth}: $probe"
             }
             check(probe.optInt("primaries") == 1 && probe.optInt("transfer") == 1 &&
                 probe.optInt("matrix") == 1 && probe.optInt("range") == 1) {
@@ -176,10 +195,11 @@ class SdrMain10EglCodecSpikeTest {
             check(!probe.optBoolean("masteringDisplay", false) && probe.optInt("maxCll", 0) == 0) {
                 "Unexpected HDR metadata on SDR experiment output: $probe"
             }
-            val decoded = decodeRampAndPatches(output)
+            val decoded = decodeRampAndPatches(output, expectedDepth)
+            finalMeasurement = decoded
             check(decoded.rampMaxError <= 24) { "Decoded luma ramp differs from limited-range reference by ${decoded.rampMaxError} codes: ${decoded.rampValues}" }
             check(decoded.uniqueRampSamples >= 8) { "Decoded ramp has too few distinct values: ${decoded.rampValues}" }
-            Log.i(tag, "precision evidence: EGL.configRGBAbits=$actualBits EGL.inputReadbackDistinctRed=${observedEglDistinctRedLevels ?: "unavailable"}; codecInput=surface (no directly measurable bit depth); SPS.luma=${probe.optInt("spsLumaDepth")} SPS.chroma=${probe.optInt("spsChromaDepth")}; decoder.imageFormat=${decoded.imageFormat} decoder.YPlaneBits=${decoded.planeBits}; decodedRamp8bit=${decoded.rampValues} reference8bit=${decoded.referenceValues} maxError=${decoded.rampMaxError} unique=${decoded.uniqueRampSamples}; decodedPatchY8bit=${decoded.patchValues}; normalized range=limited 16..235; dithering=not assumed or measured; compression=lossy HEVC 4:2:0, affects all values and chroma patches; SPS/input config does not prove grading-path precision")
+            Log.i(tag, "precision evidence arm=${if (main10) "Main10 candidate" else "paired Main 8-bit control"}: EGL.configRGBAbits=$actualBits EGL.inputReadbackDistinctRed=${observedEglDistinctRedLevels ?: "unavailable"}; codecInput=surface (no directly measurable bit depth); SPS.luma=${probe.optInt("spsLumaDepth")} SPS.chroma=${probe.optInt("spsChromaDepth")}; decoder.imageFormat=${decoded.imageFormat} decoder.YPlaneBits=${decoded.planeBits}; decodedRamp8bit=${decoded.rampValues} reference8bit=${decoded.referenceValues} maxError=${decoded.rampMaxError} unique=${decoded.uniqueRampSamples}; decodedPatchY8bit=${decoded.patchValues}; normalized range=limited 16..235; dithering=not assumed or measured; compression=lossy HEVC 4:2:0, affects all values and chroma patches; SPS/input config does not prove grading-path precision")
         } catch (unsupported: UnsupportedOperationException) {
             assumeNoException("Codec/EGL configuration unsupported on this device", unsupported)
         } finally {
@@ -196,11 +216,22 @@ class SdrMain10EglCodecSpikeTest {
             muxer?.release()
             output.delete()
         }
+        return requireNotNull(finalMeasurement) { "Experiment completed without decoded-pixel measurements" }
     }
 
-    private data class DecodedMeasurements(val imageFormat: Int, val planeBits: Int, val rampValues: List<Int>, val referenceValues: List<Int>, val rampMaxError: Int, val uniqueRampSamples: Int, val patchValues: List<Int>)
+    private fun readRgb8DistinctRedLevels(width: Int, height: Int): Int? {
+        var err = GLES20.glGetError(); var attempts = 0
+        while (err != GLES20.GL_NO_ERROR && attempts++ < 8) err = GLES20.glGetError()
+        if (err != GLES20.GL_NO_ERROR) return null
+        val rgba = ByteBuffer.allocateDirect(width * 4).order(ByteOrder.nativeOrder())
+        GLES20.glReadPixels(0, height / 2, width, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, rgba)
+        if (GLES20.glGetError() != GLES20.GL_NO_ERROR) return null
+        return (0 until width).map { rgba.get(it * 4).toInt() and 255 }.toSet().size
+    }
 
-    private fun decodeRampAndPatches(file: File): DecodedMeasurements {
+    private data class DecodedMeasurements(val imageFormat: Int, val planeBits: String, val rampValues: List<Int>, val referenceValues: List<Int>, val rampMaxError: Int, val uniqueRampSamples: Int, val patchValues: List<Int>)
+
+    private fun decodeRampAndPatches(file: File, expectedDepth: Int): DecodedMeasurements {
         val extractor = MediaExtractor(); var codec: MediaCodec? = null
         try {
             extractor.setDataSource(file.absolutePath)
@@ -230,7 +261,12 @@ class SdrMain10EglCodecSpikeTest {
                                 val ramp = (1..9).map { yAt(image.cropRect.left + image.cropRect.width() * it / 10) }
                                 val ref = (1..9).map { step -> val x=step/10f; (16f+219f*(0.2126f*x+0.7152f*.25f+0.0722f*.5f)).toInt() }
                                 val patches = listOf(.05f,.20f,.37f).map { fraction -> yAt(image.cropRect.left + image.cropRect.width() / 2, image.cropRect.top + (image.cropRect.height() * fraction).toInt()) }
-                                return DecodedMeasurements(image.format, if (ten) 10 else 8, ramp, ref, ramp.zip(ref).maxOf { kotlin.math.abs(it.first-it.second) }, ramp.distinct().size, patches)
+                                val planePrecision = when {
+                                    ten -> "10-bit P010 plane"
+                                    expectedDepth == 8 && image.format == android.graphics.ImageFormat.YUV_420_888 -> "8-bit YUV_420_888 control plane"
+                                    else -> "unknown (${image.format}); byte-plane values are not evidence of decoder precision"
+                                }
+                                return DecodedMeasurements(image.format, planePrecision, ramp, ref, ramp.zip(ref).maxOf { kotlin.math.abs(it.first-it.second) }, ramp.distinct().size, patches)
                             } finally { image.close() }
                         }
                         val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0; decoder.releaseOutputBuffer(o,false); if (eos) break

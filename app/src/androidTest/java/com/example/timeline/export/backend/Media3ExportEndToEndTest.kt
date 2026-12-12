@@ -187,6 +187,12 @@ class Media3ExportEndToEndTest {
     ): ExportJob {
         assertFalse("Unique staging output unexpectedly exists", output.exists())
         val validation = backend.validate(settings, project)
+        val unsupportedHevcEncoder = settings.codec == com.example.timeline.export.model.ExportCodec.H265 &&
+            validation.unsupportedFeatures.any { it.contains("No Android H.265 (HEVC) encoder") }
+        assumeTrue(
+            "SKIP: device lacks a matching HEVC output encoder for requested 320x240@30 profile: ${validation.unsupportedFeatures}",
+            !unsupportedHevcEncoder
+        )
         assertTrue("Export validation failed: ${validation.unsupportedFeatures} ${validation.warnings}", validation.isValid)
         val job = ExportJob(UUID.randomUUID().toString(), project.id, settings, outputUri = output.absolutePath)
         assertTrue("Backend could not prepare actual Media3 export", backend.prepare(job))

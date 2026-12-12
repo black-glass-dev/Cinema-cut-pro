@@ -1498,7 +1498,7 @@ class Media3TransformerBackend internal constructor(
         }
         if (activeClips.isNotEmpty()) diagnosticsStage("backend validation: query requested video encoder support")
         if (activeClips.isNotEmpty() && !codecSupportProbe.hasVideoEncoder(settings, requireHardware = false)) {
-            errors += "No Android H.264 encoder supports the requested resolution, frame rate, bitrate, and bitrate mode. Try a lower resolution or bitrate."
+            errors += "No Android ${if (settings.codec == ExportCodec.H265) "H.265 (HEVC)" else "H.264"} encoder supports the requested resolution, frame rate, bitrate, and bitrate mode. Try a lower resolution or bitrate."
         }
 
         return errors.distinct()

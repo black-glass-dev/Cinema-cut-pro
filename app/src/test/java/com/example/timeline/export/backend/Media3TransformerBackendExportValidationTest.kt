@@ -248,6 +248,20 @@ class Media3TransformerBackendExportValidationTest {
     }
 
     @Test
+    fun missingHevcEncoderIsReportedAsHevcRatherThanH264() {
+        val source = asset("source-hevc")
+        val project = project(listOf(source), listOf(clip("clip-hevc", source.assetId, 0L)))
+        val hevcSettings = settings().copy(codec = ExportCodec.H265)
+        val backend = Media3TransformerBackend(applicationContext, CodecProbe(anyVideoEncoder = false))
+
+        val result = backend.validate(hevcSettings, project)
+
+        assertFalse(result.isValid)
+        assertTrue(result.unsupportedFeatures.any { it.contains("No Android H.265 (HEVC) encoder") })
+        assertFalse(result.unsupportedFeatures.any { it.contains("No Android H.264 encoder") })
+    }
+
+    @Test
     fun mixedConstantFrameRatesCanBeNormalizedToTheSelectedExportRate() {
         val first = asset("source-30fps")
         val secondBase = asset("source-24fps")

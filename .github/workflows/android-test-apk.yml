@@ -268,7 +268,7 @@ jobs:
           apk="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$apk"
           unzip -tq "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" | tee signing-certificate.txt
           badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk")"
           grep -F "package: name='com.aistudio.chromapro.xzvqpw'" <<< "$badging"
           grep -F "sdkVersion:'24'" <<< "$badging"
@@ -426,6 +426,7 @@ jobs:
           apk_name="Cinema-Cut-Pro-debug-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "dist/${apk_name}"
           sha256sum "dist/${apk_name}" > "dist/${apk_name}.sha256"
+          cp signing-certificate.txt dist/signing-certificate.txt
           echo "name=${apk_name}" >> "$GITHUB_OUTPUT"
           echo "symbols=${{ steps.native_symbols.outputs.archive }}" >> "$GITHUB_OUTPUT"
           echo "tag=android-test-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
@@ -438,6 +439,7 @@ jobs:
           path: |
             dist/${{ steps.apk.outputs.name }}
             dist/${{ steps.apk.outputs.name }}.sha256
+            dist/signing-certificate.txt
             dist/${{ steps.apk.outputs.symbols }}
             dist/${{ steps.apk.outputs.symbols }}.sha256
           if-no-files-found: error
@@ -456,9 +458,10 @@ jobs:
           gh release create "$TAG_NAME" \
             --target "$GITHUB_SHA" \
             --title "Cinema Cut Pro Android test APK #${GITHUB_RUN_NUMBER}" \
-            --notes "Debug-signed arm64-v8a test build from commit ${GITHUB_SHA}. This is not a Play Store release. If Android rejects this as an update over an older test build, back up/export local projects first, then uninstall the older Cinema Cut Pro and retry; uninstalling may erase app-local data. This is a troubleshooting step, not a confirmed diagnosis. SHA-256 checksum is attached." \
+            --notes "Debug-signed arm64-v8a test build from commit ${GITHUB_SHA}. Not a Play Store release. The APK signer certificate is attached; update compatibility with any existing installation has not been established. Do not install over an existing app until its signing certificate is verified to match. Do not uninstall or clear app data as a troubleshooting step; first make and verify an independent project backup." \
             --prerelease \
             "dist/${APK_NAME}#Installable Android test APK" \
             "dist/${APK_NAME}.sha256#SHA-256 checksum" \
+            "dist/signing-certificate.txt#APK signing certificate details" \
             "dist/${SYMBOLS_NAME}#Unstripped JNI symbols and build IDs for this APK" \
             "dist/${SYMBOLS_NAME}.sha256#Native-symbol archive SHA-256 checksum"

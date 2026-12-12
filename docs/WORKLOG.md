@@ -19,3 +19,9 @@
 - Follow-up compile showed the existing Compose test's `fetchSemanticsNodes` was internal in the resolved test API; changed it to the public `assertIsDisplayed` assertion, leaving UI behavior unchanged.
 - Android compile/JVM/native/lint/FFmpeg CI passed at `473d277`; the instrumentation test sources compile, but were not executed on hardware.
 - Main10 SDR remains disabled; next engineering slice is loopback decode plus numerical patch/gradient comparison, then color-managed Rec.709 conversion references and F23 export diagnostics.
+
+- Added a shared RAW-project classifier based only on successful importer MCRAW v3 container/codec metadata; filename extensions and MOV containers do not count as RAW evidence.
+- Wired the classifier into ExportScreen with explicit RAW-only, mixed, and unknown status notices; ProRes/APV remain absent because no actual end-to-end encoder/muxer exists.
+- Added regression tests for verified MCRAW, false-positive `.mcraw` naming, mixed projects, and unavailable metadata; existing project settings are not rewritten.
+- Hardened beta release notes to prohibit uninstall/data-clear advice and disclose unverified update-signature compatibility; release now includes signer certificate details.
+- Validation pending: local JDK is absent and Debian package mirrors are unreachable; use the branch GitHub Actions JDK 17 build/test workflow before publishing.

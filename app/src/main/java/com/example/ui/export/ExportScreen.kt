@@ -85,6 +85,9 @@ fun ExportScreen(
     val uiState by viewModel.uiState.collectAsState()
     val exportState by BatchExportManager.exportState.collectAsState()
     var showValidationDetails by remember { mutableStateOf(false) }
+    val rawProjectExportEligibility = remember(project) {
+        classifyRawProjectExportEligibility(project)
+    }
     val commonSourceResolution = remember(project) {
         val sourceDimensions = project.tracks
             .filter { it.type == com.example.timeline.core.TrackType.VIDEO && it.isVisible }
@@ -253,6 +256,24 @@ fun ExportScreen(
                                 capabilities = colorCaps,
                                 onSettingsChanged = { updated -> viewModel.updateSettings { updated } }
                             )
+                            when (rawProjectExportEligibility) {
+                                RawProjectExportEligibility.RAW_ONLY -> Text(
+                                    "Verified MotionCam MCRAW source detected. ProRes 422 HQ and APV export are not implemented in this beta and are not offered.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                RawProjectExportEligibility.MIXED_RAW_AND_NON_RAW -> Text(
+                                    "This timeline mixes verified MotionCam MCRAW and non-RAW video. RAW-only export eligibility is ambiguous for mixed projects; ProRes/APV are not offered. Existing sources and export settings are unchanged.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                RawProjectExportEligibility.INDETERMINATE -> Text(
+                                    "RAW status could not be established from imported media metadata. RAW-only codecs are not offered.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                RawProjectExportEligibility.NO_RAW_SOURCES -> Unit
+                            }
                             HorizontalDivider()
                             ExportColorPanel(
                                 settings = settings,

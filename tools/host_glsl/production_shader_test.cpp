@@ -58,7 +58,7 @@ int main(int argc,char**argv){try{
  std::string vs=readFile(argv[1]),fs=readFile(argv[2]);Renderer r(vs,fs);
  r.defaults(.31f,.42f,.53f,.67f,false,false);r.check("identity-float",{.31f,.42f,.53f},.0005f);
  r.defaults(.31f,.42f,.53f,.67f,false,true,0);I(r.program,"uInMatEnabled",1);I(r.program,"uOutMatEnabled",1);r.check("enabled-identity-matrices",{.31f,.42f,.53f},.0005f);
- F(r.program,"uInMat00",0);F(r.program,"uInMat01",1);F(r.program,"uInMat10",1);F(r.program,"uInMat11",0);r.check("input-matrix-row-direction",{.42f,.31f,.53f},.0005f);
+ F(r.program,"uInMat00",0);F(r.program,"uInMat01",1);F(r.program,"uInMat10",1);F(r.program,"uInMat11",0);glDrawArrays(GL_TRIANGLES,0,3);r.check("input-matrix-row-direction",{.42f,.31f,.53f},.0005f);
  bool absentRejected=false;try{loc(r.program,"uDefinitelyMissingUniform");}catch(const std::runtime_error&){absentRejected=true;}require(absentRejected,"missing required uniform was not rejected");std::cout<<"missing-uniform failure-path=REJECTED (no silent identity substitution)\\n";
  for(int code:{24,43,105,180,235}){float x=code/255.f;r.defaults(x,x,x,1,false,true,1);float y=oetf(slog3(x));r.check("slog3-gray-8bit-in="+std::to_string(code),{y,y,y},.006f);}
  r.defaults(.8f,.3f,.1f,1,true,false);F(r.program,"uSaturation",0);glDrawArrays(GL_TRIANGLES,0,3);float lum=.2126f*.8f+.7152f*.3f+.0722f*.1f;r.check("creative-saturation-zero",{lum,lum,lum},.001f);

@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
@@ -83,6 +84,9 @@ private val GradePanelBackground = Color(0xFF08090B)
 private val GradeAccent = Color(0xFF0A84FF)
 
 /** A deliberately focused first grading workspace: Basic Adjustment only. */
+internal const val DEFAULT_COLOR_GRADE_TAB = 1
+internal val COLOR_GRADE_TABS = listOf("Transform", "Basic", "Curves", "Wheels", "HSL", "LUT", "Balance", "Effects", "Scopes")
+
 @Composable
 fun ProfessionalColorGradingScreen(
     timelineViewModel: TimelineViewModel,
@@ -135,9 +139,16 @@ fun ProfessionalColorGradingScreen(
     val hasMainLayerContent = mainLayer?.clips?.any { it.isEnabled && it.type != ClipType.ADJUSTMENT } == true
     val canGrade = resolvedVideoClip != null && hasMainLayerContent
     val currentParams = editingAdjustment?.adjustments?.params ?: VideoAdjustmentParams.default()
+    val engineType by previewController.engineTypeFlow.collectAsState()
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(1) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(DEFAULT_COLOR_GRADE_TAB) }
     val precisionTier by com.example.model.adjustments.engine.AdjustmentShaderProgram.latestPrecisionTier.collectAsState()
+    val previewMetricsFlow = remember(previewController, engineType) {
+        (previewController.previewEngine as? com.example.timeline.engine.preview.Media3FallbackPreviewEngine)?.playbackMetrics
+            ?: kotlinx.coroutines.flow.MutableStateFlow(com.example.timeline.engine.preview.PreviewPlaybackMetrics())
+    }
+    val previewMetrics by previewMetricsFlow.collectAsState()
+    val diagnosticContext = LocalContext.current
     var showBefore by remember { mutableStateOf(false) }
     var blockedByMainLayer by remember { mutableStateOf(false) }
     var expandedSections by remember {
@@ -147,7 +158,6 @@ fun ProfessionalColorGradingScreen(
     val systemAnimationsEnabled = rememberSystemAnimationsEnabled()
 
     // Keep the existing color-accurate preview behavior while rebuilding the grading controls.
-    val engineType by previewController.engineTypeFlow.collectAsState()
     val engineToRestore = remember(previewController) {
         previewController.engineTypeToRestoreAfterTemporaryPreview()
     }
@@ -268,7 +278,7 @@ fun ProfessionalColorGradingScreen(
     Column(
         modifier = Modifier.fillMaxSize().background(GradePanelBackground)
     ) {
-        val tabNames = listOf("Transform", "Basic", "Curves", "Wheels", "HSL", "LUT", "Balance", "Effects", "Scopes")
+        val tabNames = COLOR_GRADE_TABS
         val shaderError by com.example.model.adjustments.engine.AdjustmentShaderProgram.lastShaderError.collectAsState()
         val fallbackEngine = engineType == PreviewEngineType.VLC_NATIVE || engineType == PreviewEngineType.FFMPEG_NATIVE
         val statusLabel = when {
@@ -281,7 +291,7 @@ fun ProfessionalColorGradingScreen(
         val statusColor = when (statusLabel) { "RT FP32" -> Color(0xFF30D158); "RT FP16" -> Color(0xFF0A84FF); else -> Color(0xFFFFD60A) }
         val compareScale by animateFloatAsState(if (showBefore) 0.94f else 1f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow), label = "compare-press-scale")
         Row(
-            Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -299,6 +309,23 @@ fun ProfessionalColorGradingScreen(
                 Box(Modifier.size(4.dp).clip(RoundedCornerShape(50)).background(statusColor))
                 Text(statusLabel, color = statusColor, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
             }
+            Text(
+                "Diag",
+                Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF171A20))
+                    .clickable {
+                        val metrics = previewMetrics
+                        val report = "Preview diagnostics\nengine=${engineType.name}\n" +
+                            "gradeUpdates=${metrics.gradeParameterUpdates} seeks=${metrics.previewSeeks} " +
+                            "prepares=${metrics.previewPrepares} firstFrames=${metrics.firstFrameCallbacks} " +
+                            "effectInstalls=${metrics.effectGraphInstalls}\n" +
+                            "errorPresent=${!previewController.previewEngine.currentError.value.isNullOrBlank()}"
+                        val clipboard = diagnosticContext.getSystemService(android.content.ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Preview diagnostics", report.take(1200)))
+                        android.widget.Toast.makeText(diagnosticContext, "Preview diagnostics copied", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    .heightIn(min = 40.dp).padding(horizontal = 7.dp, vertical = 5.dp),
+                color = Color(0xFF9BA7BA), fontSize = 9.sp, maxLines = 1
+            )
             Box(
                 Modifier.graphicsLayer { scaleX = compareScale; scaleY = compareScale }
                     .clip(RoundedCornerShape(5.dp)).background(if (showBefore) Color(0xFF253243) else Color(0xFF171A20))

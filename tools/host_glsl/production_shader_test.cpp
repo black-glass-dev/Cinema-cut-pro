@@ -83,6 +83,12 @@ int main(int argc,char**argv){try{
  // The current temperature/tint controls are intentionally simple channel multipliers.
  r.defaults(.5f,.5f,.5f,1,true,false);F(r.program,"uTemperature",.5f);F(r.program,"uTint",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("temperature-tint-half-positive",{.55f,.55f,.5f},.0001f);
  r.defaults(.2f,.35f,.6f,1,true,false);F(r.program,"uExposure",2.f);glDrawArrays(GL_TRIANGLES,0,3);r.check("exposure-two-times",{.4f,.7f,1.f},.0001f);
+ // Contrast about the implemented 0.5 pivot; expected values are calculated from the documented affine mapping.
+ r.defaults(.2f,.5f,.8f,1,true,false);F(r.program,"uContrast",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("contrast-positive-half",{.05f,.5f,.95f},.0002f);
+ r.defaults(.2f,.5f,.8f,1,true,false);F(r.program,"uContrast",-1.f);glDrawArrays(GL_TRIANGLES,0,3);r.check("contrast-lower-bound-collapse-to-pivot",{.5f,.5f,.5f},.0002f);
+ // Saturation 0.5 is independently computed from Rec.709 luma and a 50% chroma mix.
+ r.defaults(.8f,.3f,.1f,1,true,false);F(r.program,"uSaturation",.5f);glDrawArrays(GL_TRIANGLES,0,3);float satLuma=.2126f*.8f+.7152f*.3f+.0722f*.1f;r.check("saturation-half",{satLuma+(.8f-satLuma)*.5f,satLuma+(.3f-satLuma)*.5f,satLuma+(.1f-satLuma)*.5f},.0002f);
+ r.defaults(.8f,.3f,.1f,1,true,false);I(r.program,"uLutEnabled",1);F(r.program,"uLutIntensity",.5f);F(r.program,"uLutSize",2);glDrawArrays(GL_TRIANGLES,0,3);r.check("lut-intensity-half",{.525f,.4f,.425f},.001f);
  r.defaults(.8f,.3f,.1f,1,true,false);I(r.program,"uLutEnabled",1);F(r.program,"uLutIntensity",1);F(r.program,"uLutSize",2);glDrawArrays(GL_TRIANGLES,0,3);r.check("constant-3d-lut",{.25f,.5f,.75f},.001f);
  r.defaults(.8f,.8f,.8f,1,false,true,4);I(r.program,"uToneMappingMode",1);glDrawArrays(GL_TRIANGLES,0,3);float m=eotf(.8f);m=m/(1+m);float t=oetf(m);r.check("simple-tone-map",{t,t,t},.001f);
  std::cout<<"::notice title=Host GPU complete pixel vector::";for(size_t i=0;i<pixelSummaries.size();i++)std::cout<<(i?" | ":"")<<pixelSummaries[i];std::cout<<"\n";

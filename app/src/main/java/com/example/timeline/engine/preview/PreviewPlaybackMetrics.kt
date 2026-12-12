@@ -12,7 +12,17 @@ data class PreviewPlaybackMetrics(
     val droppedFrameReportWindowMs: Long = 0L,
     val averageVideoFrameProcessingOffsetMs: Float? = null,
     val processedVideoFrameSamples: Long = 0L,
-    val lateFrameProcessingWindows: Long = 0L
+    val lateFrameProcessingWindows: Long = 0L,
+    /** Cumulative project-grade snapshots accepted by this active preview engine. */
+    val gradeParameterUpdates: Long = 0L,
+    /** Explicit position seeks issued by preview (including paused grade redraws). */
+    val previewSeeks: Long = 0L,
+    /** Media item prepare calls issued by preview. */
+    val previewPrepares: Long = 0L,
+    /** First-frame callbacks observed since the current source was opened. */
+    val firstFrameCallbacks: Long = 0L,
+    /** Effect graph installations on this player instance. */
+    val effectGraphInstalls: Long = 0L
 )
 
 /**

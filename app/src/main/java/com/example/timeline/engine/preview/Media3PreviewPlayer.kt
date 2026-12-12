@@ -111,6 +111,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             override fun onRenderedFirstFrame() {
                 if (com.example.BuildConfig.DEBUG) android.util.Log.d("PLAYER_MEDIA3", "onRenderedFirstFrame called")
                 _firstFrameRendered.value = true
+                _playbackMetrics.update { it.copy(firstFrameCallbacks = it.firstFrameCallbacks + 1L) }
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 val failure = exoPlayer.playerError?.let(::toPlaybackFailure)
@@ -305,6 +306,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             // uniforms; do not switch the pipeline on/off while the item is prepared.
             exoPlayer.setVideoEffects(effectGraph.getEffects())
             videoEffectsActive = true
+            _playbackMetrics.update { it.copy(effectGraphInstalls = it.effectGraphInstalls + 1L) }
         } catch (error: Exception) {
             // Do not attempt setVideoEffects(emptyList()) here: Media3 still creates its effects
             // graph for an empty list, so that is not a safe way to recover a failed graph.
@@ -505,6 +507,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
                         // before a graded frame reaches the surface. Keep the same source and
                         // playback position, but force this one refresh to target the held frame.
                         exoPlayer.setSeekParameters(SeekParameters.EXACT)
+                        _playbackMetrics.update { it.copy(previewSeeks = it.previewSeeks + 1L) }
                         exoPlayer.seekTo(positionMs)
                     } finally {
                         exoPlayer.setSeekParameters(previousSeekParameters)
@@ -561,6 +564,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
 
     override fun updatePreviewGrade(evaluatedParams: VideoAdjustmentParams) {
         if (released.get()) return
+        _playbackMetrics.update { it.copy(gradeParameterUpdates = it.gradeParameterUpdates + 1L) }
         latestEvaluatedParams = evaluatedParams
         warmLutForPreview(evaluatedParams)
         val uri = currentUri ?: return
@@ -611,6 +615,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             val needsPausedGradeRefresh = !isPlaying && evaluatedParams != null
             if (positionNeedsSeek) {
                 cancelPausedGradeRefresh()
+                _playbackMetrics.update { it.copy(previewSeeks = it.previewSeeks + 1L) }
                 exoPlayer.seekTo(safePositionMs)
                 lastPausedGradeRefreshMs = android.os.SystemClock.elapsedRealtime()
             } else if (needsPausedGradeRefresh) {
@@ -642,6 +647,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(uriString))
             normalizedMimeType?.let(mediaItemBuilder::setMimeType)
             exoPlayer.setMediaItem(mediaItemBuilder.build(), safePositionMs)
+            _playbackMetrics.update { it.copy(previewPrepares = it.previewPrepares + 1L) }
             exoPlayer.prepare()
         } catch (error: Exception) {
             val sourceUri = runCatching { Uri.parse(uriString) }.getOrNull()
@@ -702,6 +708,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     override fun seekTo(timeUs: Long) {
         if (released.get()) return
         cancelPausedGradeRefresh()
+        _playbackMetrics.update { it.copy(previewSeeks = it.previewSeeks + 1L) }
         exoPlayer.seekTo((timeUs.coerceAtLeast(0L)) / 1000L)
     }
 

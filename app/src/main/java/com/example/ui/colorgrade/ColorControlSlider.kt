@@ -38,6 +38,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal fun sliderVisualValue(dragging: Boolean, dragValue: Float, modelValue: Float): Float =
+    if (dragging) dragValue else modelValue
+
 @Composable
 fun ColorControlSlider(
     label: String,
@@ -73,7 +76,7 @@ fun ColorControlSlider(
         label = "slider-thumb-size"
     )
     val span = (range.endInclusive - range.start).coerceAtLeast(0.000001f)
-    val visualValue = if (dragging) dragValue else value
+    val visualValue = sliderVisualValue(dragging, dragValue, value)
     val targetFraction = ((visualValue - range.start) / span).coerceIn(0f, 1f)
     val settledFraction by animateFloatAsState(
         targetFraction,
@@ -83,10 +86,12 @@ fun ColorControlSlider(
     // During a pointer drag the thumb/fill must track the finger, not chase it with a spring.
     // Keep the restrained spring only for programmatic changes (reset, undo, selection).
     val fraction = sliderFillFraction(dragging, targetFraction, settledFraction)
-    val displayValue = latestFormatter.value?.invoke(value) ?: if (range.start < 0f) {
-        ((value / max(abs(range.start), abs(range.endInclusive))) * 100f).roundToInt().toString()
+    // Show the pointer's current value immediately; project state may be deliberately coalesced
+    // while the preview engine applies rapid updates.
+    val displayValue = latestFormatter.value?.invoke(visualValue) ?: if (range.start < 0f) {
+        ((visualValue / max(abs(range.start), abs(range.endInclusive))) * 100f).roundToInt().toString()
     } else {
-        (((value - range.start) / span) * 100f).roundToInt().toString()
+        (((visualValue - range.start) / span) * 100f).roundToInt().toString()
     }
     val reset = {
         latestOnReset.value()

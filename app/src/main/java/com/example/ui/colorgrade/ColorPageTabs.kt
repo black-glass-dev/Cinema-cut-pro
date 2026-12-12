@@ -4,6 +4,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +28,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 
 @Composable
 fun ColorPageTabs(
@@ -35,10 +39,11 @@ fun ColorPageTabs(
     modifier: Modifier = Modifier,
     modifiedTabs: Set<Int> = emptySet()
 ) {
+    val systemAnimationsEnabled = rememberSystemAnimationsEnabled()
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(32.dp)
+            .heightIn(min = 44.dp)
             .background(Color(0xFF0C0E12))
             .drawBottomHairline(Color(0xFF232832))
             .horizontalScroll(rememberScrollState())
@@ -53,15 +58,17 @@ fun ColorPageTabs(
             val pillShape = RoundedCornerShape(7.dp)
             val pillColor by animateColorAsState(
                 if (selected) Color(0xFF1F2530) else Color.Transparent,
+                animationSpec = if (systemAnimationsEnabled) tween(120) else snap(),
                 label = "tab-pill-color"
             )
             val textColor by animateColorAsState(
                 if (selected) Color(0xFFF5F7FA) else Color(0xFF7E8796),
+                animationSpec = if (systemAnimationsEnabled) tween(120) else snap(),
                 label = "tab-text-color"
             )
             val scale by animateFloatAsState(
                 if (pressed) 0.96f else 1f,
-                spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow),
+                if (systemAnimationsEnabled) spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow) else snap(),
                 label = "tab-press-scale"
             )
             Row(
@@ -70,8 +77,9 @@ fun ColorPageTabs(
                     .clip(pillShape)
                     .background(pillColor)
                     .then(if (selected) Modifier.border(0.75.dp, Color(0xFF3A4354), pillShape) else Modifier)
+                    .semantics { this.selected = selected }
                     .clickable(interactionSource = interactions, indication = null) { onTabSelected(index) }
-                    .height(27.dp)
+                    .heightIn(min = 40.dp)
                     .padding(horizontal = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)

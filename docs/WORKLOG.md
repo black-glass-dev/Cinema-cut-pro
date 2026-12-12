@@ -37,3 +37,9 @@
 - Added independent expected-pixel production GLSL vectors for neutral gray/color, combined Lift/Gamma/Gain/Offset, temperature/tint, and 2x exposure; added slider direct-manipulation unit tests.
 - Documented the current shader order, encoded Rec.709 working-domain caveat, simple WB/HSL behavior, fallback disclosure and unavailable Resolve/device evidence in `docs/COLOR_PIPELINE_AND_PREVIEW.md`.
 - `python3 tools/host_glsl/extract_and_run.py` exited 1 locally because EGL development headers are absent; rerun Android/JVM and host EGL gates in GitHub Actions. No device/emulator is attached.
+
+- Final implementation commit `cfc5b05` passed Android/JVM/native/lint/FFmpeg CI in run `48990689369`; included new slider interaction policy tests and all project unit tests.
+- Host production GLSL rendered the new wheel/WB/exposure vectors and all existing vectors successfully on Mesa llvmpipe in run `48990689397`.
+- Host media/CICP/Main10 fixture job passed in run `48990689401`; it validates generated fixtures, not phone export/display.
+- Android device/emulator instrumentation and slider/seek latency measurements are NOT RUN/NOT MEASURED; this environment has no `adb` or attached device.
+- Local host shader command failed before render because EGL headers are absent (`EGL/egl.h`); hosted EGL run supplied the actual pixel results above. No APK/release was built or published.

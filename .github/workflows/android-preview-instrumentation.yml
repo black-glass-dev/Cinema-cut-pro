@@ -23,16 +23,19 @@ jobs:
       - uses: android-actions/setup-android@v4.0.4
       - uses: gradle/actions/setup-gradle@v6.4.0
       - name: Install Android 36 ARM64 emulator image and NDK
+        shell: bash
         run: |
-          sdkmanager --install \
-            "platforms;android-36" \
-            "build-tools;36.0.0" \
-            "emulator" \
-            "platform-tools" \
-            "ndk;27.2.12479018" \
-            "cmake;3.22.1" \
-            "system-images;android-36;google_apis;arm64-v8a"
-          echo "no" | avdmanager create avd --force --name preview-arm64 --package "system-images;android-36;google_apis;arm64-v8a" --device pixel_2
+          set -euo pipefail
+          yes | sdkmanager --licenses
+          sdkmanager --install \\
+            "platforms;android-36" \\
+            "build-tools;36.0.0" \\
+            "emulator" \\
+            "platform-tools" \\
+            "ndk;27.2.12479018" \\
+            "cmake;3.22.1" \\
+            "system-images;android-36;google_apis;arm64-v8a" 2>&1 | tee sdk-install.log
+          echo "no" | avdmanager create avd --force --name preview-arm64 --package "system-images;android-36;google_apis;arm64-v8a" --device pixel_2 2>&1 | tee -a sdk-install.log
       - name: Boot headless ARM64 emulator
         shell: bash
         run: |
@@ -52,6 +55,8 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: android-preview-emulator-log-${{ github.run_number }}
-          path: emulator.log
+          path: |
+            emulator.log
+            sdk-install.log
           if-no-files-found: ignore
           retention-days: 7

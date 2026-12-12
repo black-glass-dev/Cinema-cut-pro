@@ -63,6 +63,13 @@ class Media3ExportEndToEndTest {
         runTaggedExport(MediaFormat.MIMETYPE_VIDEO_AVC, com.example.timeline.export.model.ExportCodec.H264)
     }
 
+    @Test fun generatedTaggedAvcWithEmbeddedAacPreservesAudioAndVideoTiming() = runBlocking {
+        assumeTrue("SKIP: no AAC surface-independent encoder is advertised", MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+            info.isEncoder && runCatching { info.getCapabilitiesForType(MediaFormat.MIMETYPE_AUDIO_AAC) }.isSuccess
+        })
+        runTaggedExport(MediaFormat.MIMETYPE_VIDEO_AVC, com.example.timeline.export.model.ExportCodec.H264, includeAudio = true)
+    }
+
     @Test fun generatedTaggedHevcMain8ExportsThroughRealBackendWhenSupported() = runBlocking {
         val supportsMain8 = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
             info.isEncoder && runCatching {
@@ -76,7 +83,7 @@ class Media3ExportEndToEndTest {
         runTaggedExport(MediaFormat.MIMETYPE_VIDEO_HEVC, com.example.timeline.export.model.ExportCodec.H265)
     }
 
-    private suspend fun runTaggedExport(sourceMime: String, exportCodec: com.example.timeline.export.model.ExportCodec) {
+    private suspend fun runTaggedExport(sourceMime: String, exportCodec: com.example.timeline.export.model.ExportCodec, includeAudio: Boolean = false) {
         assumeTrue("Native stream color probe is needed for exact tagged-source evidence", NativeColorEngine.isAvailable)
         val width = 320
         val height = 240
@@ -94,6 +101,7 @@ class Media3ExportEndToEndTest {
         val gradedOutput = File(outputDirectory, "integration-${UUID.randomUUID()}-grade.mp4")
         try {
             encodeTaggedFixture(fixture, width, height, fps, sourceMime)
+            if (includeAudio) attachAacAudioTrack(fixture, durationUs = 1_000_000L)
             assertTrue("Generated fixture is empty", fixture.isFile && fixture.length() > 0)
             val initialAsset = MediaAsset(
                 assetId = "fixture-${UUID.randomUUID()}", projectId = "integration-project",
@@ -143,7 +151,7 @@ class Media3ExportEndToEndTest {
                     resolutionHeight = height,
                     frameRate = com.example.timeline.export.model.ExportFrameRate.FPS_30,
                     bitDepth = 8,
-                    includeAudio = false,
+                    includeAudio = includeAudio,
                     codec = exportCodec
                 )
 
@@ -159,8 +167,8 @@ class Media3ExportEndToEndTest {
             // AVC 4:2:0 + lossy re-encode can shift individual channels; a 24-code-value
             // max-channel separation is deliberately above that noise for this saturated patch.
             assertTrue("Creative grade did not visibly change decoded center patch: plain=${plainFrame.contentToString()} graded=${gradedFrame.contentToString()}", delta >= 24)
-            assertOutputReadable(ungradedOutput, width, height, expectedSamplesAtLeast = 20, expectedMime = sourceMime)
-            assertOutputReadable(gradedOutput, width, height, expectedSamplesAtLeast = 20, expectedMime = sourceMime)
+            assertOutputReadable(ungradedOutput, width, height, expectedSamplesAtLeast = 20, expectedMime = sourceMime, expectedAudio = includeAudio)
+            assertOutputReadable(gradedOutput, width, height, expectedSamplesAtLeast = 20, expectedMime = sourceMime, expectedAudio = includeAudio)
 
             // Cancel the actual backend coroutine after its encoding stage begins. Only its unique
             // app-owned staging path may be removed; a neighboring pre-existing sentinel is user data.
@@ -239,7 +247,114 @@ class Media3ExportEndToEndTest {
         mediaAssets = listOf(asset)
     )
 
-    private fun assertOutputReadable(file: File, width: Int, height: Int, expectedSamplesAtLeast: Int, expectedMime: String) {
+    /** Encode a short AAC sine fixture, then remux it with the test-owned video without re-encoding. */
+    private fun attachAacAudioTrack(videoFile: File, durationUs: Long) {
+        val audioOnly = File(context.cacheDir, "audio-${UUID.randomUUID()}.mp4")
+        val merged = File(context.cacheDir, "av-${UUID.randomUUID()}.mp4")
+        val sampleRate = 48_000
+        val channelCount = 2
+        val totalFrames = (durationUs * sampleRate / 1_000_000L).toInt()
+        val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+        var audioMuxer: MediaMuxer? = null
+        var audioMuxerStarted = false
+        var audioTrack = -1
+        var inputDone = false
+        var outputDone = false
+        var nextFrame = 0
+        val info = MediaCodec.BufferInfo()
+        try {
+            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channelCount).apply {
+                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16 * 1024)
+            }
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.start()
+            audioMuxer = MediaMuxer(audioOnly.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val deadline = System.nanoTime() + 15_000_000_000L
+            while (!outputDone && System.nanoTime() < deadline) {
+                if (!inputDone) {
+                    val inputIndex = codec.dequeueInputBuffer(10_000)
+                    if (inputIndex >= 0) {
+                        val input = requireNotNull(codec.getInputBuffer(inputIndex)).apply { clear() }
+                        val remaining = totalFrames - nextFrame
+                        if (remaining <= 0) {
+                            codec.queueInputBuffer(inputIndex, 0, 0, durationUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            val frames = minOf(1024, remaining)
+                            val pcm = input.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                            for (frame in 0 until frames) {
+                                val value = (kotlin.math.sin(2.0 * Math.PI * 440.0 * (nextFrame + frame) / sampleRate) * 5000.0).toInt().toShort()
+                                pcm.put(value); pcm.put(value)
+                            }
+                            val pts = nextFrame.toLong() * 1_000_000L / sampleRate
+                            codec.queueInputBuffer(inputIndex, 0, frames * channelCount * 2, pts, 0)
+                            nextFrame += frames
+                        }
+                    }
+                }
+                when (val outputIndex = codec.dequeueOutputBuffer(info, 10_000)) {
+                    MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+                    MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        audioTrack = requireNotNull(audioMuxer).addTrack(codec.outputFormat)
+                        audioMuxer.start(); audioMuxerStarted = true
+                    }
+                    else -> if (outputIndex >= 0) {
+                        val buffer = requireNotNull(codec.getOutputBuffer(outputIndex))
+                        if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                            check(audioMuxerStarted) { "AAC sample arrived before output format" }
+                            buffer.position(info.offset); buffer.limit(info.offset + info.size)
+                            requireNotNull(audioMuxer).writeSampleData(audioTrack, buffer, info)
+                        }
+                        outputDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                        codec.releaseOutputBuffer(outputIndex, false)
+                    }
+                }
+            }
+            check(outputDone && audioMuxerStarted) { "Timed out producing AAC fixture" }
+            requireNotNull(audioMuxer).stop(); audioMuxer.release(); audioMuxer = null
+        } finally {
+            runCatching { codec.stop() }; codec.release()
+            if (audioMuxer != null) { runCatching { if (audioMuxerStarted) audioMuxer.stop() }; audioMuxer.release() }
+        }
+        val videoExtractor = MediaExtractor(); val audioExtractor = MediaExtractor()
+        var outputMuxer: MediaMuxer? = null
+        var outputStarted = false
+        try {
+            videoExtractor.setDataSource(videoFile.absolutePath); audioExtractor.setDataSource(audioOnly.absolutePath)
+            val videoIndex = (0 until videoExtractor.trackCount).first { videoExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+            val audioIndex = (0 until audioExtractor.trackCount).first { audioExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+            val activeOutputMuxer = MediaMuxer(merged.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            outputMuxer = activeOutputMuxer
+            val muxerVideoTrack = activeOutputMuxer.addTrack(videoExtractor.getTrackFormat(videoIndex))
+            val muxerAudioTrack = activeOutputMuxer.addTrack(audioExtractor.getTrackFormat(audioIndex))
+            activeOutputMuxer.start(); outputStarted = true
+            fun writeTrack(extractor: MediaExtractor, sourceTrack: Int, targetTrack: Int) {
+                extractor.selectTrack(sourceTrack)
+                val sample = ByteBuffer.allocate(512 * 1024)
+                val sampleInfo = MediaCodec.BufferInfo()
+                while (true) {
+                    sample.clear()
+                    val size = extractor.readSampleData(sample, 0)
+                    if (size < 0) break
+                    sampleInfo.set(0, size, extractor.sampleTime, extractor.sampleFlags)
+                    activeOutputMuxer.writeSampleData(targetTrack, sample, sampleInfo)
+                    extractor.advance()
+                }
+            }
+            writeTrack(videoExtractor, videoIndex, muxerVideoTrack)
+            writeTrack(audioExtractor, audioIndex, muxerAudioTrack)
+            activeOutputMuxer.stop(); activeOutputMuxer.release(); outputMuxer = null
+            check(videoFile.delete() && merged.renameTo(videoFile)) { "Could not replace test-owned video fixture with its A/V mux" }
+        } finally {
+            videoExtractor.release(); audioExtractor.release()
+            if (outputMuxer != null) { runCatching { if (outputStarted) outputMuxer.stop() }; outputMuxer.release() }
+            audioOnly.delete(); merged.delete()
+        }
+    }
+
+    private fun assertOutputReadable(file: File, width: Int, height: Int, expectedSamplesAtLeast: Int, expectedMime: String, expectedAudio: Boolean) {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(file.absolutePath)
@@ -261,6 +376,26 @@ class Media3ExportEndToEndTest {
             assertTrue("First sample PTS is negative: ${pts.first()}", pts.first() >= 0L)
             assertTrue("Last sample PTS is not within duration: ${pts.last()} / $duration", pts.last() < duration)
             assertTrue("Timestamp sequence is not increasing: $pts", pts.zipWithNext().all { it.second > it.first })
+            val audioTracks = (0 until extractor.trackCount).filter { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+            assertEquals("Unexpected audio-track count", if (expectedAudio) 1 else 0, audioTracks.size)
+            if (expectedAudio) {
+                val audioIndex = audioTracks.single()
+                val audioFormat = extractor.getTrackFormat(audioIndex)
+                val audioDuration = audioFormat.getLong(MediaFormat.KEY_DURATION)
+                assertTrue("Audio/video duration diverged: audio=$audioDuration video=$duration", kotlin.math.abs(audioDuration - duration) <= 120_000L)
+                extractor.selectTrack(audioIndex)
+                val audioPts = mutableListOf<Long>()
+                while (true) {
+                    val size = extractor.readSampleData(ByteBuffer.allocate(64 * 1024), 0)
+                    if (size < 0) break
+                    audioPts += extractor.sampleTime
+                    extractor.advance()
+                }
+                assertTrue("Output audio has no readable samples", audioPts.isNotEmpty())
+                assertTrue("Audio starts too far from video timeline: ${audioPts.first()}", audioPts.first() in 0L..50_000L)
+                assertTrue("Audio sample timestamps are not increasing", audioPts.zipWithNext().all { it.second > it.first })
+                assertTrue("Audio ends outside video duration: ${audioPts.last()} / $duration", audioPts.last() <= duration + 120_000L)
+            }
         } finally { extractor.release() }
     }
 

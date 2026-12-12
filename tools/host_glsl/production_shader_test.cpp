@@ -1,5 +1,6 @@
 #include <EGL/egl.h>
 #include <algorithm>
+#include <array>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <cmath>
@@ -51,6 +52,8 @@ struct Renderer {
 static float slog3(float v){float c=v*1023.f;return c<171.2102946929f?(c-95.f)*.01125f/(171.2102946929f-95.f):.19f*std::pow(10.f,(c-420.f)/261.5f)-.01f;}
 static float oetf(float x){x=std::max(x,0.f);return x<.018f?4.5f*x:1.099f*std::pow(x,.45f)-.099f;}
 static float eotf(float x){return x<.081f?x/4.5f:std::pow((x+.099f)/1.099f,1.f/.45f);}
+static std::array<float,3> mul3(const float*m,const std::array<float,3>&v){return {m[0]*v[0]+m[1]*v[1]+m[2]*v[2],m[3]*v[0]+m[4]*v[1]+m[5]*v[2],m[6]*v[0]+m[7]*v[1]+m[8]*v[2]};}
+static void setMatrix(GLuint p,const char*prefix,const float*m){for(int r=0;r<3;r++)for(int c=0;c<3;c++)F(p,(std::string("u")+prefix+"Mat"+std::to_string(r)+std::to_string(c)).c_str(),m[r*3+c]);}
 int main(int argc,char**argv){try{
  require(argc==3,"usage: production_shader_test vertex.glsl fragment.glsl");
  auto getProc=(PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");require(getProc,"eglGetPlatformDisplayEXT unavailable");EGLDisplay d=getProc(EGL_PLATFORM_SURFACELESS_MESA,EGL_DEFAULT_DISPLAY,nullptr);EGLint major,minor;require(d!=EGL_NO_DISPLAY&&eglInitialize(d,&major,&minor),"surfaceless EGL initialize failed");require(eglBindAPI(EGL_OPENGL_ES_API),"eglBindAPI GLES failed");
@@ -61,6 +64,12 @@ int main(int argc,char**argv){try{
  I(r.program,"uOutMatEnabled",0);F(r.program,"uInMat00",0);F(r.program,"uInMat01",1);F(r.program,"uInMat02",0);F(r.program,"uInMat10",1);F(r.program,"uInMat11",0);F(r.program,"uInMat12",0);F(r.program,"uInMat20",0);F(r.program,"uInMat21",0);F(r.program,"uInMat22",1);glDrawArrays(GL_TRIANGLES,0,3);r.check("input-matrix-row-direction",{.42f,.31f,.53f},.0005f);
  bool absentRejected=false;try{loc(r.program,"uDefinitelyMissingUniform");}catch(const std::runtime_error&){absentRejected=true;}require(absentRejected,"missing required uniform was not rejected");std::cout<<"missing-uniform failure-path=REJECTED (no silent identity substitution)\\n";
  for(int code:{24,43,105,180,235}){float x=code/255.f;r.defaults(x,x,x,1,false,true,1);float y=std::min(1.f,oetf(slog3(x)));r.check("slog3-gray-8bit-in="+std::to_string(code),{y,y,y},.006f);}
+ // Sony/ASWF OCIO ACES 1.0.3 forward matrix S-Gamut3.Cine -> ACES reference (AP0),
+ // followed by the ACES 1.3 AP0 -> linear Rec.709 matrix and BT.709 OETF.
+ const float sonyToAp0[9]={.6387886672f,.2723514337f,.0888598992f,-.0039159061f,1.0880732308f,-.0841573249f,-.0299072021f,-.0264325799f,1.0563397820f};
+ const float ap0To709[9]={2.52168618674388f,-1.13413098823972f,-.387555198504164f,-.276479914229922f,1.37271908766826f,-.096239173438334f,-.0153780649660342f,-.152975335867399f,1.16835340083343f};
+ const std::array<float,3> code{500.f/1023.f,450.f/1023.f,400.f/1023.f};std::array<float,3> linearIn{slog3(code[0]),slog3(code[1]),slog3(code[2])};auto ap0=mul3(sonyToAp0,linearIn);auto linear709=mul3(ap0To709,ap0);std::vector<float> expected709;for(float c:linear709)expected709.push_back(oetf(std::min(1.f,std::max(0.f,c))));
+ r.defaults(code[0],code[1],code[2],1,false,true,1);I(r.program,"uInMatEnabled",1);I(r.program,"uOutMatEnabled",1);setMatrix(r.program,"In",sonyToAp0);setMatrix(r.program,"Out",ap0To709);glDrawArrays(GL_TRIANGLES,0,3);r.check("slog3-sgamut3cine-to-aces-ap0-to-bt709",expected709,.001f);
  r.defaults(.8f,.3f,.1f,1,true,false);F(r.program,"uSaturation",0);glDrawArrays(GL_TRIANGLES,0,3);float lum=.2126f*.8f+.7152f*.3f+.0722f*.1f;r.check("creative-saturation-zero",{lum,lum,lum},.001f);
  float x=420.f/1023.f,y=500.f/1023.f,z=590.f/1023.f;r.defaults(x,y,z,1,true,true,1);F(r.program,"uSaturation",0);glDrawArrays(GL_TRIANGLES,0,3);float l=.2126f*slog3(x)+.7152f*slog3(y)+.0722f*slog3(z);float o=oetf(l);r.check("transform-plus-grade",{o,o,o},.001f);
  r.defaults(.8f,.3f,.1f,1,true,false);I(r.program,"uLutEnabled",1);F(r.program,"uLutIntensity",1);F(r.program,"uLutSize",2);glDrawArrays(GL_TRIANGLES,0,3);r.check("constant-3d-lut",{.25f,.5f,.75f},.001f);

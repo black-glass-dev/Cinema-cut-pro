@@ -25,6 +25,10 @@ print(f"Extracted production shader source: {source}")
 def run_visible(command):
     completed = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     print(completed.stdout, end="", flush=True)
+    summary_path = pathlib.Path(__import__("os").environ.get("GITHUB_STEP_SUMMARY", "/dev/null"))
+    if completed.returncode == 0 and summary_path.exists():
+        with summary_path.open("a") as summary:
+            summary.write("\n```text\n" + completed.stdout + "```\n")
     if completed.returncode:
         details = "\n".join(completed.stdout.splitlines()[-12:])
         safe = details.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")

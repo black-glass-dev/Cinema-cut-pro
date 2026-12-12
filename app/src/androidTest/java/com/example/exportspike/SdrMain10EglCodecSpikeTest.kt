@@ -224,12 +224,12 @@ class SdrMain10EglCodecSpikeTest {
                                 val plane = image.planes[0]; val buf = plane.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
                                 val ten = image.format == android.graphics.ImageFormat.YCBCR_P010
                                 val row = image.cropRect.top + image.cropRect.height() / 2
-                                fun yAt(x: Int): Int { val off = row * plane.rowStride + x * plane.pixelStride
+                                fun yAt(x: Int, y: Int = row): Int { val off = y * plane.rowStride + x * plane.pixelStride
                                     val raw = if (ten) ((buf.getShort(off).toInt() and 0xffff) ushr 6) else (buf.get(off).toInt() and 255)
                                     return (if (ten) 16f + (raw - 64) * 219f / 876f else raw.toFloat()).toInt().coerceIn(0,255) }
                                 val ramp = (1..9).map { yAt(image.cropRect.left + image.cropRect.width() * it / 10) }
                                 val ref = (1..9).map { step -> val x=step/10f; (16f+219f*(0.2126f*x+0.7152f*.25f+0.0722f*.5f)).toInt() }
-                                val patches = listOf(.05f,.20f,.37f).map { yAt(image.cropRect.left + (image.cropRect.width()*it).toInt()) }
+                                val patches = listOf(.05f,.20f,.37f).map { fraction -> yAt(image.cropRect.left + image.cropRect.width() / 2, image.cropRect.top + (image.cropRect.height() * fraction).toInt()) }
                                 return DecodedMeasurements(image.format, if (ten) 10 else 8, ramp, ref, ramp.zip(ref).maxOf { kotlin.math.abs(it.first-it.second) }, ramp.distinct().size, patches)
                             } finally { image.close() }
                         }

@@ -106,7 +106,6 @@ fun CleanVideoCanvas(
                     isVideoEffectFailure = isVideoEffectFailure
                 )
 
-                val isDirectFailed = currentAsset.previewStatus == PreviewStatus.DIRECT_FAILED_RUNTIME || (hasProxy && currentAsset.previewStatus == PreviewStatus.NOT_TESTED)
                 val stillFrameUri = currentAsset.localOriginalUriString?.takeIf(String::isNotBlank)
                     ?: currentAsset.originalUriString
                 val fallbackStillFrameUri = currentAsset.proxyInfo?.uriString
@@ -123,7 +122,11 @@ fun CleanVideoCanvas(
 
                 if (currentAsset.mediaAvailabilityStatus == MediaAvailabilityStatus.MISSING_NEEDS_RELINK || currentAsset.mediaErrorStatus != MediaErrorStatus.NONE) {
                     Box(modifier = Modifier.fillMaxSize().background(Color.Black))
-                } else if (isDirectFailed && hasProxy) {
+                } else {
+                    // Keep exactly one PlayerView in this composition for the lifetime of the
+                    // selected video. Previously this view lived in two separate conditional
+                    // branches; changing preview-status/error state could dispose one AndroidView
+                    // group and construct another, detaching the player surface during playback.
                     com.example.timeline.engine.preview.PlayerViewContainer(
                         previewEngine = controller.previewEngine,
                         clipTransform = effectiveTransform,
@@ -134,8 +137,12 @@ fun CleanVideoCanvas(
                         projectHeight = project.settings.resolutionHeight,
                         modifier = Modifier.fillMaxSize()
                     )
-                } else if (needsStillFrame) {
-                    if (stillFrameTimeUs != null) {
+
+                    // A still is an explicit overlay while the live decoder is unready/failed; keep
+                    // the PlayerView composed underneath so transient state changes retain the same
+                    // surface. It is removed only after a current-source frame is reported.
+                    val showFallbackFrame = needsStillFrame || showPosterUntilVideoFrame
+                    if (showFallbackFrame && stillFrameTimeUs != null) {
                         StillFrameFallback(
                             uriString = stillFrameUri,
                             fallbackUriString = fallbackStillFrameUri,
@@ -145,35 +152,9 @@ fun CleanVideoCanvas(
                             clipTransform = effectiveTransform,
                             modifier = Modifier.fillMaxSize()
                         )
-                    } else {
+                    } else if (showFallbackFrame) {
                         Box(modifier = Modifier.fillMaxSize().background(Color.Black))
                     }
-                } else {
-                    com.example.timeline.engine.preview.PlayerViewContainer(
-                        previewEngine = controller.previewEngine,
-                        clipTransform = effectiveTransform,
-                        clipAdjustments = currentClip.adjustments,
-                        playheadFrame = playheadFrame,
-                        onSwitchEngine = { type -> controller.setEngineType(type) },
-                        projectWidth = project.settings.resolutionWidth,
-                        projectHeight = project.settings.resolutionHeight,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                // Keep a real decoded poster over the black video surface until the selected
-                // decoder emits its first frame. This avoids the indefinite black preview shown
-                // in the user's screenshots while the source/proxy is opening.
-                if (!needsStillFrame && showPosterUntilVideoFrame && stillFrameTimeUs != null) {
-                    StillFrameFallback(
-                        uriString = stillFrameUri,
-                        fallbackUriString = fallbackStillFrameUri,
-                        timeUs = stillFrameTimeUs,
-                        project = project,
-                        projectFrame = playheadFrame,
-                        clipTransform = effectiveTransform,
-                        modifier = Modifier.fillMaxSize()
-                    )
                 }
 
                 if (isMcraw && playerError != null && currentAsset.mediaErrorStatus == MediaErrorStatus.NONE) {

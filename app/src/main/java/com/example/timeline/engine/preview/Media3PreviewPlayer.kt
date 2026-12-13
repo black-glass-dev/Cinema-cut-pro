@@ -344,6 +344,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             // uniforms; do not switch the pipeline on/off while the item is prepared.
             exoPlayer.setVideoEffects(effectGraph.getEffects())
             videoEffectsActive = true
+            recordDiagnostic("effectGraph installed for sourceProxy=$currentUsingProxy")
             _playbackMetrics.update { it.copy(effectGraphInstalls = it.effectGraphInstalls + 1L) }
         } catch (error: Exception) {
             // Do not attempt setVideoEffects(emptyList()) here: Media3 still creates its effects
@@ -711,6 +712,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(uriString))
             normalizedMimeType?.let(mediaItemBuilder::setMimeType)
             exoPlayer.setMediaItem(mediaItemBuilder.build(), safePositionMs)
+            recordDiagnostic("prepare sourceProxy=$useProxy positionMs=$safePositionMs mime=${normalizedMimeType ?: "unknown"}")
             _playbackMetrics.update { it.copy(previewPrepares = it.previewPrepares + 1L) }
             exoPlayer.prepare()
         } catch (error: Exception) {
@@ -758,11 +760,15 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     override fun play() {
         if (released.get()) return
         cancelPausedGradeRefresh()
+        recordDiagnostic("play request sourceProxy=$currentUsingProxy positionMs=${exoPlayer.currentPosition}")
         if (currentUri != null) exoPlayer.play()
     }
 
     override fun pause() {
-        if (!released.get()) exoPlayer.pause()
+        if (!released.get()) {
+            recordDiagnostic("pause request sourceProxy=$currentUsingProxy positionMs=${exoPlayer.currentPosition}")
+            exoPlayer.pause()
+        }
     }
 
     fun togglePlayPause() {

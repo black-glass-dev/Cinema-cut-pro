@@ -108,8 +108,10 @@ class Media3PreviewSurfaceBlackFlashTest {
                 )
             }
         }
-        compose.onNodeWithContentDescription("Tap test slider").performTouchInput {
-            click(Offset(size.width * 0.75f, size.height / 2f))
+        val sliderNode = compose.onNodeWithContentDescription("Tap test slider")
+        val sliderBounds = sliderNode.fetchSemanticsNode().boundsInRoot
+        sliderNode.performTouchInput {
+            click(Offset(sliderBounds.width * 0.75f, sliderBounds.height / 2f))
         }
         compose.runOnIdle {
             assertEquals(0.5f, value, 0.06f)

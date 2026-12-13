@@ -67,7 +67,7 @@ jobs:
       - name: Run preview instrumentation regression
         run: >-
           ./gradlew --no-daemon :app:connectedDebugAndroidTest
-          -Pandroid.testInstrumentationRunnerArguments.class=com.example.timeline.engine.preview.PreviewGradeUpdateInstrumentationTest
+          -Pandroid.testInstrumentationRunnerArguments.class=com.example.timeline.engine.preview.Media3PreviewSurfaceBlackFlashTest
       - name: Upload emulator and SDK diagnostics
         if: always()
         uses: actions/upload-artifact@v7.0.2

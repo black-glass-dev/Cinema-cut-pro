@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
@@ -202,7 +204,9 @@ fun ColorWheelControl(
                     }
 
                 // Draggable Puck
-                Box(modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                Box(modifier = Modifier.fillMaxSize()
+                    .semantics { contentDescription = "$title color wheel" }
+                    .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var longPressJob: Job? = scope.launch {

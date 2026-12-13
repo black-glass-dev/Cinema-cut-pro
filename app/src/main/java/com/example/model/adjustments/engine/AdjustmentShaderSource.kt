@@ -86,6 +86,7 @@ object AdjustmentShaderSource {
         uniform float uHslLum5;
         uniform float uHslLum6;
         uniform float uHslLum7;
+        uniform int uHslMathVersion;
         
         float getHslHue(int idx) {
             if (idx == 0) return uHslHue0; if (idx == 1) return uHslHue1; if (idx == 2) return uHslHue2; if (idx == 3) return uHslHue3;
@@ -300,9 +301,41 @@ object AdjustmentShaderSource {
         }
 
         vec3 hsl2rgb(vec3 c) {
+            // Version 1 is the historical HSV-like mapping retained for serialized projects.
             vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
             vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
             return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+        }
+
+        vec3 rgb2trueHsl(vec3 c) {
+            float maximum = max(c.r, max(c.g, c.b));
+            float minimum = min(c.r, min(c.g, c.b));
+            float delta = maximum - minimum;
+            float lightness = (maximum + minimum) * 0.5;
+            if (delta <= 1.0e-10) return vec3(0.0, 0.0, lightness);
+            float saturation = delta / max(1.0e-10, 1.0 - abs(2.0 * lightness - 1.0));
+            float hue;
+            if (maximum == c.r) hue = mod((c.g - c.b) / delta, 6.0);
+            else if (maximum == c.g) hue = (c.b - c.r) / delta + 2.0;
+            else hue = (c.r - c.g) / delta + 4.0;
+            return vec3(fract(hue / 6.0), saturation, lightness);
+        }
+
+        vec3 trueHsl2rgb(vec3 hsl) {
+            float h = fract(hsl.x) * 6.0;
+            float s = clamp(hsl.y, 0.0, 1.0);
+            float l = clamp(hsl.z, 0.0, 1.0);
+            float chroma = (1.0 - abs(2.0 * l - 1.0)) * s;
+            float x = chroma * (1.0 - abs(mod(h, 2.0) - 1.0));
+            vec3 rgb;
+            if (h < 1.0) rgb = vec3(chroma, x, 0.0);
+            else if (h < 2.0) rgb = vec3(x, chroma, 0.0);
+            else if (h < 3.0) rgb = vec3(0.0, chroma, x);
+            else if (h < 4.0) rgb = vec3(0.0, x, chroma);
+            else if (h < 5.0) rgb = vec3(x, 0.0, chroma);
+            else rgb = vec3(chroma, 0.0, x);
+            float match = l - chroma * 0.5;
+            return rgb + vec3(match);
         }
 
         vec3 sampleAs3DTexture(vec3 c, float size) {
@@ -445,7 +478,7 @@ object AdjustmentShaderSource {
             // Preserve HDR and scene-referred values through grading; clamp only final SDR output.
 
             if (uHueCurvesEnabled == 1 || uSaturationCurvesEnabled == 1) {
-                vec3 curveHsl = rgb2hsl(rgb);
+                vec3 curveHsl = uHslMathVersion >= 2 ? rgb2trueHsl(rgb) : rgb2hsl(rgb);
                 float neutralCurveValue = 128.0 / 255.0;
                 if (uHueCurvesEnabled == 1) {
                     vec4 hueCurves = texture(uCurveTexture, vec2(curveTextureX(curveHsl.x), 0.5));
@@ -462,7 +495,7 @@ object AdjustmentShaderSource {
                 }
                 curveHsl.y = clamp(curveHsl.y, 0.0, 1.0);
                 curveHsl.z = clamp(curveHsl.z, 0.0, 1.0);
-                rgb = hsl2rgb(curveHsl);
+                rgb = uHslMathVersion >= 2 ? trueHsl2rgb(curveHsl) : hsl2rgb(curveHsl);
             }
 
             // Clarity / Structure
@@ -520,7 +553,7 @@ object AdjustmentShaderSource {
 
             // HSL Qualifier
             if (uQualEnabled == 1 || uQualShowMatte == 1) {
-                vec3 qhsl = rgb2hsl(rgb);
+                vec3 qhsl = uHslMathVersion >= 2 ? rgb2trueHsl(rgb) : rgb2hsl(rgb);
                 
                 // Hue mask
                 float hd = abs(qhsl.x - uQualHueCenter);
@@ -547,7 +580,7 @@ object AdjustmentShaderSource {
                     qhsl.x = fract(qhsl.x + uQualHueShift * qMask);
                     qhsl.y = clamp(qhsl.y + (uQualSat - 1.0) * qhsl.y * qMask, 0.0, 1.0);
                     qhsl.z = clamp(qhsl.z + uQualLum * qMask, 0.0, 1.0);
-                    rgb = hsl2rgb(qhsl);
+                    rgb = uHslMathVersion >= 2 ? trueHsl2rgb(qhsl) : hsl2rgb(qhsl);
                     
                     // Temp/Tint/Contrast
                     if (uQualTemp != 0.0 || uQualTint != 0.0) {

@@ -47,12 +47,16 @@ struct Renderer {
   GLint count=0;glGetProgramiv(program,GL_ACTIVE_UNIFORMS,&count);for(GLint i=0;i<count;i++){char name[256];GLsizei len=0;GLint size=0;GLenum type=0;glGetActiveUniform(program,i,sizeof(name),&len,&size,&type,name);std::string n(name);GLint l=glGetUniformLocation(program,n.c_str());if(l<0)continue;if(type==GL_FLOAT){float x=0; if(n=="uExposure"||n=="uSaturation"||n=="uQualSat"||n=="uGammaR"||n=="uGammaG"||n=="uGammaB"||n=="uGainR"||n=="uGainG"||n=="uGainB"||n=="uChannelMultiplierR"||n=="uChannelMultiplierG"||n=="uChannelMultiplierB"||n=="uChannelMixerRR"||n=="uChannelMixerGG"||n=="uChannelMixerBB")x=1; if(n=="uShadowLumaMax")x=.33f;if(n=="uHighlightLumaMin")x=.66f;if(n=="uHighlightLumaMax")x=1;if(n=="uLutSize")x=2;if(n.rfind("uLutDomainMax",0)==0)x=1;if(n=="uResolutionX"||n=="uResolutionY")x=1;glUniform1f(l,x);} else if(type==GL_INT||type==GL_BOOL){bool known=false;for(auto q:ints)if(n==q)known=true;if(!known&&n!="uGradeEnabled"&&n!="uColorTransformEnabled"&&n!="uInputLogType"&&n!="uOutputColorSpace"&&n!="uToneMappingMode")glUniform1i(l,0);}}
   glDrawArrays(GL_TRIANGLES,0,3); GLenum e=glGetError();require(e==GL_NO_ERROR,"glDrawArrays error "+std::to_string(e));
  }
+ void setCurveLut(const std::vector<unsigned char>& rgba){require(rgba.size()==256*3*4,"curve LUT must be 256x3 RGBA8");glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,curve);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,256,3,0,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());I(program,"uCurveTexture",2);}
  std::vector<float> pixel(){float p[4];glReadPixels(0,0,1,1,GL_RGBA,GL_FLOAT,p);return {p,p+4};}
  void check(const std::string& label,const std::vector<float>& expected,float tol=.001f){auto a=pixel();for(int i=0;i<3;i++)require(std::abs(a[i]-expected[i])<=tol,label+" channel "+std::to_string(i)+" actual="+std::to_string(a[i])+" expected="+std::to_string(expected[i]));std::ostringstream line;line<<label<<" actualRGBA="<<a[0]<<","<<a[1]<<","<<a[2]<<","<<a[3]<<" expectedRGB="<<expected[0]<<","<<expected[1]<<","<<expected[2]<<" tolerance="<<tol;pixelSummaries.push_back(line.str());std::cout<<line.str()<<"\n";}
 };
 static float slog3(float v){float c=v*1023.f;return c<171.2102946929f?(c-95.f)*.01125f/(171.2102946929f-95.f):.19f*std::pow(10.f,(c-420.f)/261.5f)-.01f;}
 static float oetf(float x){x=std::max(x,0.f);return x<.018f?4.5f*x:1.099f*std::pow(x,.45f)-.099f;}
 static float eotf(float x){return x<.081f?x/4.5f:std::pow((x+.099f)/1.099f,1.f/.45f);}
+struct HslRef{float h,s,l;};
+static HslRef rgbToHslReference(float r,float g,float b){float hi=std::max({r,g,b}),lo=std::min({r,g,b}),d=hi-lo,l=(hi+lo)*.5f;if(d<1e-8f)return{0,0,l};float h;if(hi==r)h=std::fmod((g-b)/d,6.f);else if(hi==g)h=(b-r)/d+2.f;else h=(r-g)/d+4.f;if(h<0)h+=6.f;return{h/6.f,d/(1.f-std::abs(2.f*l-1.f)),l};}
+static std::array<float,3> hslToRgbReference(HslRef v){float c=(1.f-std::abs(2.f*v.l-1.f))*v.s,h=v.h*6.f,x=c*(1.f-std::abs(std::fmod(h,2.f)-1.f));std::array<float,3> rgb;if(h<1)rgb={c,x,0};else if(h<2)rgb={x,c,0};else if(h<3)rgb={0,c,x};else if(h<4)rgb={0,x,c};else if(h<5)rgb={x,0,c};else rgb={c,0,x};float m=v.l-c*.5f;for(float&cval:rgb)cval+=m;return rgb;}
 static std::array<float,3> mul3(const float*m,const std::array<float,3>&v){return {m[0]*v[0]+m[1]*v[1]+m[2]*v[2],m[3]*v[0]+m[4]*v[1]+m[5]*v[2],m[6]*v[0]+m[7]*v[1]+m[8]*v[2]};}
 static void setMatrix(GLuint p,const char*prefix,const float*m){for(int r=0;r<3;r++)for(int c=0;c<3;c++)F(p,(std::string("u")+prefix+"Mat"+std::to_string(r)+std::to_string(c)).c_str(),m[r*3+c]);}
 int main(int argc,char**argv){try{
@@ -89,6 +93,18 @@ int main(int argc,char**argv){try{
  // Saturation 0.5 is independently computed from Rec.709 luma and a 50% chroma mix.
  r.defaults(.8f,.3f,.1f,1,true,false);F(r.program,"uSaturation",.5f);glDrawArrays(GL_TRIANGLES,0,3);float satLuma=.2126f*.8f+.7152f*.3f+.0722f*.1f;r.check("saturation-half",{satLuma+(.8f-satLuma)*.5f,satLuma+(.3f-satLuma)*.5f,satLuma+(.1f-satLuma)*.5f},.0002f);
  r.defaults(.8f,.3f,.1f,1,true,false);I(r.program,"uLutEnabled",1);F(r.program,"uLutIntensity",.5f);F(r.program,"uLutSize",2);glDrawArrays(GL_TRIANGLES,0,3);r.check("lut-intensity-half",{.525f,.4f,.425f},.001f);
+ // Production curve texture: identity RGB rows and an independent non-identity channel patch.
+ std::vector<unsigned char> identityCurve(256*3*4);for(int y=0;y<3;y++)for(int i=0;i<256;i++){auto k=(y*256+i)*4;for(int c=0;c<4;c++)identityCurve[k+c]=static_cast<unsigned char>(i);}
+ r.defaults(.23f,.51f,.76f,1,true,false);r.setCurveLut(identityCurve);I(r.program,"uRgbCurvesEnabled",1);glDrawArrays(GL_TRIANGLES,0,3);r.check("rgb-curve-identity-enabled",{.23f,.51f,.76f},.002f);
+ std::vector<unsigned char> channelCurve(256*3*4);for(int y=0;y<3;y++)for(int i=0;i<256;i++){auto k=(y*256+i)*4;channelCurve[k]=0;channelCurve[k+1]=64;channelCurve[k+2]=128;channelCurve[k+3]=192;}
+ r.defaults(.23f,.51f,.76f,1,true,false);r.setCurveLut(channelCurve);I(r.program,"uRgbCurvesEnabled",1);glDrawArrays(GL_TRIANGLES,0,3);r.check("rgb-curve-channel-boundary-patch",{64.f/255.f,128.f/255.f,192.f/255.f},.002f);
+ // HSL qualifier neutral and positive-lightness references use independent standard HSL math.
+ auto qref=rgbToHslReference(.4f,.32f,.24f);
+ auto qualify=[&](int version,float lum,float saturation){I(r.program,"uQualEnabled",1);I(r.program,"uHslMathVersion",version);F(r.program,"uQualHueCenter",qref.h);F(r.program,"uQualHueWidth",.5f);F(r.program,"uQualHueFeather",.05f);F(r.program,"uQualSatMin",0);F(r.program,"uQualSatMax",1);F(r.program,"uQualSatFeather",.1f);F(r.program,"uQualLumMin",0);F(r.program,"uQualLumMax",1);F(r.program,"uQualLumFeather",.1f);F(r.program,"uQualLum",lum);F(r.program,"uSaturation",saturation);};
+ r.defaults(.4f,.32f,.24f,1,true,false);qualify(2,0,1);glDrawArrays(GL_TRIANGLES,0,3);r.check("true-hsl-neutral-qualifier-identity",{.4f,.32f,.24f},.001f);
+ r.defaults(.4f,.32f,.24f,1,true,false);qualify(2,.1f,1.1f);glDrawArrays(GL_TRIANGLES,0,3);auto hslPlus=qref;hslPlus.l+=.1f;auto hslRgb=hslToRgbReference(hslPlus);float hslY=.2126f*hslRgb[0]+.7152f*hslRgb[1]+.0722f*hslRgb[2];for(float&v:hslRgb)v=hslY+(v-hslY)*1.1f;r.check("true-hsl-lightness-plus-combined-saturation",{hslRgb[0],hslRgb[1],hslRgb[2]},.002f);
+ // Serialized version 1 remains on the historical HSV-like path: +0.2 qualifier value raises HSV value to 1.0 here.
+ auto legacyRef=rgbToHslReference(.8f,.4f,.2f);r.defaults(.8f,.4f,.2f,1,true,false);qualify(1,.2f,1);F(r.program,"uQualHueCenter",legacyRef.h);glDrawArrays(GL_TRIANGLES,0,3);r.check("legacy-hsl-version1-frozen-output",{1.f,.5f,.25f},.002f);
  r.defaults(.8f,.3f,.1f,1,true,false);I(r.program,"uLutEnabled",1);F(r.program,"uLutIntensity",1);F(r.program,"uLutSize",2);glDrawArrays(GL_TRIANGLES,0,3);r.check("constant-3d-lut",{.25f,.5f,.75f},.001f);
  r.defaults(.8f,.8f,.8f,1,false,true,4);I(r.program,"uToneMappingMode",1);glDrawArrays(GL_TRIANGLES,0,3);float m=eotf(.8f);m=m/(1+m);float t=oetf(m);r.check("simple-tone-map",{t,t,t},.001f);
  std::cout<<"::notice title=Host GPU complete pixel vector::";for(size_t i=0;i<pixelSummaries.size();i++)std::cout<<(i?" | ":"")<<pixelSummaries[i];std::cout<<"\n";

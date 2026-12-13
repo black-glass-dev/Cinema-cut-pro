@@ -26,18 +26,33 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # sdkmanager closes stdin after accepting licenses; yes may receive SIGPIPE on success.
+          {
+            echo "runner_arch=$(uname -m)"
+            echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+            echo "JAVA_HOME=${JAVA_HOME:-unset}"
+            java -version 2>&1 || true
+            df -h "${ANDROID_HOME:-$HOME}" || true
+            sdkmanager --version || true
+          } 2>&1 | tee sdk-environment.log
+          # sdkmanager closes stdin after accepting licenses; do not make yes's SIGPIPE fatal.
           set +o pipefail
-          yes | sdkmanager --licenses
+          yes | sdkmanager --licenses 2>&1 | tee sdk-licenses.log
+          license_status=${PIPESTATUS[1]}
           set -o pipefail
-          sdkmanager --install \\
-            "platforms;android-36" \\
-            "build-tools;36.0.0" \\
-            "emulator" \\
-            "platform-tools" \\
-            "ndk;27.2.12479018" \\
-            "cmake;3.22.1" \\
-            "system-images;android-36;google_apis;arm64-v8a" 2>&1 | tee sdk-install.log
+          if [ "$license_status" -ne 0 ]; then
+            echo "::error title=Android SDK licenses::sdkmanager --licenses failed with exit $license_status; host=$(uname -m), ANDROID_HOME=${ANDROID_HOME:-unset}, disk=$(df -h "${ANDROID_HOME:-$HOME}" | tail -1)"
+            exit "$license_status"
+          fi
+          packages=("platforms;android-36" "build-tools;36.0.0" "emulator" "platform-tools" "ndk;27.2.12479018" "cmake;3.22.1" "system-images;android-36;google_apis;arm64-v8a")
+          printf 'Requested packages: %s\n' "${packages[*]}" | tee sdk-install.log
+          set +e
+          sdkmanager --install "${packages[@]}" 2>&1 | tee -a sdk-install.log
+          install_status=${PIPESTATUS[0]}
+          set -e
+          if [ "$install_status" -ne 0 ]; then
+            echo "::error title=Android SDK install::sdkmanager --install failed with exit $install_status; packages=${packages[*]}; ANDROID_HOME=${ANDROID_HOME:-unset}; host=$(uname -m); available disk: $(df -h "${ANDROID_HOME:-$HOME}" | tail -1)"
+            exit "$install_status"
+          fi
           echo "no" | avdmanager create avd --force --name preview-arm64 --package "system-images;android-36;google_apis;arm64-v8a" --device pixel_2 2>&1 | tee -a sdk-install.log
       - name: Boot headless ARM64 emulator
         shell: bash
@@ -53,13 +68,15 @@ jobs:
         run: >-
           ./gradlew --no-daemon :app:connectedDebugAndroidTest
           -Pandroid.testInstrumentationRunnerArguments.class=com.example.timeline.engine.preview.PreviewGradeUpdateInstrumentationTest
-      - name: Upload emulator boot log on failure
-        if: failure()
+      - name: Upload emulator and SDK diagnostics
+        if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: android-preview-emulator-log-${{ github.run_number }}
           path: |
             emulator.log
+            sdk-environment.log
+            sdk-licenses.log
             sdk-install.log
           if-no-files-found: ignore
           retention-days: 7

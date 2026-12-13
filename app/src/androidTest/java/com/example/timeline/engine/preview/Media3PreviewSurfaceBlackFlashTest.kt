@@ -30,7 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
@@ -148,9 +148,10 @@ class Media3PreviewSurfaceBlackFlashTest {
             compose.waitUntil(20_000) {
                 engine.firstFrameRendered.value && compose.runOnUiThread { findTexture(compose.activity.window.decorView) != null }
             }
-            val textureBefore = compose.runOnUiThread { findTexture(compose.activity.window.decorView) }
-            assertNotNull("PlayerView TextureView not attached", textureBefore)
-            val initial = withContext(Dispatchers.Main) { displayedCenter(textureBefore!!) }
+            val textureBefore = requireNotNull(compose.runOnUiThread { findTexture(compose.activity.window.decorView) }) {
+                "PlayerView TextureView not attached"
+            }
+            val initial = withContext(Dispatchers.Main) { displayedCenter(textureBefore) }
             assertTrue("generated fixture did not render a visible non-black frame: $initial", !isBlack(initial))
             withContext(Dispatchers.Main) { engine.pause() }
             compose.waitUntil(5_000) { !engine.isPlaying }
@@ -166,7 +167,7 @@ class Media3PreviewSurfaceBlackFlashTest {
                 }
             }
             val slider = compose.onNodeWithContentDescription("Exposure slider")
-            slider.assertExists()
+            slider.assertIsDisplayed()
             // Real pointer drags cross neutral repeatedly. Each gesture is followed by immediate
             // samples to count transient black shutters rather than only checking the settled frame.
             repeat(8) { i ->
@@ -184,7 +185,7 @@ class Media3PreviewSurfaceBlackFlashTest {
             // Touch the actual wheel canvas near its edge and return to the center reset zone.
             val wheel = compose.onNodeWithContentDescription("Lift color wheel")
             wheel.performScrollTo()
-            wheel.assertExists()
+            wheel.assertIsDisplayed()
             wheel.performTouchInput {
                 down(androidx.compose.ui.geometry.Offset(centerX, centerY))
                 moveTo(androidx.compose.ui.geometry.Offset(centerX + width * .28f, centerY - height * .12f), delayMillis = 120)

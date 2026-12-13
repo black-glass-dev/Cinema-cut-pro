@@ -5,6 +5,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WhiteBalanceMathTest {
+    @Test fun savedMathVersionsRemainStableUntilExplicitOptIn() {
+        val legacyV1 = VideoAdjustmentParams(colorMathVersion = 1)
+        val priorV2 = VideoAdjustmentParams(colorMathVersion = 2)
+        assertEquals(1, legacyV1.colorMathVersion)
+        assertEquals(2, priorV2.colorMathVersion)
+        assertEquals(3, legacyV1.optIntoCurrentColorMath().colorMathVersion)
+        assertEquals(3, priorV2.optIntoCurrentColorMath().colorMathVersion)
+        assertEquals(3, VideoAdjustmentParams.default().colorMathVersion)
+    }
+
     @Test fun legacyVersionRetainsHistoricalFormula() {
         val gains = WhiteBalanceMath.gains(.5f, .5f, 1)
         assertEquals(1.1f, gains.red, .00001f)

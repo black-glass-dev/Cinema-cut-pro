@@ -80,7 +80,7 @@ data class VideoAdjustmentParams(
     /** HSL algorithm compatibility: 1 preserves historical HSV-like rendering, 2 is true HSL. */
     val hslMathVersion: Int = 1,
 
-    /** White-balance response compatibility: 1 is historical channel multipliers, 2 is balanced chromatic gains. */
+    /** White-balance response compatibility: 1/2 retain saved math; 3 uses linear-light CPU exposure parity. */
     val colorMathVersion: Int = 1,
 
     // LUT
@@ -124,6 +124,9 @@ data class VideoAdjustmentParams(
     val blueOffset: Float = 0f,
     val rgbChannelMixer: FloatArray? = null
 ) {
+    /** Explicit opt-in migration for a saved grade; callers must present this as a user choice. */
+    fun optIntoCurrentColorMath(): VideoAdjustmentParams = copy(colorMathVersion = CURRENT_COLOR_MATH_VERSION)
+
     /** Creative controls independent of required input/output color transforms. */
     fun hasActiveCreativeGrade(): Boolean {
         if (
@@ -350,7 +353,12 @@ data class VideoAdjustmentParams(
     }
 
     companion object {
-        /** New grades use true HSL; deserialized legacy projects retain constructor default version 1. */
-        fun default(): VideoAdjustmentParams = VideoAdjustmentParams(hslMathVersion = 2, colorMathVersion = 2)
+        const val CURRENT_COLOR_MATH_VERSION = 3
+
+        /** New grades opt into current HSL/WB math; deserialized projects keep their stored/default version. */
+        fun default(): VideoAdjustmentParams = VideoAdjustmentParams(
+            hslMathVersion = 2,
+            colorMathVersion = CURRENT_COLOR_MATH_VERSION
+        )
     }
 }

@@ -45,10 +45,10 @@ class CpuFrameProcessor {
                 applyVersion2WhiteBalanceArgb(rawPixels, temperature, params.tint)
             }
 
-            // V2 uses linear-light exposure to match the shader's declared linear Rec.709
-            // working domain. Legacy v1 keeps its encoded-byte multiplication byte-for-byte.
+            // V3 uses linear-light exposure to match the shader's declared linear Rec.709
+            // working domain. V1/V2 keep their historical encoded-byte multiplication.
             if (params.exposureStops != 0f) {
-                if (params.colorMathVersion >= 2) {
+                if (params.colorMathVersion >= 3) {
                     for (index in rawPixels.indices) {
                         val argb = rawPixels[index]
                         val rgb = com.example.model.adjustments.WhiteBalanceMath.applyEncodedSrgbExposure(

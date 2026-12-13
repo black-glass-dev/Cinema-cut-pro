@@ -2,7 +2,7 @@ package com.example.model.adjustments
 
 import kotlin.math.pow
 
-/** White balance in linear Rec.709 working RGB. Version 1 is retained for project compatibility. */
+/** White balance response helpers. V1/V2 persisted behavior is retained; V3 opts CPU bitmap exposure into linear light. */
 object WhiteBalanceMath {
     data class Gains(val red: Float, val green: Float, val blue: Float)
 

@@ -202,6 +202,8 @@ class Media3PreviewSurfaceBlackFlashTest {
             assertTrue("latest paused grade did not change displayed green channel: initial=$initial final=$finalPaused", android.graphics.Color.green(finalPaused) > android.graphics.Color.green(initial) + 24)
             assertTrue("black/shutter samples exceeded 5% while paused ($blackSamples/$sampleCount)", blackSamples.toFloat() / sampleCount <= 0.05f)
 
+            val pausedBlackSamples = blackSamples
+            val pausedSampleCount = sampleCount
             withContext(Dispatchers.Main) { engine.play() }
             compose.waitUntil(5_000) { engine.isPlaying }
             repeat(8) { i ->
@@ -218,11 +220,14 @@ class Media3PreviewSurfaceBlackFlashTest {
             observe(12)
             val finalPlaying = withContext(Dispatchers.Main) { displayedCenter(textureBefore) }
             assertTrue("latest playing grade did not reach displayed surface: $finalPlaying", android.graphics.Color.green(finalPlaying) > android.graphics.Color.green(initial) + 24)
+            val playingSamples = sampleCount - pausedSampleCount
+            val playingBlackSamples = blackSamples - pausedBlackSamples
+            assertTrue("black/shutter samples exceeded 5% while playing ($playingBlackSamples/$playingSamples)", playingSamples > 0 && playingBlackSamples.toFloat() / playingSamples <= 0.05f)
             val sameTexture = compose.runOnUiThread { findTexture(compose.activity.window.decorView) }
             assertSame("ordinary grading disposed/replaced the displayed TextureView", textureBefore, sameTexture)
 
             val metrics = engine.playbackMetrics.value
-            android.util.Log.i("PreviewSurfaceRegression", "Diag engine=MEDIA3_FALLBACK sliderEvents=${sliderEvents.get()} wheelEvents=${wheelEvents.get()} seeks=${metrics.previewSeeks} prepares=${metrics.previewPrepares} firstFrameCallbacks=${metrics.firstFrameCallbacks} effectGraphInstalls=${metrics.effectGraphInstalls} blackSamples=$blackSamples sampleCount=$sampleCount initial=$initial finalPaused=$finalPaused finalPlaying=$finalPlaying")
+            android.util.Log.i("PreviewSurfaceRegression", "Diag engine=MEDIA3_FALLBACK sliderEvents=${sliderEvents.get()} wheelEvents=${wheelEvents.get()} seeks=${metrics.previewSeeks} prepares=${metrics.previewPrepares} firstFrameCallbacks=${metrics.firstFrameCallbacks} effectGraphInstalls=${metrics.effectGraphInstalls} playerViews=${metrics.playerViewAttachments} playerViewReleases=${metrics.playerViewReleases} blackSamples=$blackSamples sampleCount=$sampleCount pausedBlackSamples=$pausedBlackSamples playingBlackSamples=$playingBlackSamples initial=$initial finalPaused=$finalPaused finalPlaying=$finalPlaying")
             assertTrue("fixture should prepare exactly once, got ${metrics.previewPrepares}", metrics.previewPrepares == 1L)
             assertEquals("effect graph should be installed once for the source", 1L, metrics.effectGraphInstalls)
             assertTrue("real slider/wheel callbacks were not exercised", sliderEvents.get() >= 16 && wheelEvents.get() >= 2)

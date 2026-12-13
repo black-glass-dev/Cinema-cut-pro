@@ -13,6 +13,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.example.model.colorgrade.CurvePoint
 import kotlin.math.hypot
 
@@ -35,7 +42,9 @@ fun CurveEditorControl(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .background(Color(0xFF1E1F22))
+            .background(Color(0xFF0B1017), RoundedCornerShape(10.dp))
+            .border(1.dp, Color(0xFF273241), RoundedCornerShape(10.dp))
+            .semantics { contentDescription = "Curve graph, ${points.size} control points. Tap to add, drag to edit, long press to remove." }
             // Keep pointer input alive while the model changes on every drag frame. Keying these
             // handlers by `points` cancels the active gesture as soon as Compose recomposes.
             .pointerInput(Unit) {
@@ -151,9 +160,11 @@ fun CurveEditorControl(
 
             for (i in 1..3) {
                 val pos = i * width / 4
-                drawLine(Color.DarkGray, Offset(pos, 0f), Offset(pos, height), 1.dp.toPx())
-                drawLine(Color.DarkGray, Offset(0f, pos), Offset(width, pos), 1.dp.toPx())
+                drawLine(Color(0xFF28323F), Offset(pos, 0f), Offset(pos, height), 1.dp.toPx())
+                drawLine(Color(0xFF28323F), Offset(0f, pos), Offset(width, pos), 1.dp.toPx())
             }
+            // Neutral identity reference for easy before/after comparison.
+            drawLine(Color(0xFF697586).copy(alpha = .55f), Offset(0f, height), Offset(width, 0f), 1.dp.toPx())
 
             if (points.isNotEmpty()) {
                 val path = Path()
@@ -165,14 +176,20 @@ fun CurveEditorControl(
                 drawPath(path, lineColor, style = Stroke(width = 2.dp.toPx()))
             }
 
-            points.forEach { point ->
+            points.forEachIndexed { index, point ->
+                val center = Offset(point.x * width, (1f - point.y) * height)
+                if (draggedPointIndex == index) {
+                    drawCircle(lineColor, radius = 9.dp.toPx(), center = center, style = Stroke(width = 2.dp.toPx()))
+                }
                 drawCircle(
-                    color = Color.White,
-                    radius = 4.dp.toPx(),
-                    center = Offset(point.x * width, (1f - point.y) * height)
+                    color = if (draggedPointIndex == index) Color.White else lineColor,
+                    radius = if (draggedPointIndex == index) 5.dp.toPx() else 4.dp.toPx(),
+                    center = center
                 )
             }
         }
+        Text("OUT  1.0", Modifier.align(Alignment.TopStart).padding(6.dp), color = Color(0xFF9BA8BA), fontSize = 9.sp, fontWeight = FontWeight.Medium)
+        Text("IN  0.0", Modifier.align(Alignment.BottomEnd).padding(6.dp), color = Color(0xFF9BA8BA), fontSize = 9.sp, fontWeight = FontWeight.Medium)
     }
 }
 

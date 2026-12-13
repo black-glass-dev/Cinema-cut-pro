@@ -488,25 +488,20 @@ fun ProfessionalColorGradingScreen(
                     4 -> HslGradeTab(currentParams, { label, updater -> applyParamsChange(label, updater = updater) }, ::beginSliderGesture, ::finishSliderGesture)
                     5 -> LutGradeTab(currentParams, { label, updater -> applyParamsChange(label, updater = updater) }, ::beginSliderGesture, ::finishSliderGesture, engineType, { previewController.setEngineType(PreviewEngineType.MEDIA3_FALLBACK) })
                     6 -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
-                        val sliders = listOf(
-                            Triple("Shadows R",currentParams.shadowColorBalance.x to (-1f..1f),0), Triple("Shadows G",currentParams.shadowColorBalance.y to (-1f..1f),1), Triple("Shadows B",currentParams.shadowColorBalance.z to (-1f..1f),2),
-                            Triple("Midtones R",currentParams.midtoneColorBalance.x to (-1f..1f),3), Triple("Midtones G",currentParams.midtoneColorBalance.y to (-1f..1f),4), Triple("Midtones B",currentParams.midtoneColorBalance.z to (-1f..1f),5),
-                            Triple("Highlights R",currentParams.highlightColorBalance.x to (-1f..1f),6), Triple("Highlights G",currentParams.highlightColorBalance.y to (-1f..1f),7), Triple("Highlights B",currentParams.highlightColorBalance.z to (-1f..1f),8),
-                            Triple("Red Multiplier",currentParams.redChannelMultiplier to (0f..2f),9), Triple("Green Multiplier",currentParams.greenChannelMultiplier to (0f..2f),10), Triple("Blue Multiplier",currentParams.blueChannelMultiplier to (0f..2f),11))
-                        sliders.forEach { (label, pair, slot) -> GradeParamSlider(label,pair.first,pair.second,::beginSliderGesture,{ v -> applyParamsChange(label) { p -> when(slot) {
-                            0 -> p.copy(shadowColorBalance=p.shadowColorBalance.copy(x=v)); 1 -> p.copy(shadowColorBalance=p.shadowColorBalance.copy(y=v)); 2 -> p.copy(shadowColorBalance=p.shadowColorBalance.copy(z=v))
-                            3 -> p.copy(midtoneColorBalance=p.midtoneColorBalance.copy(x=v)); 4 -> p.copy(midtoneColorBalance=p.midtoneColorBalance.copy(y=v)); 5 -> p.copy(midtoneColorBalance=p.midtoneColorBalance.copy(z=v))
-                            6 -> p.copy(highlightColorBalance=p.highlightColorBalance.copy(x=v)); 7 -> p.copy(highlightColorBalance=p.highlightColorBalance.copy(y=v)); 8 -> p.copy(highlightColorBalance=p.highlightColorBalance.copy(z=v))
-                            9 -> p.copy(redChannelMultiplier=v); 10 -> p.copy(greenChannelMultiplier=v); else -> p.copy(blueChannelMultiplier=v)
-                        } } },{ finishSliderGesture(label) }) }
+                        BalanceGradeTab(
+                            params = currentParams,
+                            update = { label, updater -> applyParamsChange(label, updater = updater) },
+                            start = ::beginSliderGesture,
+                            end = ::finishSliderGesture
+                        )
                     }
                     7 -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
-                        val effectSliders=listOf("Vibrance" to (-1f..1f),"Fade" to (0f..1f),"Clarity" to (-1f..1f),"Structure" to (-1f..1f),"Dehaze" to (-1f..1f),"Vignette Amount" to (-1f..1f),"Vignette Midpoint" to (0f..1f),"Vignette Feather" to (0f..1f),"Vignette Roundness" to (-1f..1f),"Grain Amount" to (0f..1f),"Grain Size" to (0f..1f),"Grain Roughness" to (0f..1f),"Skin Tone Protection" to (0f..1f))
-                        effectSliders.forEach { (label, range) ->
-                            val value=when(label){"Vibrance"->currentParams.vibrance;"Fade"->currentParams.fade;"Clarity"->currentParams.clarity;"Structure"->currentParams.structure;"Dehaze"->currentParams.dehaze;"Vignette Amount"->currentParams.vignetteAmount;"Vignette Midpoint"->currentParams.vignetteMidpoint;"Vignette Feather"->currentParams.vignetteFeather;"Vignette Roundness"->currentParams.vignetteRoundness;"Grain Amount"->currentParams.grainAmount;"Grain Size"->currentParams.grainSize;"Grain Roughness"->currentParams.grainRoughness;else->currentParams.skinToneProtection}
-                            GradeParamSlider(label,value,range,::beginSliderGesture,{ v -> applyParamsChange(label) { p -> when(label){"Vibrance"->p.copy(vibrance=v);"Fade"->p.copy(fade=v);"Clarity"->p.copy(clarity=v);"Structure"->p.copy(structure=v);"Dehaze"->p.copy(dehaze=v);"Vignette Amount"->p.copy(vignetteAmount=v);"Vignette Midpoint"->p.copy(vignetteMidpoint=v);"Vignette Feather"->p.copy(vignetteFeather=v);"Vignette Roundness"->p.copy(vignetteRoundness=v);"Grain Amount"->p.copy(grainAmount=v);"Grain Size"->p.copy(grainSize=v);"Grain Roughness"->p.copy(grainRoughness=v);else->p.copy(skinToneProtection=v)} } },{ finishSliderGesture(label) })
-                        }
-                        Row(verticalAlignment=Alignment.CenterVertically) { Text("Show Skin Tone Mask",color=Color.White); androidx.compose.material3.Switch(currentParams.skinToneShowMask,{ v -> applyParamsChange("Skin Tone Mask") { it.copy(skinToneShowMask=v) } }) }
+                        EffectsGradeTab(
+                            params = currentParams,
+                            update = { label, updater -> applyParamsChange(label, updater = updater) },
+                            start = ::beginSliderGesture,
+                            end = ::finishSliderGesture
+                        )
                     }
                     8 -> {
                         val data by scopeViewModel.scopeData.collectAsState()
@@ -522,17 +517,70 @@ fun ProfessionalColorGradingScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HslGradeTab(params: VideoAdjustmentParams, update: (String, (VideoAdjustmentParams)->VideoAdjustmentParams)->Unit, start:()->Unit, end:(String)->Unit) {
-    var band by remember { mutableIntStateOf(0) }
-    val labels=listOf("Red","Orange","Yellow","Green","Cyan","Blue","Purple","Magenta")
-    val hue=params.hslHue?.copyOf() ?: FloatArray(8); val sat=params.hslSat?.copyOf() ?: FloatArray(8); val lum=params.hslLum?.copyOf() ?: FloatArray(8)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement=Arrangement.spacedBy(3.dp)) { labels.forEachIndexed { i,label -> androidx.compose.material3.FilterChip(selected=band==i,onClick={band=i},label={Text(label)}) } }
-        GradeParamSlider("Hue",hue[band],-1f..1f,start,{v->update("${labels[band]} Hue"){p->val n=p.hslHue?.copyOf()?:FloatArray(8);n[band]=v;p.copy(hslHue=n)}},{end("${labels[band]} Hue")})
-        GradeParamSlider("Saturation",sat[band],-1f..1f,start,{v->update("${labels[band]} Saturation"){p->val n=p.hslSat?.copyOf()?:FloatArray(8);n[band]=v;p.copy(hslSat=n)}},{end("${labels[band]} Saturation")})
-        GradeParamSlider("Luminance",lum[band],-1f..1f,start,{v->update("${labels[band]} Luminance"){p->val n=p.hslLum?.copyOf()?:FloatArray(8);n[band]=v;p.copy(hslLum=n)}},{end("${labels[band]} Luminance")})
-        val q=com.example.model.colorgrade.HslQualifierParams(enabled=params.qualEnabled,hueCenter=params.qualHueCenter,hueWidth=params.qualHueWidth,hueFeather=params.qualHueFeather,saturationMin=params.qualSatMin,saturationMax=params.qualSatMax,saturationFeather=params.qualSatFeather,luminanceMin=params.qualLumMin,luminanceMax=params.qualLumMax,luminanceFeather=params.qualLumFeather,invertMask=params.qualInvert,showMatte=params.qualShowMatte,hueShift=params.qualHueShift,saturation=params.qualSat,luminance=params.qualLum,contrast=params.qualContrast,temperature=params.qualTemp,tint=params.qualTint)
-        HslPanel(q,{v->update("HSL Qualifier"){it.copy(qualEnabled=v.enabled,qualHueCenter=v.hueCenter,qualHueWidth=v.hueWidth,qualHueFeather=v.hueFeather,qualSatMin=v.saturationMin,qualSatMax=v.saturationMax,qualSatFeather=v.saturationFeather,qualLumMin=v.luminanceMin,qualLumMax=v.luminanceMax,qualLumFeather=v.luminanceFeather,qualInvert=v.invertMask,qualShowMatte=v.showMatte,qualHueShift=v.hueShift,qualSat=v.saturation,qualLum=v.luminance,qualContrast=v.contrast,qualTemp=v.temperature,qualTint=v.tint)}},start,{end("HSL Qualifier")})
+private fun HslGradeTab(
+    params: VideoAdjustmentParams,
+    update: (String, (VideoAdjustmentParams) -> VideoAdjustmentParams) -> Unit,
+    start: () -> Unit,
+    end: (String) -> Unit
+) {
+    var band by rememberSaveable { mutableIntStateOf(0) }
+    val labels = listOf("Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "Magenta")
+    val swatches = listOf(Color(0xFFFF5656), Color(0xFFFF9D52), Color(0xFFFFD54F), Color(0xFF58D68D), Color(0xFF54DCE5), Color(0xFF5796FF), Color(0xFFB37BFF), Color(0xFFF178CE))
+    val hue = params.hslHue?.copyOf() ?: FloatArray(8)
+    val saturation = params.hslSat?.copyOf() ?: FloatArray(8)
+    val luminance = params.hslLum?.copyOf() ?: FloatArray(8)
+    Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ColorSectionCard("HSL color bands", "Select a color family, then adjust its hue, saturation and luminance") {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                labels.forEachIndexed { index, label ->
+                    androidx.compose.material3.FilterChip(
+                        selected = band == index,
+                        onClick = { band = index },
+                        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+                        leadingIcon = { androidx.compose.foundation.layout.Box(Modifier.size(8.dp).background(swatches[index], RoundedCornerShape(50))) },
+                        modifier = Modifier.heightIn(min = 40.dp)
+                    )
+                }
+            }
+        }
+        ColorSectionCard("${labels[band]} band", "HSL math v${params.hslMathVersion} · adjustments affect the selected hue range") {
+            GradeParamSlider(
+                "Hue shift", hue[band], -1f..1f, start,
+                { value -> update("${labels[band]} Hue") { p -> val values = p.hslHue?.copyOf() ?: FloatArray(8); values[band] = value; p.copy(hslHue = values) } },
+                { end("${labels[band]} Hue") },
+                { update("${labels[band]} Hue reset") { p -> val values = p.hslHue?.copyOf() ?: FloatArray(8); values[band] = 0f; p.copy(hslHue = values) } }
+            )
+            GradeParamSlider(
+                "Saturation", saturation[band], -1f..1f, start,
+                { value -> update("${labels[band]} Saturation") { p -> val values = p.hslSat?.copyOf() ?: FloatArray(8); values[band] = value; p.copy(hslSat = values) } },
+                { end("${labels[band]} Saturation") },
+                { update("${labels[band]} Saturation reset") { p -> val values = p.hslSat?.copyOf() ?: FloatArray(8); values[band] = 0f; p.copy(hslSat = values) } }
+            )
+            GradeParamSlider(
+                "Luminance", luminance[band], -1f..1f, start,
+                { value -> update("${labels[band]} Luminance") { p -> val values = p.hslLum?.copyOf() ?: FloatArray(8); values[band] = value; p.copy(hslLum = values) } },
+                { end("${labels[band]} Luminance") },
+                { update("${labels[band]} Luminance reset") { p -> val values = p.hslLum?.copyOf() ?: FloatArray(8); values[band] = 0f; p.copy(hslLum = values) } }
+            )
+        }
+        val qualifier = com.example.model.colorgrade.HslQualifierParams(
+            enabled = params.qualEnabled, hueCenter = params.qualHueCenter, hueWidth = params.qualHueWidth,
+            hueFeather = params.qualHueFeather, saturationMin = params.qualSatMin, saturationMax = params.qualSatMax,
+            saturationFeather = params.qualSatFeather, luminanceMin = params.qualLumMin, luminanceMax = params.qualLumMax,
+            luminanceFeather = params.qualLumFeather, invertMask = params.qualInvert, showMatte = params.qualShowMatte,
+            hueShift = params.qualHueShift, saturation = params.qualSat, luminance = params.qualLum,
+            contrast = params.qualContrast, temperature = params.qualTemp, tint = params.qualTint
+        )
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            HslPanel(qualifier, { value -> update("HSL Qualifier") { p -> p.copy(
+                qualEnabled = value.enabled, qualHueCenter = value.hueCenter, qualHueWidth = value.hueWidth,
+                qualHueFeather = value.hueFeather, qualSatMin = value.saturationMin, qualSatMax = value.saturationMax,
+                qualSatFeather = value.saturationFeather, qualLumMin = value.luminanceMin, qualLumMax = value.luminanceMax,
+                qualLumFeather = value.luminanceFeather, qualInvert = value.invertMask, qualShowMatte = value.showMatte,
+                qualHueShift = value.hueShift, qualSat = value.saturation, qualLum = value.luminance,
+                qualContrast = value.contrast, qualTemp = value.temperature, qualTint = value.tint
+            ) } }, start, { end("HSL Qualifier") })
+        }
     }
 }
 
@@ -561,8 +609,8 @@ private fun LutGradeTab(
 }
 
 @Composable
-private fun GradeParamSlider(label:String,value:Float,range:ClosedFloatingPointRange<Float>,start:()->Unit,change:(Float)->Unit,end:()->Unit) {
-    ColorControlSlider(label,value,range,change,{},{start()},{end()},modifier=Modifier.fillMaxWidth().padding(horizontal=10.dp, vertical=4.dp))
+private fun GradeParamSlider(label:String,value:Float,range:ClosedFloatingPointRange<Float>,start:()->Unit,change:(Float)->Unit,end:()->Unit,reset:()->Unit = {}) {
+    ColorControlSlider(label,value,range,change,reset,{start()},{end()},modifier=Modifier.fillMaxWidth().padding(horizontal=10.dp, vertical=4.dp))
 }
 
 @Composable

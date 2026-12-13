@@ -12,10 +12,39 @@ class CpuFrameProcessor {
     private val outColorTemp = FloatArray(3)
 
     companion object {
+        private fun applyVersion2WhiteBalanceArgb(pixels: IntArray, temperature: Float, tint: Float) {
+            for (index in pixels.indices) {
+                val argb = pixels[index]
+                val rgb = com.example.model.adjustments.WhiteBalanceMath.applyEncodedSrgb(
+                    android.graphics.Color.red(argb) / 255f,
+                    android.graphics.Color.green(argb) / 255f,
+                    android.graphics.Color.blue(argb) / 255f,
+                    temperature,
+                    tint
+                )
+                val r = rgb.red
+                val g = rgb.green
+                val b = rgb.blue
+                pixels[index] = android.graphics.Color.argb(
+                    android.graphics.Color.alpha(argb),
+                    (r.coerceIn(0f, 1f) * 255f).roundToInt(),
+                    (g.coerceIn(0f, 1f) * 255f).roundToInt(),
+                    (b.coerceIn(0f, 1f) * 255f).roundToInt()
+                )
+            }
+        }
+
         fun process(bitmap: Bitmap, params: VideoAdjustmentParams): Bitmap {
             val rawPixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(rawPixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-            
+
+            val temperature = WhiteBalanceTemperature.resolve(params)
+            // The still-image CPU path works with encoded ARGB. V2 explicitly linearizes the
+            // channel values for the white-balance operation before returning to encoded storage.
+            if (params.colorMathVersion >= 2 && (temperature != 0f || params.tint != 0f)) {
+                applyVersion2WhiteBalanceArgb(rawPixels, temperature, params.tint)
+            }
+
             // Exposure
             if (params.exposureStops != 0f) {
                 com.example.model.colorgrade.engine.NativeColorGradeEngine.nativeApplyExposure(rawPixels, bitmap.width, bitmap.height, params.exposureStops)
@@ -31,9 +60,8 @@ class CpuFrameProcessor {
                 com.example.model.colorgrade.engine.NativeColorGradeEngine.nativeApplySaturation(rawPixels, bitmap.width, bitmap.height, params.saturation)
             }
             
-            // Temperature/Tint
-            val temperature = WhiteBalanceTemperature.resolve(params)
-            if (temperature != 0f || params.tint != 0f) {
+            // Legacy temperature/tint intentionally keeps its historical order and native formula.
+            if (params.colorMathVersion <= 1 && (temperature != 0f || params.tint != 0f)) {
                 com.example.model.colorgrade.engine.NativeColorGradeEngine.nativeApplyTemperatureTint(
                     rawPixels, bitmap.width, bitmap.height, temperature, params.tint
                 )
@@ -134,14 +162,21 @@ class CpuFrameProcessor {
                     }
                 }
                 
-                val tempR = if (temperature > 0) 1f + temperature * 0.2f else 1f
-                val tempB = if (temperature < 0) 1f - temperature * 0.2f else 1f
-                val tintG = if (params.tint > 0) 1f + params.tint * 0.2f else 1f
-                val tintR = if (params.tint < 0) 1f - params.tint * 0.2f else 1f
-                
-                r *= tempR * tintR
-                g *= tintG
-                b *= tempB
+                if (params.colorMathVersion >= 2) {
+                    val gains = com.example.model.adjustments.WhiteBalanceMath.v2Gains(temperature, params.tint)
+                    r *= gains.red
+                    g *= gains.green
+                    b *= gains.blue
+                } else {
+                    // Keep byte-identical historical appearance for legacy saved grades.
+                    val tempR = if (temperature > 0) 1f + temperature * 0.2f else 1f
+                    val tempB = if (temperature < 0) 1f - temperature * 0.2f else 1f
+                    val tintG = if (params.tint > 0) 1f + params.tint * 0.2f else 1f
+                    val tintR = if (params.tint < 0) 1f - params.tint * 0.2f else 1f
+                    r *= tempR * tintR
+                    g *= tintG
+                    b *= tempB
+                }
                 
                 val exposureMult = 2f.pow(params.exposureStops)
                 r *= exposureMult

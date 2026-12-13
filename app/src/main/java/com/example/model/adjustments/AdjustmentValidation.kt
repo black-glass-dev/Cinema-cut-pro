@@ -39,6 +39,7 @@ object AdjustmentValidation {
     fun clampAll(params: VideoAdjustmentParams): VideoAdjustmentParams {
         return params.copy(
             hslMathVersion = params.hslMathVersion.coerceIn(1, 2),
+            colorMathVersion = params.colorMathVersion.coerceIn(1, 2),
             exposureStops = clampExposureParams(params.exposureStops, "exposureStops"),
             brightness = clampExposureParams(params.brightness, "brightness"),
             contrast = clampExposureParams(params.contrast, "contrast"),

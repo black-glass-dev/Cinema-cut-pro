@@ -37,6 +37,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import com.example.model.adjustments.LogProfile
 import com.example.model.colorgrade.lut.LutEntry
 import com.example.model.colorgrade.lut.LutRepository
@@ -84,14 +87,14 @@ fun LutPanel(
         }
     }
 
-    Column(modifier.fillMaxWidth().heightIn(max = 260.dp).background(Color(0xFF0C0E12)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(modifier.fillMaxWidth().heightIn(min = 280.dp, max = 560.dp).background(Color(0xFF0B1017)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("LUT Library", color = Color(0xFFF2F4F8), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
             Text(mode, Modifier.weight(1f).clip(RoundedCornerShape(5.dp)).background(Color(0xFF171A20)).padding(horizontal = 6.dp, vertical = 3.dp), color = Color(0xFF9AA2B1), fontSize = 8.5.sp, maxLines = 1)
             val interaction = remember { MutableInteractionSource() }
             val pressed by interaction.collectIsPressedAsState()
             val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow), label = "lut-import-scale")
-            Row(Modifier.height(26.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF13263C))
+            Row(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF13263C))
                 .border(0.75.dp, Color(0xFF0A84FF), RoundedCornerShape(6.dp)).graphicsLayer { scaleX = scale; scaleY = scale }
                 .clickable(interactionSource = interaction, indication = null) { filePicker.launch("*/*") }
                 .padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -123,7 +126,7 @@ fun LutPanel(
                 columns = GridCells.Fixed(2),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(max = 144.dp)
+                modifier = Modifier.weight(1f).fillMaxWidth().heightIn(min = 144.dp)
             ) {
                 item(key = "none") {
                     LutCard(entry = null, isSelected = selectedLutId == null, onClick = { onLutSelected(null) }, onDelete = null)
@@ -151,10 +154,12 @@ fun LutPanel(
 fun LutCard(entry: LutEntry?, isSelected: Boolean, onClick: () -> Unit, onDelete: (() -> Unit)?) {
     val shape = RoundedCornerShape(8.dp)
     val target = if (isSelected) Color(0xFF122338) else Color(0xFF151920)
-    val fill by animateColorAsState(target, label = "lut-card-fill")
+    val systemAnimationsEnabled = rememberSystemAnimationsEnabled()
+    val fill by animateColorAsState(target, animationSpec = if (systemAnimationsEnabled) androidx.compose.animation.core.tween(150) else androidx.compose.animation.core.snap(), label = "lut-card-fill")
     Row(
-        Modifier.fillMaxWidth().height(44.dp).clip(shape).background(fill)
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(shape).background(fill)
             .border(if (isSelected) 1.dp else 0.5.dp, if (isSelected) Color(0xFF0A84FF) else Color(0xFF262C36), shape)
+            .semantics { selected = isSelected; contentDescription = "${entry?.name ?: "No LUT"}${if (isSelected) ", selected" else ""}" }
             .clickable(onClick = onClick).padding(start = 8.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -170,7 +175,7 @@ fun LutCard(entry: LutEntry?, isSelected: Boolean, onClick: () -> Unit, onDelete
             )
         }
         if (isSelected) Box(Modifier.padding(end = 3.dp).size(5.dp).clip(CircleShape).background(Color(0xFF0A84FF)))
-        if (onDelete != null) IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
+        if (onDelete != null) IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
             Icon(Icons.Default.Delete, contentDescription = "Delete ${entry?.name ?: "LUT"}", tint = Color(0xFF7E8796), modifier = Modifier.size(14.dp))
         } else if (isSelected && entry != null) {
             Icon(Icons.Default.Check, contentDescription = "Selected", tint = Color(0xFF0A84FF), modifier = Modifier.size(14.dp))

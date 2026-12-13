@@ -156,6 +156,7 @@ data class AdjustmentStack(
             // The base owns the compatibility mode so a modern overlay cannot silently reinterpret
             // legacy HSL/curve data already present on the target clip.
             hslMathVersion = base.hslMathVersion,
+            colorMathVersion = base.colorMathVersion,
             lutId = if (alpha >= 0.5f) overlay.lutId else base.lutId,
             lutIntensity = blendScalar(base.lutIntensity, overlay.lutIntensity, 1f, alpha),
             inputLogProfile = if (alpha >= 0.5f) overlay.inputLogProfile else base.inputLogProfile,

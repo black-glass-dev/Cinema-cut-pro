@@ -84,8 +84,22 @@ int main(int argc,char**argv){try{
  // Neutral reset vector for all four wheels, including gray and chromatic patches.
  r.defaults(.37f,.37f,.37f,1,true,false);glDrawArrays(GL_TRIANGLES,0,3);r.check("neutral-wheel-gray",{.37f,.37f,.37f},.0001f);
  r.defaults(.23f,.51f,.76f,1,true,false);glDrawArrays(GL_TRIANGLES,0,3);r.check("neutral-wheel-color-patch",{.23f,.51f,.76f},.0001f);
+ // Independent hue-ring references for the measured screen convention (right=red, bottom=green,
+ // left=cyan, top=magenta), using mean-centered 0.35 edge chroma and the production lift equation.
+ r.defaults(.5f,.5f,.5f,1,true,false);F(r.program,"uLiftR",.23333333f);F(r.program,"uLiftG",-.11666667f);F(r.program,"uLiftB",-.11666667f);glDrawArrays(GL_TRIANGLES,0,3);r.check("wheel-right-red-patch-response",{.6166667f,.4416667f,.4416667f},.0002f);
+ r.defaults(.5f,.5f,.5f,1,true,false);F(r.program,"uLiftR",0.f);F(r.program,"uLiftG",.175f);F(r.program,"uLiftB",-.175f);glDrawArrays(GL_TRIANGLES,0,3);r.check("wheel-bottom-green-patch-response",{.5f,.5875f,.4125f},.0002f);
+ r.defaults(.5f,.5f,.5f,1,true,false);F(r.program,"uLiftR",-.23333333f);F(r.program,"uLiftG",.11666667f);F(r.program,"uLiftB",.11666667f);glDrawArrays(GL_TRIANGLES,0,3);r.check("wheel-left-cyan-patch-response",{.3833333f,.5583333f,.5583333f},.0002f);
+ r.defaults(.5f,.5f,.5f,1,true,false);F(r.program,"uLiftR",0.f);F(r.program,"uLiftG",-.175f);F(r.program,"uLiftB",.175f);glDrawArrays(GL_TRIANGLES,0,3);r.check("wheel-top-magenta-patch-response",{.5f,.4125f,.5875f},.0002f);
  // The current temperature/tint controls are intentionally simple channel multipliers.
- r.defaults(.5f,.5f,.5f,1,true,false);F(r.program,"uTemperature",.5f);F(r.program,"uTint",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("temperature-tint-half-positive",{.55f,.55f,.5f},.0001f);
+ r.defaults(.5f,.5f,.5f,1,true,false);F(r.program,"uTemperature",.5f);F(r.program,"uTint",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("legacy-temperature-tint-half-positive-v1",{.55f,.55f,.5f},.0001f);
+ // Version 2 white balance is tested on linear Rec.709 RGB. Independent reference gains use
+ // 8% maximum warm/cool and green/magenta axes, combined multiplicatively and Y-normalized.
+ r.defaults(.5f,.5f,.5f,1,true,false);I(r.program,"uColorMathVersion",2);glDrawArrays(GL_TRIANGLES,0,3);r.check("wb-v2-neutral-gray-identity",{.5f,.5f,.5f},.0001f);
+ r.defaults(.5f,.5f,.5f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTemperature",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("wb-v2-warm-gray",{.517096f,.497208f,.477319f},.0002f);
+ r.defaults(.5f,.5f,.5f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTint",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("wb-v2-green-tint-gray",{.471876f,.511199f,.471876f},.0002f);
+ r.defaults(.5f,.5f,.5f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTemperature",.5f);F(r.program,"uTint",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("wb-v2-combined-gray",{.488164f,.508504f,.450613f},.0002f);
+ r.defaults(.2f,.45f,.8f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTemperature",.5f);F(r.program,"uTint",-.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("wb-v2-warm-magenta-color-patch",{.218809f,.436971f,.807910f},.001f);
+ r.defaults(.55f,.32f,.22f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTemperature",.5f);F(r.program,"uTint",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("wb-v2-combined-skin-tone-linear-rec709-patch",{.536980f,.325443f,.198270f},.001f);
  r.defaults(.2f,.35f,.6f,1,true,false);F(r.program,"uExposure",2.f);glDrawArrays(GL_TRIANGLES,0,3);r.check("exposure-two-times",{.4f,.7f,1.f},.0001f);
  // Contrast about the implemented 0.5 pivot; expected values are calculated from the documented affine mapping.
  r.defaults(.2f,.5f,.8f,1,true,false);F(r.program,"uContrast",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("contrast-positive-half",{.05f,.5f,.95f},.0002f);

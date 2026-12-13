@@ -141,6 +141,7 @@ object AdjustmentShaderSource {
         uniform float uVibrance;
         uniform float uTemperature;
         uniform float uTint;
+        uniform int uColorMathVersion;
         
         // Effects
         uniform float uVignetteAmount;
@@ -422,13 +423,21 @@ object AdjustmentShaderSource {
             vec3 originalRgb = rgb;
 
             // White Balance (Temperature / Tint)
-            float tempR = uTemperature > 0.0 ? 1.0 + uTemperature * 0.2 : 1.0;
-            float tempB = uTemperature < 0.0 ? 1.0 - uTemperature * 0.2 : 1.0;
-            float tintG = uTint > 0.0 ? 1.0 + uTint * 0.2 : 1.0;
-            float tintR = uTint < 0.0 ? 1.0 - uTint * 0.2 : 1.0;
-            rgb.r *= tempR * tintR;
-            rgb.g *= tintG;
-            rgb.b *= tempB;
+            if (uColorMathVersion <= 1) {
+                float tempR = uTemperature > 0.0 ? 1.0 + uTemperature * 0.2 : 1.0;
+                float tempB = uTemperature < 0.0 ? 1.0 - uTemperature * 0.2 : 1.0;
+                float tintG = uTint > 0.0 ? 1.0 + uTint * 0.2 : 1.0;
+                float tintR = uTint < 0.0 ? 1.0 - uTint * 0.2 : 1.0;
+                rgb *= vec3(tempR * tintR, tintG, tempB);
+            } else {
+                float t = clamp(uTemperature, -1.0, 1.0);
+                float ti = clamp(uTint, -1.0, 1.0);
+                vec3 wb = vec3((1.0 + 0.08 * t) * (1.0 - 0.08 * ti),
+                               (1.0 + 0.08 * ti),
+                               (1.0 - 0.08 * t) * (1.0 - 0.08 * ti));
+                float wbLuma = max(dot(wb, vec3(0.2126, 0.7152, 0.0722)), 0.0001);
+                rgb *= wb / wbLuma;
+            }
             
             // Exposure
             rgb *= uExposure; 
@@ -528,7 +537,7 @@ object AdjustmentShaderSource {
             }
             
             // HSL Adjustment
-            vec3 hsl = rgb2hsl(rgb);
+            vec3 hsl = uHslMathVersion >= 2 ? rgb2trueHsl(rgb) : rgb2hsl(rgb);
             // Example of shifting hue depending on band:
             // Hue in 0..1 means 0=R, 0.16=Y, 0.33=G
             // This needs complex smooth stepping across 8 bins to be perfect.
@@ -548,7 +557,7 @@ object AdjustmentShaderSource {
                 hsl.x = fract(hsl.x + hShift);
                 hsl.y = clamp(hsl.y + sShift, 0.0, 1.0);
                 hsl.z = clamp(hsl.z + lShift, 0.0, 1.0);
-                rgb = hsl2rgb(hsl);
+                rgb = uHslMathVersion >= 2 ? trueHsl2rgb(hsl) : hsl2rgb(hsl);
             }
 
             // HSL Qualifier

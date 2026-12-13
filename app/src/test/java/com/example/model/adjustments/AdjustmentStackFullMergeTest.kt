@@ -92,7 +92,7 @@ class AdjustmentStackFullMergeTest {
         val merged = base.mergeWithAdjustmentLayer(layer)
         val fields = VideoAdjustmentParams::class.java.declaredFields
             .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) || it.isSynthetic }
-        assertEquals("reflection field count must track the model", 76, fields.size)
+        assertEquals("reflection field count must track the model", 77, fields.size)
         fields.forEach { field ->
             field.isAccessible = true
             val actual = field.get(merged)

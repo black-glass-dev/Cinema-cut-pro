@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import com.example.model.scopes.ScopeData
@@ -31,66 +33,68 @@ fun ScopesPanel(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedScope by remember { mutableStateOf(ScopeType.LUMA_WAVEFORM) }
-
+    var selectedScope by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ScopeType.LUMA_WAVEFORM) }
+    val labels = mapOf(
+        ScopeType.LUMA_WAVEFORM to "Waveform",
+        ScopeType.RGB_PARADE to "RGB parade",
+        ScopeType.VECTORSCOPE to "Vectorscope",
+        ScopeType.HISTOGRAM to "Histogram"
+    )
     Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF151515)),
-        shape = RoundedCornerShape(8.dp)
+        modifier = modifier.fillMaxSize(),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF10151D)),
+        shape = RoundedCornerShape(10.dp)
     ) {
-        Column(modifier = Modifier.padding(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("SCOPES", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                if (isAnalyzing) {
-                    Spacer(Modifier.width(8.dp))
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(12.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Close scopes", tint = Color.LightGray)
-                }
-            }
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                ScopeType.values().forEach { type ->
-                    val label = when (type) {
-                        ScopeType.LUMA_WAVEFORM -> "Luma Waveform"
-                        ScopeType.RGB_PARADE -> "RGB Parade"
-                        ScopeType.VECTORSCOPE -> "Vectorscope"
-                        ScopeType.HISTOGRAM -> "Histogram"
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().padding(10.dp)) {
+            val chartHeight = (maxHeight - 104.dp).coerceIn(148.dp, 320.dp)
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("SCOPES", color = Color(0xFFF2F4F8), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = .8.sp, modifier = Modifier.semantics { contentDescription = "${labels.getValue(selectedScope)} scope" })
+                        Text("Signal analysis · preview frame", color = Color(0xFF9BA8BA), fontSize = 10.sp)
                     }
-                    FilterChip(
-                        selected = selectedScope == type,
-                        onClick = { selectedScope = type },
-                        label = { Text(label, fontSize = 12.sp, maxLines = 1) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Color.Transparent,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            labelColor = Color.LightGray,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    )
+                    if (isAnalyzing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+                    IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close scopes", tint = Color(0xFFBBC6D5))
+                    }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Box(modifier = Modifier.fillMaxWidth().height(160.dp).background(Color.Black)) {
-                when (selectedScope) {
-                    ScopeType.LUMA_WAVEFORM -> LumaWaveformCanvas(scopeData, Modifier.fillMaxSize())
-                    ScopeType.RGB_PARADE -> RgbParadeCanvas(scopeData, Modifier.fillMaxSize())
-                    ScopeType.VECTORSCOPE -> VectorscopeCanvas(scopeData, Modifier.fillMaxSize())
-                    ScopeType.HISTOGRAM -> HistogramCanvas(scopeData, Modifier.fillMaxSize())
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    ScopeType.entries.forEach { type ->
+                        FilterChip(
+                            selected = selectedScope == type,
+                            onClick = { selectedScope = type },
+                            label = { Text(labels.getValue(type), fontSize = 11.sp, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = Color(0xFF171D27),
+                                selectedContainerColor = Color(0xFF153454),
+                                labelColor = Color(0xFFB6C1D0),
+                                selectedLabelColor = Color(0xFFF3F8FF)
+                            ),
+                            modifier = Modifier.heightIn(min = 40.dp)
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(labels.getValue(selectedScope), color = Color(0xFF9FCBFF), fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text(when (selectedScope) {
+                        ScopeType.VECTORSCOPE -> "CHROMA · HUE"
+                        ScopeType.HISTOGRAM -> "PIXELS · LEVEL"
+                        ScopeType.RGB_PARADE -> "R · G · B · LEVEL"
+                        ScopeType.LUMA_WAVEFORM -> "POSITION · LUMA"
+                    }, color = Color(0xFF8D99AA), fontSize = 9.sp)
+                }
+                Box(Modifier.fillMaxWidth().weight(1f).heightIn(min = 148.dp, max = chartHeight).background(Color(0xFF080B10), RoundedCornerShape(6.dp))) {
+                    when (selectedScope) {
+                        ScopeType.LUMA_WAVEFORM -> LumaWaveformCanvas(scopeData, Modifier.fillMaxSize())
+                        ScopeType.RGB_PARADE -> RgbParadeCanvas(scopeData, Modifier.fillMaxSize())
+                        ScopeType.VECTORSCOPE -> VectorscopeCanvas(scopeData, Modifier.fillMaxSize())
+                        ScopeType.HISTOGRAM -> HistogramCanvas(scopeData, Modifier.fillMaxSize())
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("BLACK / SHADOWS", color = Color(0xFF8491A3), fontSize = 8.sp)
+                    Text("MIDTONE", color = Color(0xFF8491A3), fontSize = 8.sp)
+                    Text("HIGHLIGHTS / WHITE", color = Color(0xFF8491A3), fontSize = 8.sp)
                 }
             }
         }

@@ -1,16 +1,34 @@
 package com.example.ui.colorgrade
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.model.colorgrade.ColorGradeParams
 import com.example.model.colorgrade.CurveParams
 import com.example.model.colorgrade.CurvePoint
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CurvesPanel(
     curveParams: CurveParams,
@@ -19,100 +37,81 @@ fun CurvesPanel(
     onDragEnd: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by remember { mutableStateOf(0) }
+    var selected by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("Master", "Red", "Green", "Blue", "Luma", "Hue vs Hue", "Hue vs Sat", "Hue vs Luma", "Sat vs Sat", "Luma vs Sat")
-    
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        ScrollableTabRow(
-            selectedTabIndex = selectedTab,
-            containerColor = Color.Transparent,
-            edgePadding = 0.dp
-        ) {
-            tabs.forEachIndexed { index, title ->
-                Tab(
-                    selected = selectedTab == index,
-                    onClick = { selectedTab = index },
-                    text = { Text(title, fontSize = 12.sp) }
-                )
+    val currentPoints = curvePoints(curveParams, selected)
+    val channelColor = when (selected) {
+        1 -> Color(0xFFFF5B64)
+        2 -> Color(0xFF53D987)
+        3 -> Color(0xFF55A5FF)
+        else -> Color(0xFFE7EDF5)
+    }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ColorSectionCard("Curves", "Tap to add a point · drag to shape · long-press a point to remove") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                tabs.forEachIndexed { index, label ->
+                    FilterChip(
+                        selected = selected == index,
+                        onClick = { selected = index },
+                        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Color(0xFF171D27),
+                            selectedContainerColor = Color(0xFF153454),
+                            labelColor = Color(0xFFB7C2D0),
+                            selectedLabelColor = Color(0xFFF4F8FF)
+                        ),
+                        modifier = Modifier.heightIn(min = 40.dp)
+                    )
+                }
             }
         }
-
-        val lineColor = when(selectedTab) {
-            1 -> Color.Red
-            2 -> Color.Green
-            3 -> Color.Blue
-            else -> Color.White
+        Row(
+            Modifier.fillMaxWidth().background(Color(0xFF111722), RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(tabs[selected], color = channelColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("${currentPoints.size} points", color = Color(0xFF9AA7B8), fontSize = 10.sp)
+            TextButton(onClick = {
+                val neutral = if (selected <= 4) listOf(CurvePoint(0f, 0f), CurvePoint(1f, 1f))
+                    else listOf(CurvePoint(0f, .5f), CurvePoint(1f, .5f))
+                onDragStart()
+                onParamsChange(withCurvePoints(curveParams, selected, neutral))
+                onDragEnd()
+            }) { Text("Reset", color = Color(0xFF9FCBFF)) }
         }
-
-        val currentPoints = when(selectedTab) {
-            0 -> curveParams.masterPoints
-            1 -> curveParams.redPoints
-            2 -> curveParams.greenPoints
-            3 -> curveParams.bluePoints
-            4 -> curveParams.lumaPoints
-            5 -> curveParams.hueVsHuePoints
-            6 -> curveParams.hueVsSatPoints
-            7 -> curveParams.hueVsLumaPoints
-            8 -> curveParams.satVsSatPoints
-            9 -> curveParams.lumaVsSatPoints
-            else -> curveParams.masterPoints
-        }
-
         CurveEditorControl(
             points = currentPoints,
-            onPointsChanged = { newPoints ->
-                val newParams = when(selectedTab) {
-                    0 -> curveParams.copy(masterPoints = newPoints)
-                    1 -> curveParams.copy(redPoints = newPoints)
-                    2 -> curveParams.copy(greenPoints = newPoints)
-                    3 -> curveParams.copy(bluePoints = newPoints)
-                    4 -> curveParams.copy(lumaPoints = newPoints)
-                    5 -> curveParams.copy(hueVsHuePoints = newPoints)
-                    6 -> curveParams.copy(hueVsSatPoints = newPoints)
-                    7 -> curveParams.copy(hueVsLumaPoints = newPoints)
-                    8 -> curveParams.copy(satVsSatPoints = newPoints)
-                    9 -> curveParams.copy(lumaVsSatPoints = newPoints)
-                    else -> curveParams
-                }
-                onParamsChange(newParams)
-            },
+            onPointsChanged = { onParamsChange(withCurvePoints(curveParams, selected, it)) },
             onDragStart = onDragStart,
             onDragEnd = onDragEnd,
-            lineColor = lineColor
+            lineColor = channelColor,
+            modifier = Modifier.fillMaxWidth()
         )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
-        ) {
-            TextButton(
-                onClick = {
-                    val defaultPoints = listOf(CurvePoint(0f, 0f), CurvePoint(1f, 1f))
-                    val defaultHuePoints = listOf(CurvePoint(0f, 0.5f), CurvePoint(1f, 0.5f))
-                    
-                    val newParams = when(selectedTab) {
-                        0 -> curveParams.copy(masterPoints = defaultPoints)
-                        1 -> curveParams.copy(redPoints = defaultPoints)
-                        2 -> curveParams.copy(greenPoints = defaultPoints)
-                        3 -> curveParams.copy(bluePoints = defaultPoints)
-                        4 -> curveParams.copy(lumaPoints = defaultPoints)
-                        5 -> curveParams.copy(hueVsHuePoints = defaultHuePoints)
-                        6 -> curveParams.copy(hueVsSatPoints = defaultHuePoints)
-                        7 -> curveParams.copy(hueVsLumaPoints = defaultHuePoints)
-                        8 -> curveParams.copy(satVsSatPoints = defaultHuePoints)
-                        9 -> curveParams.copy(lumaVsSatPoints = defaultHuePoints)
-                        else -> curveParams
-                    }
-                    onDragStart()
-                    onParamsChange(newParams)
-                    onDragEnd()
-                }
-            ) {
-                Text("Reset Curve", color = Color.LightGray)
-            }
-        }
     }
+}
+
+private fun curvePoints(params: CurveParams, index: Int) = when (index) {
+    0 -> params.masterPoints
+    1 -> params.redPoints
+    2 -> params.greenPoints
+    3 -> params.bluePoints
+    4 -> params.lumaPoints
+    5 -> params.hueVsHuePoints
+    6 -> params.hueVsSatPoints
+    7 -> params.hueVsLumaPoints
+    8 -> params.satVsSatPoints
+    else -> params.lumaVsSatPoints
+}
+
+private fun withCurvePoints(params: CurveParams, index: Int, points: List<CurvePoint>) = when (index) {
+    0 -> params.copy(masterPoints = points)
+    1 -> params.copy(redPoints = points)
+    2 -> params.copy(greenPoints = points)
+    3 -> params.copy(bluePoints = points)
+    4 -> params.copy(lumaPoints = points)
+    5 -> params.copy(hueVsHuePoints = points)
+    6 -> params.copy(hueVsSatPoints = points)
+    7 -> params.copy(hueVsLumaPoints = points)
+    8 -> params.copy(satVsSatPoints = points)
+    else -> params.copy(lumaVsSatPoints = points)
 }

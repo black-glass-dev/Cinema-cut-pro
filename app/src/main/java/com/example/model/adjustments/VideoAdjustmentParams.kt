@@ -80,6 +80,9 @@ data class VideoAdjustmentParams(
     /** HSL algorithm compatibility: 1 preserves historical HSV-like rendering, 2 is true HSL. */
     val hslMathVersion: Int = 1,
 
+    /** White-balance response compatibility: 1 is historical channel multipliers, 2 is balanced chromatic gains. */
+    val colorMathVersion: Int = 1,
+
     // LUT
     val lutId: String? = null,
     val lutIntensity: Float = 1f,
@@ -249,6 +252,7 @@ data class VideoAdjustmentParams(
         } else if (other.hslLum != null) return false
         if (curves != other.curves) return false
         if (hslMathVersion != other.hslMathVersion) return false
+        if (colorMathVersion != other.colorMathVersion) return false
 
         if (redChannelMultiplier != other.redChannelMultiplier) return false
         if (greenChannelMultiplier != other.greenChannelMultiplier) return false
@@ -334,6 +338,7 @@ data class VideoAdjustmentParams(
         result = 31 * result + (hslLum?.contentHashCode() ?: 0)
         result = 31 * result + curves.hashCode()
         result = 31 * result + hslMathVersion
+        result = 31 * result + colorMathVersion
         result = 31 * result + redChannelMultiplier.hashCode()
         result = 31 * result + greenChannelMultiplier.hashCode()
         result = 31 * result + blueChannelMultiplier.hashCode()
@@ -346,6 +351,6 @@ data class VideoAdjustmentParams(
 
     companion object {
         /** New grades use true HSL; deserialized legacy projects retain constructor default version 1. */
-        fun default(): VideoAdjustmentParams = VideoAdjustmentParams(hslMathVersion = 2)
+        fun default(): VideoAdjustmentParams = VideoAdjustmentParams(hslMathVersion = 2, colorMathVersion = 2)
     }
 }

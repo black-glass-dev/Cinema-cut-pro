@@ -1,9 +1,9 @@
 package com.example.ui.colorgrade
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.model.colorgrade.ColorGradeParams
@@ -17,84 +17,49 @@ fun LogWheelsPanel(
     onDragEnd: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        ColorWheelControl(
-            title = "Shadows",
-            params = ColorWheelParams(gradeParams.shadows.r, gradeParams.shadows.g, gradeParams.shadows.b, gradeParams.shadows.luma),
-            modifier = Modifier.width(220.dp),
-            onVectorChange = { r, g, b ->
-                val newWheel = gradeParams.shadows.copy(r = r, g = g, b = b)
-                onParamsChange(gradeParams.copy(shadows = newWheel))
-            },
-            onLumaChange = { l ->
-                val newWheel = gradeParams.shadows.copy(luma = l)
-                onParamsChange(gradeParams.copy(shadows = newWheel))
-            },
-            onReset = {
-                onParamsChange(gradeParams.copy(shadows = gradeParams.shadows.copy(r=0f, g=0f, b=0f, luma=0f)))
-            },
-            onDragStart = onDragStart,
-            onDragEnd = onDragEnd
-        )
-        ColorWheelControl(
-            title = "Midtones",
-            params = ColorWheelParams(gradeParams.midtones.r, gradeParams.midtones.g, gradeParams.midtones.b, gradeParams.midtones.luma),
-            modifier = Modifier.width(220.dp),
-            onVectorChange = { r, g, b ->
-                val newWheel = gradeParams.midtones.copy(r = r, g = g, b = b)
-                onParamsChange(gradeParams.copy(midtones = newWheel))
-            },
-            onLumaChange = { l ->
-                val newWheel = gradeParams.midtones.copy(luma = l)
-                onParamsChange(gradeParams.copy(midtones = newWheel))
-            },
-            onReset = {
-                onParamsChange(gradeParams.copy(midtones = gradeParams.midtones.copy(r=0f, g=0f, b=0f, luma=0f)))
-            },
-            onDragStart = onDragStart,
-            onDragEnd = onDragEnd
-        )
-        ColorWheelControl(
-            title = "Highlights",
-            params = ColorWheelParams(gradeParams.highlights.r, gradeParams.highlights.g, gradeParams.highlights.b, gradeParams.highlights.luma),
-            modifier = Modifier.width(220.dp),
-            onVectorChange = { r, g, b ->
-                val newWheel = gradeParams.highlights.copy(r = r, g = g, b = b)
-                onParamsChange(gradeParams.copy(highlights = newWheel))
-            },
-            onLumaChange = { l ->
-                val newWheel = gradeParams.highlights.copy(luma = l)
-                onParamsChange(gradeParams.copy(highlights = newWheel))
-            },
-            onReset = {
-                onParamsChange(gradeParams.copy(highlights = gradeParams.highlights.copy(r=0f, g=0f, b=0f, luma=0f)))
-            },
-            onDragStart = onDragStart,
-            onDragEnd = onDragEnd
-        )
-        // Offset could be included in log wheels if needed, but DaVinci usually has Offset everywhere
-        ColorWheelControl(
-            title = "Offset",
-            params = gradeParams.offset,
-            modifier = Modifier.width(220.dp),
-            onVectorChange = { r, g, b ->
-                val newWheel = gradeParams.offset.copy(r = r, g = g, b = b)
-                onParamsChange(gradeParams.copy(offset = newWheel))
-            },
-            onLumaChange = { l ->
-                val newWheel = gradeParams.offset.copy(luma = l)
-                onParamsChange(gradeParams.copy(offset = newWheel))
-            },
-            onReset = {
-                onParamsChange(gradeParams.copy(offset = ColorWheelParams()))
-            },
-            onDragStart = onDragStart,
-            onDragEnd = onDragEnd
-        )
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        listOf(
+            "Shadows" to gradeParams.shadows,
+            "Midtones" to gradeParams.midtones,
+            "Highlights" to gradeParams.highlights,
+            "Offset" to gradeParams.offset
+        ).forEach { (title, value) ->
+            ColorWheelControl(
+                title = title,
+                params = value,
+                modifier = Modifier.fillMaxWidth(),
+                onVectorChange = { r, g, b ->
+                    val updated = value.copy(r = r, g = g, b = b)
+                    onParamsChange(when (title) {
+                        "Shadows" -> gradeParams.copy(shadows = updated)
+                        "Midtones" -> gradeParams.copy(midtones = updated)
+                        "Highlights" -> gradeParams.copy(highlights = updated)
+                        else -> gradeParams.copy(offset = updated)
+                    })
+                },
+                onLumaChange = { l ->
+                    val updated = value.copy(luma = l)
+                    onParamsChange(when (title) {
+                        "Shadows" -> gradeParams.copy(shadows = updated)
+                        "Midtones" -> gradeParams.copy(midtones = updated)
+                        "Highlights" -> gradeParams.copy(highlights = updated)
+                        else -> gradeParams.copy(offset = updated)
+                    })
+                },
+                onReset = {
+                    onDragStart()
+                    val reset = ColorWheelParams()
+                    onParamsChange(when (title) {
+                        "Shadows" -> gradeParams.copy(shadows = reset)
+                        "Midtones" -> gradeParams.copy(midtones = reset)
+                        "Highlights" -> gradeParams.copy(highlights = reset)
+                        else -> gradeParams.copy(offset = reset)
+                    })
+                    onDragEnd()
+                },
+                onDragStart = onDragStart,
+                onDragEnd = onDragEnd
+            )
+        }
     }
 }

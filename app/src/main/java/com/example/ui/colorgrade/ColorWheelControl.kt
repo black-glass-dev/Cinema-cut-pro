@@ -22,12 +22,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
@@ -53,6 +53,10 @@ fun ColorWheelControl(
     val scope = rememberCoroutineScope()
     val viewConfiguration = LocalViewConfiguration.current
     var showNumericInput by remember { mutableStateOf(false) }
+    val latestOnVectorChange = rememberUpdatedState(onVectorChange)
+    val latestOnLumaChange = rememberUpdatedState(onLumaChange)
+    val latestOnDragStart = rememberUpdatedState(onDragStart)
+    val latestOnDragEnd = rememberUpdatedState(onDragEnd)
 
     if (showNumericInput) {
         var rStr by remember { mutableStateOf(params.r.toString()) }
@@ -82,13 +86,13 @@ fun ColorWheelControl(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onDragStart()
-                    onVectorChange(
-                        rStr.toFloatOrNull() ?: params.r,
-                        gStr.toFloatOrNull() ?: params.g,
-                        bStr.toFloatOrNull() ?: params.b
+                    latestOnDragStart.value()
+                    latestOnVectorChange.value(
+                        (rStr.toFloatOrNull() ?: params.r).coerceIn(-1f, 1f),
+                        (gStr.toFloatOrNull() ?: params.g).coerceIn(-1f, 1f),
+                        (bStr.toFloatOrNull() ?: params.b).coerceIn(-1f, 1f)
                     )
-                    onDragEnd()
+                    latestOnDragEnd.value()
                     showNumericInput = false
                 }) { Text("OK") }
             },
@@ -101,8 +105,9 @@ fun ColorWheelControl(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF1E1F22), shape = MaterialTheme.shapes.medium)
-            .padding(16.dp),
+            .background(if (params.r != 0f || params.g != 0f || params.b != 0f || params.luma != 0f) Color(0xFF172233) else Color(0xFF12161D), shape = MaterialTheme.shapes.medium)
+            .border(if (params.r != 0f || params.g != 0f || params.b != 0f || params.luma != 0f) 1.dp else 0.5.dp, if (params.r != 0f || params.g != 0f || params.b != 0f || params.luma != 0f) Color(0xFF0A84FF) else Color(0xFF28313D), MaterialTheme.shapes.medium)
+            .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
@@ -110,14 +115,20 @@ fun ColorWheelControl(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = title.uppercase(),
-                color = Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
-            )
-            IconButton(onClick = onReset, modifier = Modifier.size(24.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title.uppercase(),
+                    color = Color(0xFFF2F4F8),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+                Text(
+                    text = "R ${"%+.2f".format(java.util.Locale.US, params.r)} · G ${"%+.2f".format(java.util.Locale.US, params.g)} · B ${"%+.2f".format(java.util.Locale.US, params.b)}",
+                    color = Color(0xFFB0B8C5), fontSize = 10.sp, maxLines = 1
+                )
+            }
+            IconButton(onClick = onReset, modifier = Modifier.size(40.dp)) {
                 Icon(
                     imageVector = Icons.Default.Refresh,
                     contentDescription = "Reset $title",
@@ -139,60 +150,38 @@ fun ColorWheelControl(
                     .size(160.dp)
                     .aspectRatio(1f)
             ) {
-                    val renderer = remember { ColorWheelRenderer() }
                     var bitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-                    
                     val wheelSizePx = with(LocalDensity.current) { 160.dp.toPx().toInt() }
-                    LaunchedEffect(wheelSizePx, renderer.activeMode) {
-                        if (renderer.activeMode != ColorWheelRenderMode.COMPOSE_SWEEP_GRADIENT) {
-                            val androidBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                                renderer.generateBitmap(wheelSizePx)
-                            }
-                            bitmap = androidBitmap.asImageBitmap()
+                    LaunchedEffect(wheelSizePx) {
+                        val androidBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            ColorWheelBitmapGenerator.generateCpuBitmap(wheelSizePx)
                         }
+                        bitmap = androidBitmap.asImageBitmap()
                     }
 
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val radius = size.minDimension / 2f
                         val center = Offset(size.width / 2f, size.height / 2f)
                         
-                        if (renderer.activeMode == ColorWheelRenderMode.COMPOSE_SWEEP_GRADIENT) {
-                            val colors = listOf(
-                                Color.Red, Color.Magenta, Color.Blue, 
-                                Color.Cyan, Color.Green, Color.Yellow, Color.Red
-                            )
-                            drawCircle(
-                                brush = Brush.sweepGradient(colors, center = center),
-                                radius = radius,
-                                center = center,
-                                alpha = 0.3f
-                            )
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(Color.White, Color.Transparent),
-                                    center = center,
-                                    radius = radius
-                                ),
-                                radius = radius,
-                                center = center,
-                                alpha = 0.8f
-                            )
-                        } else {
-                            bitmap?.let {
-                                val topLeft = Offset(center.x - radius, center.y - radius)
-                                drawImage(it, topLeft = topLeft, alpha = 0.3f)
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(Color.White, Color.Transparent),
-                                        center = center,
-                                        radius = radius
-                                    ),
-                                    radius = radius,
-                                    center = center,
-                                    alpha = 0.8f
-                                )
-                            }
+                        bitmap?.let {
+                            val topLeft = Offset(center.x - radius, center.y - radius)
+                            // One canonical bitmap renderer keeps the visible hue ring and the
+                            // pointer's screen-clockwise HSV mapping in exact directional agreement.
+                            drawImage(it, topLeft = topLeft, alpha = 0.72f)
                         }
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color.White.copy(alpha = 0.95f), Color.Transparent),
+                                center = center,
+                                radius = radius
+                            ),
+                            radius = radius,
+                            center = center,
+                            alpha = 0.65f
+                        )
+                        // Mark the neutral center and its tap-to-reset target.
+                        drawCircle(Color(0xFF27303D), 8.dp.toPx(), center)
+                        drawCircle(Color.White, 5.dp.toPx(), center)
 
                         // Border
                         drawCircle(
@@ -221,23 +210,18 @@ fun ColorWheelControl(
                         var dy = down.position.y - center.y
                         var dist = hypot(dx, dy)
                         
-                        onDragStart()
+                        latestOnDragStart.value()
                         var isCenterTap = dist < radius * 0.15f
                         if (isCenterTap) {
-                            onVectorChange(0f, 0f, 0f)
+                            latestOnVectorChange.value(0f, 0f, 0f)
                         } else {
                             if (dist > radius) {
                                 dx = dx / dist * radius
                                 dy = dy / dist * radius
                                 dist = radius
                             }
-                            val angle = atan2(dy, dx)
-                            val intensity = dist / radius
-                            onVectorChange(
-                                (cos(angle) * intensity).toFloat(),
-                                (cos(angle + 2.0944f) * intensity).toFloat(),
-                                (cos(angle + 4.1888f) * intensity).toFloat()
-                            )
+                            val wheel = ColorWheelVectorMath.fromPosition(dx / radius, dy / radius)
+                            latestOnVectorChange.value(wheel.r, wheel.g, wheel.b)
                         }
                         
                         var pointer = down
@@ -268,17 +252,12 @@ fun ColorWheelControl(
                                     dy = dy / dist * radius
                                     dist = radius
                                 }
-                                val angle = atan2(dy, dx)
-                                val intensity = dist / radius
-                                onVectorChange(
-                                    (cos(angle) * intensity).toFloat(),
-                                    (cos(angle + 2.0944f) * intensity).toFloat(),
-                                    (cos(angle + 4.1888f) * intensity).toFloat()
-                                )
+                                val wheel = ColorWheelVectorMath.fromPosition(dx / radius, dy / radius)
+                                latestOnVectorChange.value(wheel.r, wheel.g, wheel.b)
                             }
                         }
                         longPressJob?.cancel()
-                        onDragEnd()
+                        latestOnDragEnd.value()
                     }
                 }) {
                     val maxRadiusPx = LocalDensity.current.run { 80.dp.toPx() }
@@ -310,11 +289,11 @@ fun ColorWheelControl(
                 value = params.luma,
                 range = -1f..1f,
                 onValueChange = {
-                    onLumaChange(it)
+                    latestOnLumaChange.value(it)
                 },
-                onDragStart = onDragStart,
-                onDragEnd = onDragEnd,
-                onReset = { onLumaChange(0f) },
+                onDragStart = { latestOnDragStart.value() },
+                onDragEnd = { latestOnDragEnd.value() },
+                onReset = { latestOnLumaChange.value(0f) },
                 modifier = Modifier.fillMaxWidth()
             )
         }

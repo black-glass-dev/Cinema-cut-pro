@@ -171,6 +171,7 @@ object AdjustmentUniformBinder {
             }
         }
         glProgram.safeInt("uHslMathVersion", params.hslMathVersion.coerceIn(1, 2))
+        glProgram.safeInt("uColorMathVersion", params.colorMathVersion.coerceIn(1, 2))
         val lut = params.lutId?.let { com.example.model.colorgrade.lut.LutRepository.getCachedData(it) }
         glProgram.safeInt("uLutPlacement", if (params.inputLogProfile != com.example.model.adjustments.LogProfile.NONE && params.inputLogProfile != com.example.model.adjustments.LogProfile.DLOG_M) 1 else 0)
         val min = lut?.domainMin ?: floatArrayOf(0f,0f,0f); val max = lut?.domainMax ?: floatArrayOf(1f,1f,1f)

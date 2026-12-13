@@ -91,13 +91,13 @@ class Media3TranscoderBackend(private val context: Context) : TranscoderBackend 
                 terminalCallbackReceived.set(true)
                 codecEventLog.add("proxy Transformer completed; codec release callbacks should have run before this callback")
                 try {
-                    if (!stagingFile.isFile || stagingFile.length() <= 0L) {
-                        error("Media3 Transformer reported completion without a non-empty proxy file.")
-                    }
-                    ProxyOutputFiles.publish(stagingFile, outputFile)
-                    if (!outputFile.isFile || outputFile.length() <= 0L) {
-                        error("The completed proxy could not be published to its destination.")
-                    }
+                    ProxyOutputFiles.publishValidated(
+                        stagingFile = stagingFile,
+                        outputFile = outputFile,
+                        validateStaging = {
+                            ProxyOutputValidator.verify(stagingFile, expectAudio = settings.audioMimeType != null)
+                        }
+                    )
                     completedSuccessfully.set(true)
                     trySend(TranscodeProgress.Completed)
                     close()

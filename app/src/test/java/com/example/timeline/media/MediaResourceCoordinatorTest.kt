@@ -74,6 +74,20 @@ class MediaResourceCoordinatorTest {
     }
 
     @Test
+    fun concurrentProxyJobsAreSerializedUntilFirstTeardownCompletes() = runBlocking {
+        val firstLease = MediaResourceCoordinator.acquireProxy()
+        val secondAcquired = CompletableDeferred<Unit>()
+        val second = async(start = CoroutineStart.UNDISPATCHED) {
+            val lease = MediaResourceCoordinator.acquireProxy()
+            secondAcquired.complete(Unit)
+            lease.release()
+        }
+        assertTrue(!secondAcquired.isCompleted)
+        firstLease.release()
+        withTimeout(3_000) { secondAcquired.await(); second.await() }
+    }
+
+    @Test
     fun cancelledQueuedExportDoesNotStrandProxyGateOrResourceMutex() = runBlocking {
         val firstLease = MediaResourceCoordinator.acquireExport()
         val queuedExport = async(start = CoroutineStart.UNDISPATCHED) {

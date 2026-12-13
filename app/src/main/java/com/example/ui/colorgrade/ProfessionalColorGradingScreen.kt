@@ -345,13 +345,13 @@ fun ProfessionalColorGradingScreen(
                 "Diag",
                 Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF171A20))
                     .clickable {
-                        val metrics = previewMetrics
-                        val report = "Preview diagnostics\nengine=${engineType.name}\n" +
-                            "gradeUpdates=${metrics.gradeParameterUpdates} redundantGradesSuppressed=${metrics.redundantGradeUpdatesSuppressed} seeks=${metrics.previewSeeks} " +
-                            "prepares=${metrics.previewPrepares} firstFrames=${metrics.firstFrameCallbacks} " +
-                            "effectInstalls=${metrics.effectGraphInstalls} playerViews=${metrics.playerViewAttachments} " +
-                            "playerViewReleases=${metrics.playerViewReleases}\n" +
-                            "errorPresent=${!previewController.previewEngine.currentError.value.isNullOrBlank()}"
+                        val report = (previewController.previewEngine as? com.example.timeline.engine.preview.Media3FallbackPreviewEngine)
+                            ?.copyableDiagnostics()
+                            ?: buildString {
+                                appendLine("Preview diagnostics engine=${engineType.name}")
+                                appendLine("error=${previewController.previewEngine.currentError.value ?: "none"}")
+                                appendLine("Metrics are available only for the Media3 preview engine.")
+                            }
                         val clipboard = diagnosticContext.getSystemService(android.content.ClipboardManager::class.java)
                         clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Preview diagnostics", report.take(1200)))
                         android.widget.Toast.makeText(diagnosticContext, "Preview diagnostics copied", android.widget.Toast.LENGTH_SHORT).show()

@@ -86,6 +86,41 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     private var effectFailureFallbackSource: String? = null
     private var recoverableColorTransformDiagnostic: String? = null
     private val released = AtomicBoolean(false)
+    private val diagnosticEvents = ArrayDeque<String>()
+
+    private fun recordDiagnostic(reason: String) {
+        val safeReason = reason
+            .replace(Regex("""(?i)(?:file|content)://[^\\s]+"""), "[media URI]")
+            .replace(Regex("""/(?:data|storage|sdcard)/[^\\s,;)]*""", RegexOption.IGNORE_CASE), "[media path]")
+            .take(320)
+        synchronized(diagnosticEvents) {
+            if (diagnosticEvents.size >= 48) diagnosticEvents.removeFirst()
+            diagnosticEvents.addLast("${android.os.SystemClock.elapsedRealtime()}ms $safeReason")
+        }
+    }
+
+    fun copyableDiagnostics(): String {
+        val metrics = playbackMetrics.value
+        val error = exoPlayer.playerError
+        val errorChain = error?.let { root ->
+            generateSequence<Throwable>(root) { it.cause }
+                .take(8)
+                .joinToString(" <- ") { cause -> "${cause.javaClass.simpleName}: ${cause.message.orEmpty()}" }
+        }.orEmpty()
+            .replace(Regex("""(?i)(?:file|content)://[^\\s]+"""), "[media URI]")
+            .replace(Regex("""/(?:data|storage|sdcard)/[^\\s,;)]*""", RegexOption.IGNORE_CASE), "[media path]")
+            .take(1200)
+        val events = synchronized(diagnosticEvents) { diagnosticEvents.toList() }
+        return buildString {
+            appendLine("Preview diagnostics (elapsedRealtime timestamps; paths redacted)")
+            appendLine("engine=${engineType.name} source=${if (currentUsingProxy) "proxy" else "original/unknown"} operation=$playbackOperation")
+            appendLine("gradeUpdates=${metrics.gradeParameterUpdates} redundantSuppressed=${metrics.redundantGradeUpdatesSuppressed} seeks=${metrics.previewSeeks} prepares=${metrics.previewPrepares} firstFrames=${metrics.firstFrameCallbacks} effectInstalls=${metrics.effectGraphInstalls} playerViews=${metrics.playerViewAttachments} releases=${metrics.playerViewReleases}")
+            appendLine("currentError=${currentError.value?.take(500) ?: "none"}")
+            appendLine("codecError=${errorChain.ifBlank { "none" }}")
+            appendLine("recent events:")
+            events.forEach { appendLine(it) }
+        }.take(3500)
+    }
 
     override var onTimeChanged: ((Long) -> Unit)? = null
     override var onPlaybackEnded: (() -> Unit)? = null
@@ -103,12 +138,14 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         exoPlayer.setAudioAttributes(movieAudioAttributes, /* handleAudioFocus= */ true)
         exoPlayer.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                recordDiagnostic("mediaItemTransition reason=$reason sourceProxy=$currentUsingProxy")
                 _currentPlaybackFailure.value = null
                 _currentError.value = null
                 recoverableColorTransformDiagnostic = null
             }
 
             override fun onRenderedFirstFrame() {
+                recordDiagnostic("firstFrame sourceProxy=$currentUsingProxy positionMs=${exoPlayer.currentPosition}")
                 if (com.example.BuildConfig.DEBUG) android.util.Log.d("PLAYER_MEDIA3", "onRenderedFirstFrame called")
                 _firstFrameRendered.value = true
                 _playbackMetrics.update { it.copy(firstFrameCallbacks = it.firstFrameCallbacks + 1L) }
@@ -165,6 +202,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                recordDiagnostic("playerError code=${error.errorCode} name=${error.errorCodeName} cause=${generateSequence<Throwable>(error) { it.cause }.take(8).joinToString(" <- ") { "${it.javaClass.simpleName}:${it.message.orEmpty()}" }}")
                 val failure = toPlaybackFailure(error)
                 if (failure.isVideoEffectFailure) {
                     effectFailureFallbackSource = currentUri
@@ -480,8 +518,9 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     }
 
     /** Refresh the paused frame with a same-position public seek; throttle rapid slider updates. */
-    private fun requestPausedGradeRefresh() {
+    private fun requestPausedGradeRefresh(reason: String = "grade update") {
         val wasPending = pausedGradeRefreshPending
+        recordDiagnostic("pausedRefreshRequested reason=$reason playing=${exoPlayer.isPlaying} ready=${exoPlayer.playbackState == Player.STATE_READY} effects=$videoEffectsActive coalesced=$wasPending")
         pausedGradeRefreshPending = true
         if (exoPlayer.isPlaying || !videoEffectsActive || exoPlayer.playbackState != Player.STATE_READY || released.get()) return
 
@@ -507,6 +546,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
                         // before a graded frame reaches the surface. Keep the same source and
                         // playback position, but force this one refresh to target the held frame.
                         exoPlayer.setSeekParameters(SeekParameters.EXACT)
+                        recordDiagnostic("exactSeek reason=paused-grade-refresh positionMs=$positionMs")
                         _playbackMetrics.update { it.copy(previewSeeks = it.previewSeeks + 1L) }
                         exoPlayer.seekTo(positionMs)
                     } finally {
@@ -546,10 +586,12 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
 
     /** Called by PlayerViewContainer to make AndroidView lifecycle churn visible in Diag. */
     fun recordPlayerViewAttachment() {
+        recordDiagnostic("playerView attached")
         _playbackMetrics.update { it.copy(playerViewAttachments = it.playerViewAttachments + 1L) }
     }
 
     fun recordPlayerViewRelease() {
+        recordDiagnostic("playerView released")
         _playbackMetrics.update { it.copy(playerViewReleases = it.playerViewReleases + 1L) }
     }
 
@@ -588,8 +630,9 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         warmLutForPreview(evaluatedParams)
         val uri = currentUri ?: return
         updateVideoEffects(uri, currentMimeType, evaluatedParams)
+        recordDiagnostic("gradeApplied playing=${exoPlayer.isPlaying} ready=${exoPlayer.playbackState == Player.STATE_READY} sourceProxy=$currentUsingProxy")
         if (!exoPlayer.isPlaying && videoEffectsActive && exoPlayer.playbackState == Player.STATE_READY) {
-            requestPausedGradeRefresh()
+            requestPausedGradeRefresh("parameter update")
         }
     }
 
@@ -605,7 +648,9 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         if (released.get()) return
         val safePositionMs = sourcePositionMs.coerceAtLeast(0L)
         playbackOperation = if (currentUri == uriString) "seek / source update" else "source open"
+        val previousSourceWasProxy = currentUsingProxy
         currentUsingProxy = useProxy
+        recordDiagnostic("loadMedia reason=${if (currentUri == uriString) "same-source-update" else "source-change"} proxy=$useProxy previousProxy=$previousSourceWasProxy positionMs=$safePositionMs forceSeek=$forceSeek")
         lastLoadedWasProxy = useProxy
         latestEvaluatedParams = evaluatedParams ?: VideoAdjustmentParams.default()
         warmLutForPreview(latestEvaluatedParams)

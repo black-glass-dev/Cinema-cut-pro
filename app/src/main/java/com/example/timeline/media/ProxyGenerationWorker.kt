@@ -201,12 +201,12 @@ class ProxyGenerationWorker(
                         .putString(KEY_ERROR_MSG, "Proxy output file path is unavailable.")
                         .build()
                 )
-            try {
-                ProxyOutputValidator.verify(outputFile, expectAudio = hasAudio)
-            } catch (failure: Exception) {
-                outputFile.delete()
+            // Completed is emitted by Media3TranscoderBackend only after the staging MP4 is
+            // structurally checked and atomically published. Do not delete outputFile here: if a
+            // later WorkManager step fails, it may be the previously valid proxy being replaced.
+            if (!outputFile.isFile || outputFile.length() <= 0L) {
                 return Result.failure(
-                    Data.Builder().putString(KEY_ERROR_MSG, describeFailure(failure)).build()
+                    Data.Builder().putString(KEY_ERROR_MSG, "The validated proxy was not present after publication.").build()
                 )
             }
             setProgress(Data.Builder().putInt(KEY_PROGRESS, 100).putString(KEY_STATUS, "COMPLETED").build())

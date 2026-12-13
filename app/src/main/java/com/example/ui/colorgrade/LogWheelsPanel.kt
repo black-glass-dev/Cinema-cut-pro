@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.model.colorgrade.ColorGradeParams
+import com.example.model.colorgrade.ColorRangeParams
 import com.example.model.colorgrade.ColorWheelParams
 
 @Composable
@@ -17,44 +18,35 @@ fun LogWheelsPanel(
     onDragEnd: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val wheels = listOf(
+        "Shadows" to ColorWheelParams(gradeParams.shadows.r, gradeParams.shadows.g, gradeParams.shadows.b, gradeParams.shadows.luma),
+        "Midtones" to ColorWheelParams(gradeParams.midtones.r, gradeParams.midtones.g, gradeParams.midtones.b, gradeParams.midtones.luma),
+        "Highlights" to ColorWheelParams(gradeParams.highlights.r, gradeParams.highlights.g, gradeParams.highlights.b, gradeParams.highlights.luma),
+        "Offset" to gradeParams.offset
+    )
+
+    fun updateRange(title: String, wheel: ColorWheelParams): ColorGradeParams = when (title) {
+        "Shadows" -> gradeParams.copy(shadows = gradeParams.shadows.copy(r = wheel.r, g = wheel.g, b = wheel.b, luma = wheel.luma))
+        "Midtones" -> gradeParams.copy(midtones = gradeParams.midtones.copy(r = wheel.r, g = wheel.g, b = wheel.b, luma = wheel.luma))
+        "Highlights" -> gradeParams.copy(highlights = gradeParams.highlights.copy(r = wheel.r, g = wheel.g, b = wheel.b, luma = wheel.luma))
+        else -> gradeParams.copy(offset = wheel)
+    }
+
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        listOf(
-            "Shadows" to gradeParams.shadows,
-            "Midtones" to gradeParams.midtones,
-            "Highlights" to gradeParams.highlights,
-            "Offset" to gradeParams.offset
-        ).forEach { (title, value) ->
+        wheels.forEach { (title, value) ->
             ColorWheelControl(
                 title = title,
                 params = value,
                 modifier = Modifier.fillMaxWidth(),
-                onVectorChange = { r, g, b ->
-                    val updated = value.copy(r = r, g = g, b = b)
-                    onParamsChange(when (title) {
-                        "Shadows" -> gradeParams.copy(shadows = updated)
-                        "Midtones" -> gradeParams.copy(midtones = updated)
-                        "Highlights" -> gradeParams.copy(highlights = updated)
-                        else -> gradeParams.copy(offset = updated)
-                    })
-                },
-                onLumaChange = { l ->
-                    val updated = value.copy(luma = l)
-                    onParamsChange(when (title) {
-                        "Shadows" -> gradeParams.copy(shadows = updated)
-                        "Midtones" -> gradeParams.copy(midtones = updated)
-                        "Highlights" -> gradeParams.copy(highlights = updated)
-                        else -> gradeParams.copy(offset = updated)
-                    })
-                },
+                onVectorChange = { r, g, b -> onParamsChange(updateRange(title, value.copy(r = r, g = g, b = b))) },
+                onLumaChange = { l -> onParamsChange(updateRange(title, value.copy(luma = l))) },
                 onReset = {
                     onDragStart()
                     val reset = ColorWheelParams()
-                    onParamsChange(when (title) {
-                        "Shadows" -> gradeParams.copy(shadows = reset)
-                        "Midtones" -> gradeParams.copy(midtones = reset)
-                        "Highlights" -> gradeParams.copy(highlights = reset)
-                        else -> gradeParams.copy(offset = reset)
-                    })
+                    if (title == "Shadows") onParamsChange(gradeParams.copy(shadows = ColorRangeParams()))
+                    else if (title == "Midtones") onParamsChange(gradeParams.copy(midtones = ColorRangeParams()))
+                    else if (title == "Highlights") onParamsChange(gradeParams.copy(highlights = ColorRangeParams()))
+                    else onParamsChange(updateRange(title, reset))
                     onDragEnd()
                 },
                 onDragStart = onDragStart,

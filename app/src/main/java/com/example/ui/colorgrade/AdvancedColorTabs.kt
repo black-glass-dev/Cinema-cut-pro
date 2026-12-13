@@ -133,7 +133,7 @@ fun EffectsGradeTab(
         ColorSectionCard("Skin tone protection", "Restrains selected color changes around skin hues") {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Show skin mask", Modifier.weight(1f), color = Color(0xFFDCE4EF), fontSize = 12.sp)
-                Switch(checked = params.skinToneShowMask, onCheckedChange = { update("Skin tone mask") { it.copy(skinToneShowMask = it) } })
+                Switch(checked = params.skinToneShowMask, onCheckedChange = { checked -> update("Skin tone mask") { current -> current.copy(skinToneShowMask = checked) } })
             }
             EffectSlider("Protection", params.skinToneProtection, 0f..1f, 0f, start, { v -> update("Skin tone protection") { p -> p.copy(skinToneProtection = v) } }, { update("Skin tone protection reset") { it.copy(skinToneProtection = 0f) } }, { end("Skin tone protection") })
         }

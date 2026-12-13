@@ -6,7 +6,11 @@ import android.os.Build
 import java.io.File
 import java.nio.ByteBuffer
 
-/** Structural postcondition for a proxy: reopenable MP4 with encoded video (and requested audio). */
+/**
+ * Basic structural postcondition: MediaExtractor can reopen the MP4 and read at least one encoded
+ * video sample (and audio sample when requested). This does not decode frames or prove full duration,
+ * frame-accurate source mapping, audio sync, color equivalence, or successful playback on every device.
+ */
 internal object ProxyOutputValidator {
     fun verify(outputFile: File, expectAudio: Boolean) {
         check(outputFile.isFile && outputFile.length() > 0L) {

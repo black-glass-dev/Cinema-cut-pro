@@ -118,7 +118,7 @@ class Media3TranscoderBackend(private val context: Context) : TranscoderBackend 
                     exportException
                 )
                 trySend(TranscodeProgress.Error(reportError))
-                close(exportException)
+                close(reportError)
             }
         }
 

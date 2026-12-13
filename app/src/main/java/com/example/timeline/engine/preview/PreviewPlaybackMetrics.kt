@@ -18,8 +18,10 @@ data class PreviewPlaybackMetrics(
     val gradeParameterUpdates: Long = 0L,
     /** Identical snapshots ignored before touching uniforms or scheduling a paused redraw. */
     val redundantGradeUpdatesSuppressed: Long = 0L,
-    /** Explicit position seeks issued by preview (including paused grade redraws). */
+    /** Explicit position seeks issued by preview; paused grade redraws are not seeks. */
     val previewSeeks: Long = 0L,
+    /** REDRAW marker requests sent to Media3 for the held paused frame. */
+    val pausedGradeRedrawRequests: Long = 0L,
     /** Media item prepare calls issued by preview. */
     val previewPrepares: Long = 0L,
     /** First-frame callbacks observed since the current source was opened. */

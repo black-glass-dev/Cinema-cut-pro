@@ -14,7 +14,7 @@ The Resolve 18 Colorist Guide describes a viewer that shows the playhead frame, 
 
 ## Android/Media3 constraints
 
-Media3 ExoPlayer documents a single application looper/thread model and `setForegroundMode` as permitting limited resources such as video decoders to remain held while idle. The requested Media3 issue #2363 says paused `VideoFrameProcessor.REDRAW` replayable-cache behavior in the discussed implementation only applies when changing effect parameters, not replacing the effect list; it cannot be assumed available or sufficient without matching the app's exact Media3 version and testing. Android `MediaCodec.CodecException` exposes `isTransient`, `isRecoverable`, `getErrorCode`, and diagnostics; a transient exception can be retried after a delay, while a reclaimed codec is terminal and must be released.
+The project pins Media3 1.11.1. Its version-tagged `ExoPlayer.setVideoEffects` source documents passing `VideoFrameProcessor.REDRAW`; the 1.11.1 `MediaCodecVideoRenderer` routes that marker to `videoSink.redraw()` only when the sink is initialized. Issue #2363 clarifies that this path is for changed parameters in an already-installed graph, not changing the effect list. The latest preview change uses REDRAW for paused parameter changes and retains the one-time graph; its actual on-device behavior still needs the ARM64 guest instrumentation and F23 test. ExoPlayer's `setForegroundMode` docs caution that held decoders can block other media components, so it is not enabled as a generic proxy fix. Android `MediaCodec.CodecException` exposes `isTransient`, `isRecoverable`, `getErrorCode`, and diagnostics; a transient exception can be retried after a delay, while a reclaimed codec is terminal and must be released.
 
 ## Initial code-path observations; not yet device-verified causes
 
@@ -29,6 +29,8 @@ Media3 ExoPlayer documents a single application looper/thread model and `setFore
 - [DaVinci Resolve 18 Colorist Guide](https://documents.blackmagicdesign.com/UserManuals/DaVinci-Resolve-18-Colorist-Guide.pdf?_v=1670313610000)
 - [DaVinci Resolve 17 New Features Guide](https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_17_New_Features_Guide.pdf?_v=1614240010000)
 - [Media3 ExoPlayer reference](https://developer.android.com/reference/kotlin/androidx/media3/exoplayer/ExoPlayer)
+- [Media3 1.11.1 ExoPlayer source (`setVideoEffects(REDRAW)`)](https://github.com/androidx/media/blob/1.11.1/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/ExoPlayer.java)
+- [Media3 1.11.1 renderer implementation of REDRAW](https://github.com/androidx/media/blob/1.11.1/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/video/MediaCodecVideoRenderer.java)
 - [Media3 issue #2363: paused effect redraw](https://github.com/androidx/media/issues/2363)
 - [MediaCodec.CodecException reference](https://developer.android.com/reference/android/media/MediaCodec.CodecException)
 

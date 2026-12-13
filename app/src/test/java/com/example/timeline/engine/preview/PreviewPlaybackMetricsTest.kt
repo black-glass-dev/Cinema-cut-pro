@@ -45,6 +45,8 @@ class PreviewPlaybackMetricsTest {
         assertEquals(80L, pausedGradeRefreshDelayMs(firstRefresh = false, elapsedSincePreviousRefreshMs = 0L))
         assertEquals(17L, pausedGradeRefreshDelayMs(firstRefresh = false, elapsedSincePreviousRefreshMs = 63L))
         assertEquals(0L, pausedGradeRefreshDelayMs(firstRefresh = false, elapsedSincePreviousRefreshMs = 80L))
+        assertEquals(16L, pausedGradeRefreshDelayMs(firstRefresh = false, elapsedSincePreviousRefreshMs = 0L, minimumIntervalMs = 16L))
+        assertEquals(0L, pausedGradeRefreshDelayMs(firstRefresh = false, elapsedSincePreviousRefreshMs = 16L, minimumIntervalMs = 16L))
     }
 
     @Test

@@ -8,7 +8,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.common.VideoFrameProcessor
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.example.diagnostics.CrashDiagnostics
@@ -114,7 +114,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         return buildString {
             appendLine("Preview diagnostics (elapsedRealtime timestamps; paths redacted)")
             appendLine("engine=${engineType.name} source=${if (currentUsingProxy) "proxy" else "original/unknown"} operation=$playbackOperation")
-            appendLine("gradeUpdates=${metrics.gradeParameterUpdates} redundantSuppressed=${metrics.redundantGradeUpdatesSuppressed} seeks=${metrics.previewSeeks} prepares=${metrics.previewPrepares} firstFrames=${metrics.firstFrameCallbacks} effectInstalls=${metrics.effectGraphInstalls} playerViews=${metrics.playerViewAttachments} releases=${metrics.playerViewReleases}")
+            appendLine("gradeUpdates=${metrics.gradeParameterUpdates} redundantSuppressed=${metrics.redundantGradeUpdatesSuppressed} seeks=${metrics.previewSeeks} pausedRedraws=${metrics.pausedGradeRedrawRequests} prepares=${metrics.previewPrepares} firstFrames=${metrics.firstFrameCallbacks} effectInstalls=${metrics.effectGraphInstalls} playerViews=${metrics.playerViewAttachments} releases=${metrics.playerViewReleases}")
             appendLine("currentError=${currentError.value?.take(500) ?: "none"}")
             appendLine("codecError=${errorChain.ifBlank { "none" }}")
             appendLine("recent events:")
@@ -518,18 +518,18 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         hasIssuedPausedGradeRefresh = false
     }
 
-    /** Refresh the paused frame with a same-position public seek; throttle rapid slider updates. */
+    /** Ask Media3's existing effects pipeline to redraw its held frame, without flushing the decoder. */
     private fun requestPausedGradeRefresh(reason: String = "grade update") {
         val wasPending = pausedGradeRefreshPending
-        recordDiagnostic("pausedRefreshRequested reason=$reason playing=${exoPlayer.isPlaying} ready=${exoPlayer.playbackState == Player.STATE_READY} effects=$videoEffectsActive coalesced=$wasPending")
+        recordDiagnostic("pausedRedrawRequested reason=$reason playing=${exoPlayer.isPlaying} ready=${exoPlayer.playbackState == Player.STATE_READY} effects=$videoEffectsActive coalesced=$wasPending")
         pausedGradeRefreshPending = true
         if (exoPlayer.isPlaying || !videoEffectsActive || exoPlayer.playbackState != Player.STATE_READY || released.get()) return
 
         val now = android.os.SystemClock.elapsedRealtime()
         val firstRefresh = !hasIssuedPausedGradeRefresh
         hasIssuedPausedGradeRefresh = true
-        val waitMs = if (!wasPending && now - lastPausedGradeRefreshMs >= 80L) 0L
-            else pausedGradeRefreshDelayMs(firstRefresh, now - lastPausedGradeRefreshMs)
+        val waitMs = if (!wasPending && now - lastPausedGradeRefreshMs >= MIN_PAUSED_REDRAW_INTERVAL_MS) 0L
+            else pausedGradeRefreshDelayMs(firstRefresh, now - lastPausedGradeRefreshMs, MIN_PAUSED_REDRAW_INTERVAL_MS)
         pausedGradeRefreshJob?.cancel()
         pausedGradeRefreshJob = null
 
@@ -539,25 +539,16 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
                 exoPlayer.playbackState == Player.STATE_READY
             ) {
                 try {
-                    val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                    val previousSeekParameters = exoPlayer.seekParameters
-                    try {
-                        // The default CLOSEST_SYNC policy can jump a paused 4K source back to a
-                        // distant keyframe. Repeated slider refreshes then restart a long decode
-                        // before a graded frame reaches the surface. Keep the same source and
-                        // playback position, but force this one refresh to target the held frame.
-                        exoPlayer.setSeekParameters(SeekParameters.EXACT)
-                        recordDiagnostic("exactSeek reason=paused-grade-refresh positionMs=$positionMs")
-                        _playbackMetrics.update { it.copy(previewSeeks = it.previewSeeks + 1L) }
-                        exoPlayer.seekTo(positionMs)
-                    } finally {
-                        exoPlayer.setSeekParameters(previousSeekParameters)
+                    // In Media3 1.11.1, REDRAW routes to the initialized video sink's redraw path.
+                    // The effect graph is already installed; only its mutable grade parameters have
+                    // changed. This avoids exact seeks, decoder flushes, audio changes, and playhead drift.
+                    exoPlayer.setVideoEffects(VideoFrameProcessor.REDRAW)
+                    _playbackMetrics.update {
+                        it.copy(pausedGradeRedrawRequests = it.pausedGradeRedrawRequests + 1L)
                     }
+                    recordDiagnostic("pausedRedrawIssued positionMs=${exoPlayer.currentPosition} sourceProxy=$currentUsingProxy")
                     pausedGradeRefreshPending = false
                     lastPausedGradeRefreshMs = android.os.SystemClock.elapsedRealtime()
-                    if (com.example.BuildConfig.DEBUG) {
-                        android.util.Log.d("Media3PreviewPlayer", "Issued paused-grade exact refresh at ${positionMs}ms")
-                    }
                 } catch (error: Exception) {
                     val uri = currentUri
                     if (uri != null) {
@@ -579,6 +570,10 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
             delay(waitMs)
             redraw()
         }
+    }
+
+    private companion object {
+        const val MIN_PAUSED_REDRAW_INTERVAL_MS = 16L
     }
 
     override fun setSurface(surface: Surface?) {

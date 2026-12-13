@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -155,6 +157,7 @@ fun ProfessionalColorGradingScreen(
         mutableStateOf(mapOf("Basic Correction" to true, "White Balance" to true, "Tone" to true))
     }
     var gestureOpen by remember { mutableStateOf(false) }
+    var colorMathMenuExpanded by remember { mutableStateOf(false) }
     val systemAnimationsEnabled = rememberSystemAnimationsEnabled()
 
     // Keep the existing color-accurate preview behavior while rebuilding the grading controls.
@@ -308,6 +311,35 @@ fun ProfessionalColorGradingScreen(
             Row(Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF171A20)).padding(horizontal = 5.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(Modifier.size(4.dp).clip(RoundedCornerShape(50)).background(statusColor))
                 Text(statusLabel, color = statusColor, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+            }
+            if (resolvedVideoClip != null) {
+                val mathVersion = resolvedVideoClip.adjustments.params.colorMathVersion
+                Box {
+                    Text(
+                        "Math v$mathVersion",
+                        Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF171A20))
+                            .clickable { colorMathMenuExpanded = true }
+                            .heightIn(min = 40.dp).padding(horizontal = 7.dp, vertical = 5.dp),
+                        color = if (mathVersion >= VideoAdjustmentParams.CURRENT_COLOR_MATH_VERSION) Color(0xFF78D9A2) else Color(0xFFFFD60A),
+                        fontSize = 9.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
+                    )
+                    DropdownMenu(expanded = colorMathMenuExpanded, onDismissRequest = { colorMathMenuExpanded = false }) {
+                        (1..VideoAdjustmentParams.CURRENT_COLOR_MATH_VERSION).forEach { version ->
+                            val label = when (version) {
+                                1 -> "Legacy v1 · original response"
+                                2 -> "v2 · balanced white balance"
+                                else -> "v3 · linear-light CPU exposure"
+                            }
+                            DropdownMenuItem(
+                                text = { Text(label, color = Color(0xFFE7ECF4), fontSize = 12.sp) },
+                                onClick = {
+                                    colorMathMenuExpanded = false
+                                    colorViewModel.setColorMathVersionForClip(resolvedVideoClip.id, version)
+                                }
+                            )
+                        }
+                    }
+                }
             }
             Text(
                 "Diag",

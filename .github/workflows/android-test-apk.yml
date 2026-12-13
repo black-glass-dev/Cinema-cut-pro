@@ -51,20 +51,23 @@ jobs:
         run: |
           set -uo pipefail
           : > gradle-build.log
-          for attempt in 1 2 3 4 5; do
+          delay=15
+          for attempt in 1 2 3 4 5 6 7; do
             attempt_log="gradle-build-attempt-${attempt}.log"
             set +e
             ./gradlew --no-daemon --stacktrace :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:externalNativeBuildDebug :app:testDebugUnitTest 2>&1 | tee "$attempt_log"
             status=${PIPESTATUS[0]}
             set -e
             cat "$attempt_log" >> gradle-build.log
-            if [ "$status" -eq 0 ]; then echo "Gradle compile/test succeeded on attempt ${attempt}/5."; exit 0; fi
-            if [ "$attempt" -ge 5 ] || ! grep -Eiq 'HTTP (429|5[0-9][0-9])|status code (429|5[0-9][0-9])|temporarily unavailable|connection reset|read timed out|temporary failure in name resolution' "$attempt_log"; then
+            if [ "$status" -eq 0 ]; then echo "Gradle compile/test succeeded on attempt ${attempt}/7."; exit 0; fi
+            # Retry only known transient transport/server failures. Compiler/test failures fail immediately.
+            if [ "$attempt" -ge 7 ] || ! grep -Eiq 'HTTP (429|5[0-9][0-9])|status code (429|5[0-9][0-9])|temporarily unavailable|connection reset|read timed out|temporary failure in name resolution' "$attempt_log"; then
               exit "$status"
             fi
-            delay=$((15 * attempt))
-            echo "Transient dependency/network failure detected; retrying Gradle once after ${delay}s (attempt ${attempt}/5)."
+            echo "Transient dependency/network failure detected; bounded retry in ${delay}s (attempt ${attempt}/7)."
             sleep "$delay"
+            delay=$((delay * 2))
+            if [ "$delay" -gt 120 ]; then delay=120; fi
           done
 
       - name: Surface Gradle failure details

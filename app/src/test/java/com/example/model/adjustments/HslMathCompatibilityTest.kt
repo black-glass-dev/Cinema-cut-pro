@@ -19,7 +19,7 @@ class HslMathCompatibilityTest {
         val modernOverlay = AdjustmentStack("layer-modern", TargetType.ADJUSTMENT_LAYER, "layer", params = VideoAdjustmentParams.default().copy(exposureStops = 1f))
         val modernMerged = modernBase.mergeWithAdjustmentLayer(modernOverlay)
         assertEquals(2, modernMerged.hslMathVersion)
-        assertEquals(2, modernMerged.colorMathVersion)
+        assertEquals(3, modernMerged.colorMathVersion)
 
         val legacyBase = AdjustmentStack("base-legacy", TargetType.CLIP, "clip", params = VideoAdjustmentParams())
         val newOverlay = AdjustmentStack("layer-new", TargetType.ADJUSTMENT_LAYER, "layer", params = VideoAdjustmentParams.default().copy(exposureStops = 1f))
@@ -31,9 +31,15 @@ class HslMathCompatibilityTest {
     @Test fun newlyCreatedGradesUseTrueHslAndRoundTripVersion() {
         val fresh = VideoAdjustmentParams.default()
         assertEquals(2, fresh.hslMathVersion)
-        assertEquals(2, fresh.colorMathVersion)
+        assertEquals(3, fresh.colorMathVersion)
         val roundTrip = Json.decodeFromString<VideoAdjustmentParams>(Json.encodeToString(fresh))
         assertEquals(2, roundTrip.hslMathVersion)
-        assertEquals(2, roundTrip.colorMathVersion)
+        assertEquals(3, roundTrip.colorMathVersion)
+
+        val v2Project = VideoAdjustmentParams(colorMathVersion = 2)
+        val restoredV2 = Json.decodeFromString<VideoAdjustmentParams>(Json.encodeToString(v2Project))
+        assertEquals(2, restoredV2.colorMathVersion)
+        assertEquals(3, restoredV2.optIntoCurrentColorMath().colorMathVersion)
+        assertEquals(2, restoredV2.optIntoCurrentColorMath().copy(colorMathVersion = restoredV2.colorMathVersion).colorMathVersion)
     }
 }

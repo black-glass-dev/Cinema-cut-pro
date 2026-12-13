@@ -330,6 +330,26 @@ class ColorAdjustmentViewModel(
             timelineViewModel.playheadFrame.value
         )
 
+    /** Explicit, undoable per-clip math migration; selecting the prior version reverses it. */
+    fun setColorMathVersionForClip(clipId: String, version: Int) {
+        val state = timelineViewModel.uiState.value
+        val track = state.project.tracks.firstOrNull { t -> t.clips.any { it.id == clipId } } ?: return
+        val oldClip = track.clips.firstOrNull { it.id == clipId } ?: return
+        val safeVersion = version.coerceIn(1, com.example.model.adjustments.VideoAdjustmentParams.CURRENT_COLOR_MATH_VERSION)
+        if (oldClip.adjustments.params.colorMathVersion == safeVersion) return
+        beginAdjustmentDrag(clipId)
+        val updatedClip = oldClip.copy(
+            adjustments = oldClip.adjustments.copy(
+                params = oldClip.adjustments.params.copy(colorMathVersion = safeVersion),
+                modifiedAt = System.currentTimeMillis()
+            )
+        )
+        val updatedTrack = track.copy(clips = track.clips.map { if (it.id == clipId) updatedClip else it })
+        val project = state.project.copy(tracks = state.project.tracks.map { if (it.id == track.id) updatedTrack else it })
+        timelineViewModel.updateStateWithoutHistory(project)
+        endAdjustmentDrag("Set color math v$safeVersion")
+    }
+
     fun updateAdjustmentParamLive(parameterId: String, value: Float) {
         val state = timelineViewModel.uiState.value
         val clipId = state.selectedClipId ?: return

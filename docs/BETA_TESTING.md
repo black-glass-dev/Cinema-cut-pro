@@ -13,4 +13,4 @@ A passing 25 ms automated screen sampler cannot exclude flashes shorter than its
 
 ## Color-math compatibility
 
-The color workspace exposes a **Math vN** selector. Existing v1/v2 projects keep their saved math version until the user explicitly chooses another version. The selector is reversible: choose the prior version to restore its corresponding math behavior. Version 3 uses the newer linear-light CPU bitmap exposure path. Compare before/after on a duplicate or backed-up project before saving over important work.
+The color workspace exposes a **Math vN** selector. Existing v1/v2 projects keep their saved math version until the user explicitly chooses another version. The selector is reversible: choose the prior version to restore its corresponding math behavior; the change is saved as one undoable action. Version 3 uses the newer linear-light CPU bitmap exposure path. Compare before/after on a duplicate or backed-up project before saving over important work.

@@ -8,7 +8,6 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.VideoFrameProcessor
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.example.diagnostics.CrashDiagnostics
@@ -114,7 +113,7 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         return buildString {
             appendLine("Preview diagnostics (elapsedRealtime timestamps; paths redacted)")
             appendLine("engine=${engineType.name} source=${if (currentUsingProxy) "proxy" else "original/unknown"} operation=$playbackOperation")
-            appendLine("gradeUpdates=${metrics.gradeParameterUpdates} redundantSuppressed=${metrics.redundantGradeUpdatesSuppressed} seeks=${metrics.previewSeeks} pausedRedraws=${metrics.pausedGradeRedrawRequests} prepares=${metrics.previewPrepares} firstFrames=${metrics.firstFrameCallbacks} effectInstalls=${metrics.effectGraphInstalls} playerViews=${metrics.playerViewAttachments} releases=${metrics.playerViewReleases}")
+            appendLine("gradeUpdates=${metrics.gradeParameterUpdates} redundantSuppressed=${metrics.redundantGradeUpdatesSuppressed} seeks=${metrics.previewSeeks} prepares=${metrics.previewPrepares} firstFrames=${metrics.firstFrameCallbacks} effectInstalls=${metrics.effectGraphInstalls} playerViews=${metrics.playerViewAttachments} releases=${metrics.playerViewReleases}")
             appendLine("currentError=${currentError.value?.take(500) ?: "none"}")
             appendLine("codecError=${errorChain.ifBlank { "none" }}")
             appendLine("recent events:")
@@ -539,14 +538,14 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
                 exoPlayer.playbackState == Player.STATE_READY
             ) {
                 try {
-                    // In Media3 1.11.1, REDRAW routes to the initialized video sink's redraw path.
-                    // The effect graph is already installed; only its mutable grade parameters have
-                    // changed. This avoids exact seeks, decoder flushes, audio changes, and playhead drift.
-                    exoPlayer.setVideoEffects(VideoFrameProcessor.REDRAW)
-                    _playbackMetrics.update {
-                        it.copy(pausedGradeRedrawRequests = it.pausedGradeRedrawRequests + 1L)
-                    }
-                    recordDiagnostic("pausedRedrawIssued positionMs=${exoPlayer.currentPosition} sourceProxy=$currentUsingProxy")
+                    // Media3 REDRAW requires a replayable frame cache; the default ExoPlayer
+                    // processor does not enable one. Until a supported factory can opt in and the
+                    // cache's device cost is measured, retain the established exact same-position
+                    // seek refresh rather than issuing an unsupported marker or showing stale pixels.
+                    val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    _playbackMetrics.update { it.copy(previewSeeks = it.previewSeeks + 1L) }
+                    recordDiagnostic("exactSeek reason=paused-grade-refresh positionMs=$positionMs")
+                    exoPlayer.seekTo(positionMs)
                     pausedGradeRefreshPending = false
                     lastPausedGradeRefreshMs = android.os.SystemClock.elapsedRealtime()
                 } catch (error: Exception) {

@@ -53,7 +53,13 @@ import com.example.model.colorgrade.ColorWheelParams
 import com.example.timeline.core.transform.ClipTransform
 import com.example.ui.colorgrade.ColorControlSlider
 import com.example.ui.colorgrade.ColorWheelControl
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -74,9 +80,9 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Screen-level preview regression: real Media3 + PlayerViewContainer TextureView and the actual
  * grading slider/wheel composables, driven with generated non-black H.264. Checks both the
- * TextureView buffer and a PixelCopy of the complete Activity window so an overlay/shutter above
- * the video is observable. The 25 ms sampling cadence cannot prove absence of sub-cadence flashes;
- * every observed black sample fails (there is no percentage allowance).
+ * TextureView buffer and a PixelCopy of the complete Activity window concurrently with gestures,
+ * so an overlay/shutter above the video is observable during pointer movement. The 25 ms sampling
+ * cadence cannot prove absence of sub-cadence flashes; every observed black sample fails.
  */
 @RunWith(AndroidJUnit4::class)
 @OptIn(ExperimentalTestApi::class)
@@ -181,8 +187,26 @@ class Media3PreviewSurfaceBlackFlashTest {
             }
             val slider = compose.onNodeWithContentDescription("Exposure slider")
             slider.assertIsDisplayed()
-            // Real pointer drags cross neutral repeatedly. Each gesture is followed by immediate
-            // samples to count transient black shutters rather than only checking the settled frame.
+            // PixelCopy is issued continuously on a background sampler while Compose dispatches
+            // pointer motion. The prior post-gesture-only samples could miss flashes during drag.
+            suspend fun beginConcurrentSampling(): Job {
+                val parentContext = currentCoroutineContext()
+                return CoroutineScope(parentContext).launch(Dispatchers.IO) {
+                while (isActive) {
+                    val pixels = withContext(Dispatchers.Main) {
+                        displayedCenter(textureBefore) to displayedWindowPixel(compose.activity, textureBefore)
+                    }
+                    sampleCount++
+                    if (isBlack(pixels.first)) textureBlackSamples++
+                    if (isBlack(pixels.second)) windowBlackSamples++
+                    assertTrue("TextureView black during pointer gesture: $pixels", !isBlack(pixels.first))
+                    assertTrue("composited window black during pointer gesture: $pixels", !isBlack(pixels.second))
+                    delay(25)
+                }
+                }
+            }
+            // Real pointer drags cross neutral repeatedly while the whole-window sampler runs.
+            val pausedGestureSampler = beginConcurrentSampling()
             repeat(8) { i ->
                 slider.performTouchInput {
                     val cy = centerY
@@ -193,7 +217,6 @@ class Media3PreviewSurfaceBlackFlashTest {
                     moveTo(androidx.compose.ui.geometry.Offset(x1, cy), delayMillis = 100)
                     up()
                 }
-                observe(3)
             }
             // Touch the actual wheel canvas near its edge and return to the center reset zone.
             val wheel = compose.onNodeWithContentDescription("Lift color wheel")
@@ -204,12 +227,12 @@ class Media3PreviewSurfaceBlackFlashTest {
                 moveTo(androidx.compose.ui.geometry.Offset(centerX + width * .28f, centerY - height * .12f), delayMillis = 120)
                 up()
             }
-            observe(5)
             wheel.performTouchInput { click(androidx.compose.ui.geometry.Offset(centerX, centerY)) }
             // Set a known latest value through the slider's accessibility action after pointer drags.
             slider.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { action ->
                 assertTrue("SetProgress rejected final exposure", action(1f))
             }
+            pausedGestureSampler.cancelAndJoin()
             observe(8)
             val finalPaused = withContext(Dispatchers.Main) { displayedCenter(textureBefore) }
             assertTrue("latest paused grade did not change displayed green channel: initial=$initial final=$finalPaused", android.graphics.Color.green(finalPaused) > android.graphics.Color.green(initial) + 24)
@@ -220,17 +243,18 @@ class Media3PreviewSurfaceBlackFlashTest {
             val pausedSampleCount = sampleCount
             withContext(Dispatchers.Main) { engine.play() }
             compose.waitUntil(5_000) { engine.isPlaying }
+            val playingGestureSampler = beginConcurrentSampling()
             repeat(8) { i ->
                 slider.performTouchInput {
                     down(androidx.compose.ui.geometry.Offset(width * .5f, centerY))
                     moveTo(androidx.compose.ui.geometry.Offset(width * if (i % 2 == 0) .70f else .30f, centerY), delayMillis = 80)
                     up()
                 }
-                observe(3)
             }
             slider.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { action ->
                 assertTrue("SetProgress rejected final playing exposure", action(1f))
             }
+            playingGestureSampler.cancelAndJoin()
             observe(12)
             val finalPlaying = withContext(Dispatchers.Main) { displayedCenter(textureBefore) }
             assertTrue("latest playing grade did not reach displayed surface: $finalPlaying", android.graphics.Color.green(finalPlaying) > android.graphics.Color.green(initial) + 24)

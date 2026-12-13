@@ -22,6 +22,20 @@ object WhiteBalanceMath {
         )
     }
 
+    /** Apply linear-light exposure to an encoded sRGB pixel, returning encoded sRGB. */
+    fun applyEncodedSrgbExposure(red: Float, green: Float, blue: Float, exposureStops: Float): Gains {
+        fun decode(value: Float): Float = if (value <= 0.04045f) value / 12.92f
+            else ((value + 0.055f) / 1.055f).toDouble().pow(2.4).toFloat()
+        fun encode(value: Float): Float = if (value <= 0.0031308f) value * 12.92f
+            else (1.055 * value.coerceAtLeast(0f).toDouble().pow(1.0 / 2.4) - 0.055).toFloat()
+        val exposure = 2.0.pow(exposureStops.toDouble()).toFloat()
+        return Gains(
+            encode(decode(red.coerceIn(0f, 1f)) * exposure).coerceIn(0f, 1f),
+            encode(decode(green.coerceIn(0f, 1f)) * exposure).coerceIn(0f, 1f),
+            encode(decode(blue.coerceIn(0f, 1f)) * exposure).coerceIn(0f, 1f)
+        )
+    }
+
     fun gains(temperature: Float, tint: Float, version: Int): Gains {
         val t = temperature.coerceIn(-1f, 1f)
         val g = tint.coerceIn(-1f, 1f)

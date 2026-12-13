@@ -31,6 +31,15 @@ class PreviewPlaybackMetricsTest {
     )
 
     @Test
+    fun onlyIdenticalGradeSnapshotsAreSuppressed() {
+        val baseline = com.example.model.adjustments.VideoAdjustmentParams.default()
+        assertTrue(isRedundantPreviewGrade(baseline, baseline.copy()))
+        assertFalse(isRedundantPreviewGrade(baseline, baseline.copy(exposureStops = .01f)))
+        assertFalse(isRedundantPreviewGrade(baseline, baseline.copy(temperature = .01f)))
+        assertFalse(isRedundantPreviewGrade(baseline, baseline.copy(lift = com.example.model.adjustments.Vector3(.01f, 0f, 0f))))
+    }
+
+    @Test
     fun pausedGradeRefreshIsImmediateInitiallyAndCoalescesRapidUpdates() {
         assertEquals(0L, pausedGradeRefreshDelayMs(firstRefresh = true, elapsedSincePreviousRefreshMs = 0L))
         assertEquals(80L, pausedGradeRefreshDelayMs(firstRefresh = false, elapsedSincePreviousRefreshMs = 0L))

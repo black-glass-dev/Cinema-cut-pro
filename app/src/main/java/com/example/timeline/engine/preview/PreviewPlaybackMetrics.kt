@@ -1,6 +1,7 @@
 package com.example.timeline.engine.preview
 
 import com.example.timeline.media.ProxyStatus
+import com.example.model.adjustments.VideoAdjustmentParams
 
 /** Playback diagnostics supplied by Media3's renderer analytics callbacks. */
 data class PreviewPlaybackMetrics(
@@ -13,8 +14,10 @@ data class PreviewPlaybackMetrics(
     val averageVideoFrameProcessingOffsetMs: Float? = null,
     val processedVideoFrameSamples: Long = 0L,
     val lateFrameProcessingWindows: Long = 0L,
-    /** Cumulative project-grade snapshots accepted by this active preview engine. */
+    /** Cumulative project-grade snapshots received by this active preview engine. */
     val gradeParameterUpdates: Long = 0L,
+    /** Identical snapshots ignored before touching uniforms or scheduling a paused redraw. */
+    val redundantGradeUpdatesSuppressed: Long = 0L,
     /** Explicit position seeks issued by preview (including paused grade redraws). */
     val previewSeeks: Long = 0L,
     /** Media item prepare calls issued by preview. */
@@ -51,6 +54,10 @@ internal fun shouldGenerateAdaptiveProxy(
     return metrics.droppedFrameReportWindowMs >= MIN_DROPPED_FRAME_WINDOW_MS &&
         metrics.droppedFramesInLastReport >= MIN_DROPPED_FRAMES_PER_WINDOW
 }
+
+/** True only for an identical full grade snapshot; changed uniforms must always reach the renderer. */
+internal fun isRedundantPreviewGrade(previous: VideoAdjustmentParams, next: VideoAdjustmentParams): Boolean =
+    previous == next
 
 internal fun pausedGradeRefreshDelayMs(
     firstRefresh: Boolean,

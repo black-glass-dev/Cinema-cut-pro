@@ -574,6 +574,16 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
     override fun updatePreviewGrade(evaluatedParams: VideoAdjustmentParams) {
         if (released.get()) return
         _playbackMetrics.update { it.copy(gradeParameterUpdates = it.gradeParameterUpdates + 1L) }
+        // Project state can re-emit an identical evaluated grade during slider/Compose updates.
+        // Replacing the same uniforms is unnecessary, and on a paused Media3 frame the redraw path
+        // below is an actual seek. Suppress this no-op so identical snapshots cannot churn decode.
+        if (isRedundantPreviewGrade(latestEvaluatedParams, evaluatedParams)) {
+            _playbackMetrics.update {
+                it.copy(redundantGradeUpdatesSuppressed = it.redundantGradeUpdatesSuppressed + 1L)
+            }
+            warmLutForPreview(evaluatedParams)
+            return
+        }
         latestEvaluatedParams = evaluatedParams
         warmLutForPreview(evaluatedParams)
         val uri = currentUri ?: return

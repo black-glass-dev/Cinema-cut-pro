@@ -45,9 +45,28 @@ class CpuFrameProcessor {
                 applyVersion2WhiteBalanceArgb(rawPixels, temperature, params.tint)
             }
 
-            // Exposure
+            // V2 uses linear-light exposure to match the shader's declared linear Rec.709
+            // working domain. Legacy v1 keeps its encoded-byte multiplication byte-for-byte.
             if (params.exposureStops != 0f) {
-                com.example.model.colorgrade.engine.NativeColorGradeEngine.nativeApplyExposure(rawPixels, bitmap.width, bitmap.height, params.exposureStops)
+                if (params.colorMathVersion >= 2) {
+                    for (index in rawPixels.indices) {
+                        val argb = rawPixels[index]
+                        val rgb = com.example.model.adjustments.WhiteBalanceMath.applyEncodedSrgbExposure(
+                            android.graphics.Color.red(argb) / 255f,
+                            android.graphics.Color.green(argb) / 255f,
+                            android.graphics.Color.blue(argb) / 255f,
+                            params.exposureStops
+                        )
+                        rawPixels[index] = android.graphics.Color.argb(
+                            android.graphics.Color.alpha(argb),
+                            (rgb.red * 255f).roundToInt(),
+                            (rgb.green * 255f).roundToInt(),
+                            (rgb.blue * 255f).roundToInt()
+                        )
+                    }
+                } else {
+                    com.example.model.colorgrade.engine.NativeColorGradeEngine.nativeApplyExposure(rawPixels, bitmap.width, bitmap.height, params.exposureStops)
+                }
             }
             
             // Contrast

@@ -315,7 +315,7 @@ fun ProfessionalColorGradingScreen(
                     .clickable {
                         val metrics = previewMetrics
                         val report = "Preview diagnostics\nengine=${engineType.name}\n" +
-                            "gradeUpdates=${metrics.gradeParameterUpdates} seeks=${metrics.previewSeeks} " +
+                            "gradeUpdates=${metrics.gradeParameterUpdates} redundantGradesSuppressed=${metrics.redundantGradeUpdatesSuppressed} seeks=${metrics.previewSeeks} " +
                             "prepares=${metrics.previewPrepares} firstFrames=${metrics.firstFrameCallbacks} " +
                             "effectInstalls=${metrics.effectGraphInstalls} playerViews=${metrics.playerViewAttachments} " +
                             "playerViewReleases=${metrics.playerViewReleases}\n" +

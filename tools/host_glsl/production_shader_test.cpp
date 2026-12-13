@@ -100,6 +100,18 @@ int main(int argc,char**argv){try{
  r.defaults(.5f,.5f,.5f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTemperature",.5f);F(r.program,"uTint",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("wb-v2-combined-gray",{.488164f,.508504f,.450613f},.0002f);
  r.defaults(.2f,.45f,.8f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTemperature",.5f);F(r.program,"uTint",-.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("wb-v2-warm-magenta-color-patch",{.218809f,.436971f,.807910f},.001f);
  r.defaults(.55f,.32f,.22f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTemperature",.5f);F(r.program,"uTint",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("wb-v2-combined-skin-tone-linear-rec709-patch",{.536980f,.325443f,.198270f},.001f);
+ // Cross-path fixtures: CPU Bitmap input/output is encoded full-range sRGB; the production GPU
+ // grade's declared working values are linear Rec.709. Feed the same encoded source patch after
+ // sRGB EOTF and compare the shader's linear result against the CPU's encoded golden converted
+ // back to linear. These do not assert that an Android decoder supplies either domain.
+ r.defaults(.21404114f,.21404114f,.21404114f,1,true,false);I(r.program,"uColorMathVersion",2);glDrawArrays(GL_TRIANGLES,0,3);r.check("cpu-gpu-matched-srgb-neutral-v2",{.21404114f,.21404114f,.21404114f},.0002f);
+ r.defaults(.21404114f,.21404114f,.21404114f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTemperature",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("cpu-gpu-matched-srgb-warm-v2",{.221360f,.212846f,.204332f},.0002f);
+ r.defaults(.21404114f,.21404114f,.21404114f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTemperature",-.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("cpu-gpu-matched-srgb-cool-v2",{.206640f,.215250f,.223860f},.0002f);
+ r.defaults(.21404114f,.21404114f,.21404114f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTint",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("cpu-gpu-matched-srgb-green-tint-v2",{.202002f,.218835f,.202002f},.0002f);
+ r.defaults(.21404114f,.21404114f,.21404114f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTint",-.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("cpu-gpu-matched-srgb-magenta-tint-v2",{.226502f,.209079f,.226502f},.0002f);
+ r.defaults(.21404114f,.21404114f,.21404114f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTemperature",.5f);F(r.program,"uTint",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("cpu-gpu-matched-srgb-combined-v2",{.208974f,.217682f,.192899f},.0002f);
+ r.defaults(.2632734f,.0835351f,.0396819f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTemperature",.5f);F(r.program,"uTint",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("cpu-gpu-matched-srgb-skin-patch-v2",{.257041f,.084956f,.035762f},.0002f);
+ r.defaults(.073239f,.033105f,.010023f,1,true,false);I(r.program,"uColorMathVersion",2);F(r.program,"uTemperature",.5f);F(r.program,"uTint",.5f);F(r.program,"uExposure",2.f);glDrawArrays(GL_TRIANGLES,0,3);r.check("cpu-gpu-matched-srgb-wb-plus-two-x-exposure-v2",{.143010f,.067336f,.018066f},.0002f);
  r.defaults(.2f,.35f,.6f,1,true,false);F(r.program,"uExposure",2.f);glDrawArrays(GL_TRIANGLES,0,3);r.check("exposure-two-times",{.4f,.7f,1.f},.0001f);
  // Contrast about the implemented 0.5 pivot; expected values are calculated from the documented affine mapping.
  r.defaults(.2f,.5f,.8f,1,true,false);F(r.program,"uContrast",.5f);glDrawArrays(GL_TRIANGLES,0,3);r.check("contrast-positive-half",{.05f,.5f,.95f},.0002f);

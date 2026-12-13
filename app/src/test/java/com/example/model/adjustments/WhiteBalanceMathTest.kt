@@ -44,6 +44,21 @@ class WhiteBalanceMathTest {
         assertEquals(.189186f, color.blue, .00002f)
     }
 
+    @Test fun encodedSrgbWhiteBalanceThenExposureMatchesLinearLightReference() {
+        val wb = WhiteBalanceMath.applyEncodedSrgb(.3f, .2f, .1f, .5f, .5f)
+        val cpuResult = WhiteBalanceMath.applyEncodedSrgbExposure(wb.red, wb.green, wb.blue, 1f)
+        assertEquals("CPU output remains encoded sRGB", .414162f, cpuResult.red, .0002f)
+        assertEquals("CPU output remains encoded sRGB", .287785f, cpuResult.green, .0002f)
+        assertEquals("CPU output remains encoded sRGB", .143126f, cpuResult.blue, .0002f)
+
+        fun decode(v: Float) = if (v <= .04045f) v / 12.92f else Math.pow(((v + .055f) / 1.055f).toDouble(), 2.4).toFloat()
+        // The production shader consumes linear working values; compare after decoding the CPU's
+        // explicitly encoded-sRGB output into that same declared linear domain.
+        assertEquals(.143010f, decode(cpuResult.red), .001f)
+        assertEquals(.067336f, decode(cpuResult.green), .001f)
+        assertEquals(.018066f, decode(cpuResult.blue), .001f)
+    }
+
     @Test fun boundariesAndCombinedSettingsStayFiniteAndPositive() {
         for (temperature in listOf(-1f, -.5f, 0f, .5f, 1f)) for (tint in listOf(-1f, 0f, 1f)) {
             val gains = WhiteBalanceMath.gains(temperature, tint, 2)

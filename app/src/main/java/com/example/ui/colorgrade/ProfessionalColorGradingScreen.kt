@@ -317,7 +317,8 @@ fun ProfessionalColorGradingScreen(
                         val report = "Preview diagnostics\nengine=${engineType.name}\n" +
                             "gradeUpdates=${metrics.gradeParameterUpdates} seeks=${metrics.previewSeeks} " +
                             "prepares=${metrics.previewPrepares} firstFrames=${metrics.firstFrameCallbacks} " +
-                            "effectInstalls=${metrics.effectGraphInstalls}\n" +
+                            "effectInstalls=${metrics.effectGraphInstalls} playerViews=${metrics.playerViewAttachments} " +
+                            "playerViewReleases=${metrics.playerViewReleases}\n" +
                             "errorPresent=${!previewController.previewEngine.currentError.value.isNullOrBlank()}"
                         val clipboard = diagnosticContext.getSystemService(android.content.ClipboardManager::class.java)
                         clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Preview diagnostics", report.take(1200)))

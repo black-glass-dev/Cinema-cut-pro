@@ -35,6 +35,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.click
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -84,6 +87,7 @@ class Media3PreviewSurfaceBlackFlashTest {
                 engine.setColorGradePreviewMode(true)
                 engine.setSource(PreviewMediaSource(android.net.Uri.fromFile(clip).toString(), "video/mp4"), evaluatedParams = VideoAdjustmentParams.default())
                 engine.exoPlayer.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+                engine.play()
             }
             compose.setContent {
                 var exposure by remember { mutableFloatStateOf(0f) }
@@ -148,6 +152,8 @@ class Media3PreviewSurfaceBlackFlashTest {
             assertNotNull("PlayerView TextureView not attached", textureBefore)
             val initial = withContext(Dispatchers.Main) { displayedCenter(textureBefore!!) }
             assertTrue("generated fixture did not render a visible non-black frame: $initial", !isBlack(initial))
+            withContext(Dispatchers.Main) { engine.pause() }
+            compose.waitUntil(5_000) { !engine.isPlaying }
 
             var blackSamples = 0
             var sampleCount = 0

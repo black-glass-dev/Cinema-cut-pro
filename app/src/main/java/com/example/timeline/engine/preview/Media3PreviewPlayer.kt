@@ -544,6 +544,15 @@ class Media3FallbackPreviewEngine(context: Context) : PreviewEngine {
         if (!released.get()) exoPlayer.setVideoSurface(surface)
     }
 
+    /** Called by PlayerViewContainer to make AndroidView lifecycle churn visible in Diag. */
+    fun recordPlayerViewAttachment() {
+        _playbackMetrics.update { it.copy(playerViewAttachments = it.playerViewAttachments + 1L) }
+    }
+
+    fun recordPlayerViewRelease() {
+        _playbackMetrics.update { it.copy(playerViewReleases = it.playerViewReleases + 1L) }
+    }
+
     override fun setColorGradePreviewMode(enabled: Boolean) {
         if (released.get() || colorGradePreviewMode == enabled) return
         colorGradePreviewMode = enabled

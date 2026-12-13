@@ -188,6 +188,7 @@ fun PlayerViewContainer(
                             val viewMap = android.view.LayoutInflater.from(ctx).inflate(com.example.R.layout.texture_player_view, null, false) as PlayerView
                             viewMap.apply {
                                 this.player = previewEngine.exoPlayer
+                                previewEngine.recordPlayerViewAttachment()
                                 setKeepContentOnPlayerReset(true)
                                 // Transparent shutter/letterbox lets lower video rows remain visible
                                 // under resized/positioned layer clips.
@@ -215,6 +216,7 @@ fun PlayerViewContainer(
                             }
                         },
                         onRelease = { view ->
+                            previewEngine.recordPlayerViewRelease()
                             view.player = null
                         },
                         modifier = Modifier.fillMaxSize()

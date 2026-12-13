@@ -104,14 +104,14 @@ fun ColorControlSlider(
             modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, color = Color(0xFF949CAB), fontSize = 10.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text(label, color = Color(0xFFB0B8C5), fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             if (modified) {
                 Box(Modifier.padding(end = 5.dp).size(5.dp).clip(CircleShape).background(Color(0xFF0A84FF)))
             }
             Text(
                 text = displayValue,
                 color = if (modified) Color(0xFFDCEBFF) else Color(0xFF949CAB),
-                fontSize = 10.5.sp,
+                fontSize = 12.sp,
                 fontWeight = if (modified) FontWeight.Medium else FontWeight.Normal,
                 textAlign = TextAlign.End,
                 style = TextStyle(fontFeatureSettings = "tnum"),
@@ -126,7 +126,7 @@ fun ColorControlSlider(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .heightIn(min = 48.dp)
                 .semantics {
                     contentDescription = "$label slider"
                     progressBarRangeInfo = ProgressBarRangeInfo(visualValue, range)

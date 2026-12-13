@@ -22,7 +22,11 @@ data class PreviewPlaybackMetrics(
     /** First-frame callbacks observed since the current source was opened. */
     val firstFrameCallbacks: Long = 0L,
     /** Effect graph installations on this player instance. */
-    val effectGraphInstalls: Long = 0L
+    val effectGraphInstalls: Long = 0L,
+    /** PlayerView AndroidViews created and attached to the preview player. */
+    val playerViewAttachments: Long = 0L,
+    /** PlayerView AndroidViews released and detached from the preview player. */
+    val playerViewReleases: Long = 0L
 )
 
 /**

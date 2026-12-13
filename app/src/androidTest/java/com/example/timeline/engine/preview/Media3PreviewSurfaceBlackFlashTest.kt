@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -88,6 +89,34 @@ import java.util.concurrent.atomic.AtomicInteger
 @OptIn(ExperimentalTestApi::class)
 class Media3PreviewSurfaceBlackFlashTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun sliderTrackTapChangesValueAndClosesGesture() {
+        var value = 0f
+        var starts = 0
+        var ends = 0
+        compose.setContent {
+            MaterialTheme {
+                ColorControlSlider(
+                    label = "Tap test",
+                    value = value,
+                    range = -1f..1f,
+                    onValueChange = { value = it },
+                    onReset = { value = 0f },
+                    onDragStart = { starts++ },
+                    onDragEnd = { ends++ },
+                    modifier = Modifier.fillMaxWidth().padding(24.dp)
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Tap test slider").performTouchInput {
+            click(Offset(size.width * 0.75f, size.height / 2f))
+        }
+        compose.runOnIdle {
+            assertEquals(0.5f, value, 0.06f)
+            assertEquals(1, starts)
+            assertEquals(1, ends)
+        }
+    }
 
     @Test fun gradeDragsOnPausedAndPlayingPreviewNeverShutterAndLatestExposureAppears() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()

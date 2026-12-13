@@ -173,7 +173,22 @@ fun ColorControlSlider(
                         latestOnValueChange.value(dragValue)
                     }
                 }
-                .pointerInput(label) { detectTapGestures(onDoubleTap = { reset() }) },
+                .pointerInput(range, label) {
+                    detectTapGestures(
+                        onTap = { offset ->
+                            val width = size.width.toFloat().coerceAtLeast(1f)
+                            val fraction = (offset.x / width).coerceIn(0f, 1f)
+                            val tappedValue = (range.start + fraction * span).coerceIn(range)
+                            dragValue = tappedValue
+                            modified = true
+                            latestOnDragStart.value()
+                            latestOnValueChange.value(tappedValue)
+                            latestOnDragEnd.value()
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        },
+                        onDoubleTap = { reset() }
+                    )
+                },
             contentAlignment = Alignment.CenterStart
         ) {
             val trackWidth = maxWidth

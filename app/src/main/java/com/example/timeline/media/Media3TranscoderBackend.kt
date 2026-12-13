@@ -130,7 +130,9 @@ class Media3TranscoderBackend(private val context: Context) : TranscoderBackend 
                     .setRequestedVideoEncoderSettings(
                         VideoEncoderSettings.Builder().setBitrate(settings.videoBitrate).build()
                     )
-                    .setEnableFallback(false)
+                    // Allow Media3's documented output-format fallback (which may change dimensions/bitrate). This
+                    // is not a retry guarantee for native_setup/NO_MEMORY; keep that failure visible.
+                    .setEnableFallback(true)
                 if (settings.audioMimeType != null) {
                     encoderBuilder.setRequestedAudioEncoderSettings(
                         androidx.media3.transformer.AudioEncoderSettings.Builder()

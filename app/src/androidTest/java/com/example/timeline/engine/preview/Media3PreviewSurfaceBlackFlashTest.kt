@@ -11,6 +11,9 @@ import android.opengl.EGLExt
 import android.opengl.GLES20
 import android.view.Surface
 import android.view.TextureView
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +57,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
@@ -68,8 +73,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Screen-level preview regression: real Media3 + PlayerViewContainer TextureView and the actual
- * grading slider/wheel composables, driven with generated non-black H.264. Pixel checks read back
- * the displayed TextureView buffer (not a shader-only output or retained screenshot fixture).
+ * grading slider/wheel composables, driven with generated non-black H.264. Checks both the
+ * TextureView buffer and a PixelCopy of the complete Activity window so an overlay/shutter above
+ * the video is observable. The 25 ms sampling cadence cannot prove absence of sub-cadence flashes;
+ * every observed black sample fails (there is no percentage allowance).
  */
 @RunWith(AndroidJUnit4::class)
 @OptIn(ExperimentalTestApi::class)
@@ -156,14 +163,20 @@ class Media3PreviewSurfaceBlackFlashTest {
             withContext(Dispatchers.Main) { engine.pause() }
             compose.waitUntil(5_000) { !engine.isPlaying }
 
-            var blackSamples = 0
+            var textureBlackSamples = 0
+            var windowBlackSamples = 0
             var sampleCount = 0
             suspend fun observe(count: Int) {
                 repeat(count) {
                     delay(25)
-                    val pixel = withContext(Dispatchers.Main) { displayedCenter(textureBefore) }
+                    val (texturePixel, windowPixel) = withContext(Dispatchers.Main) {
+                        displayedCenter(textureBefore) to displayedWindowPixel(compose.activity, textureBefore)
+                    }
                     sampleCount++
-                    if (isBlack(pixel)) blackSamples++
+                    if (isBlack(texturePixel)) textureBlackSamples++
+                    if (isBlack(windowPixel)) windowBlackSamples++
+                    assertTrue("TextureView showed black during grade gesture at sample $sampleCount/$texturePixel", !isBlack(texturePixel))
+                    assertTrue("composited Activity window showed black over preview at sample $sampleCount/$windowPixel", !isBlack(windowPixel))
                 }
             }
             val slider = compose.onNodeWithContentDescription("Exposure slider")
@@ -200,9 +213,10 @@ class Media3PreviewSurfaceBlackFlashTest {
             observe(8)
             val finalPaused = withContext(Dispatchers.Main) { displayedCenter(textureBefore) }
             assertTrue("latest paused grade did not change displayed green channel: initial=$initial final=$finalPaused", android.graphics.Color.green(finalPaused) > android.graphics.Color.green(initial) + 24)
-            assertTrue("black/shutter samples exceeded 5% while paused ($blackSamples/$sampleCount)", blackSamples.toFloat() / sampleCount <= 0.05f)
+            assertTrue("no paused samples were recorded", sampleCount > 0)
 
-            val pausedBlackSamples = blackSamples
+            val pausedTextureBlackSamples = textureBlackSamples
+            val pausedWindowBlackSamples = windowBlackSamples
             val pausedSampleCount = sampleCount
             withContext(Dispatchers.Main) { engine.play() }
             compose.waitUntil(5_000) { engine.isPlaying }
@@ -221,13 +235,12 @@ class Media3PreviewSurfaceBlackFlashTest {
             val finalPlaying = withContext(Dispatchers.Main) { displayedCenter(textureBefore) }
             assertTrue("latest playing grade did not reach displayed surface: $finalPlaying", android.graphics.Color.green(finalPlaying) > android.graphics.Color.green(initial) + 24)
             val playingSamples = sampleCount - pausedSampleCount
-            val playingBlackSamples = blackSamples - pausedBlackSamples
-            assertTrue("black/shutter samples exceeded 5% while playing ($playingBlackSamples/$playingSamples)", playingSamples > 0 && playingBlackSamples.toFloat() / playingSamples <= 0.05f)
+            assertTrue("no playing samples were recorded", playingSamples > 0)
             val sameTexture = compose.runOnUiThread { findTexture(compose.activity.window.decorView) }
             assertSame("ordinary grading disposed/replaced the displayed TextureView", textureBefore, sameTexture)
 
             val metrics = engine.playbackMetrics.value
-            android.util.Log.i("PreviewSurfaceRegression", "Diag engine=MEDIA3_FALLBACK sliderEvents=${sliderEvents.get()} wheelEvents=${wheelEvents.get()} seeks=${metrics.previewSeeks} prepares=${metrics.previewPrepares} firstFrameCallbacks=${metrics.firstFrameCallbacks} effectGraphInstalls=${metrics.effectGraphInstalls} playerViews=${metrics.playerViewAttachments} playerViewReleases=${metrics.playerViewReleases} blackSamples=$blackSamples sampleCount=$sampleCount pausedBlackSamples=$pausedBlackSamples playingBlackSamples=$playingBlackSamples initial=$initial finalPaused=$finalPaused finalPlaying=$finalPlaying")
+            android.util.Log.i("PreviewSurfaceRegression", "Diag engine=MEDIA3_FALLBACK sliderEvents=${sliderEvents.get()} wheelEvents=${wheelEvents.get()} seeks=${metrics.previewSeeks} prepares=${metrics.previewPrepares} firstFrameCallbacks=${metrics.firstFrameCallbacks} effectGraphInstalls=${metrics.effectGraphInstalls} playerViews=${metrics.playerViewAttachments} playerViewReleases=${metrics.playerViewReleases} textureBlackSamples=$textureBlackSamples windowBlackSamples=$windowBlackSamples sampleCount=$sampleCount pausedTextureBlack=$pausedTextureBlackSamples pausedWindowBlack=$pausedWindowBlackSamples pausedSamples=$pausedSampleCount playingSamples=$playingSamples initial=$initial finalPaused=$finalPaused finalPlaying=$finalPlaying samplingIntervalMs=25 wholeWindowCapture=PixelCopy")
             assertTrue("fixture should prepare exactly once, got ${metrics.previewPrepares}", metrics.previewPrepares == 1L)
             assertEquals("effect graph should be installed once for the source", 1L, metrics.effectGraphInstalls)
             assertTrue("real slider/wheel callbacks were not exercised", sliderEvents.get() >= 16 && wheelEvents.get() >= 2)
@@ -245,6 +258,28 @@ class Media3PreviewSurfaceBlackFlashTest {
         bitmap.recycle()
         return pixel
     }
+
+    /** Capture actual composed window pixels at the preview center (includes views above TextureView). */
+    private suspend fun displayedWindowPixel(activity: android.app.Activity, texture: TextureView): Int =
+        suspendCancellableCoroutine { continuation ->
+            val bitmap = android.graphics.Bitmap.createBitmap(
+                activity.window.decorView.width.coerceAtLeast(1),
+                activity.window.decorView.height.coerceAtLeast(1),
+                android.graphics.Bitmap.Config.ARGB_8888
+            )
+            val location = IntArray(2)
+            texture.getLocationInWindow(location)
+            val x = (location[0] + texture.width / 2).coerceIn(0, bitmap.width - 1)
+            val y = (location[1] + texture.height / 2).coerceIn(0, bitmap.height - 1)
+            PixelCopy.request(activity.window, bitmap, { result ->
+                if (continuation.isActive) {
+                    if (result == PixelCopy.SUCCESS) continuation.resume(bitmap.getPixel(x, y))
+                    else continuation.resumeWith(Result.failure(AssertionError("PixelCopy(window) failed: $result")))
+                }
+                bitmap.recycle()
+            }, Handler(Looper.getMainLooper()))
+            continuation.invokeOnCancellation { bitmap.recycle() }
+        }
 
     private fun isBlack(color: Int): Boolean =
         android.graphics.Color.red(color) * .2126f + android.graphics.Color.green(color) * .7152f + android.graphics.Color.blue(color) * .0722f < 18f
